@@ -1,0 +1,406 @@
+.viewport {
+  --paper: #efebe4;
+  --ink: #141218;
+  --muted: rgba(20, 18, 24, 0.56);
+  --placeholder: rgba(20, 18, 24, 0.34);
+  --ok: #d6d6df;
+  --error: #e5383b;
+  --weak: #f59e0b;
+  --font: var(--font-outfit), "Outfit", ui-sans-serif, sans-serif;
+
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 72px 20px 96px;
+}
+
+.topBar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  pointer-events: none;
+}
+
+.topBar a {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(20, 18, 24, 0.08);
+  color: #141218;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 150ms ease, background-color 150ms ease;
+}
+
+.topBar a:hover {
+  background: #ffffff;
+  transform: scale(1.03);
+}
+
+/* ---------- Scattered Full-Screen Oglet Bots ---------- */
+.botLayer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.bot {
+  position: absolute;
+  will-change: transform;
+  overflow: visible;
+}
+
+.sparkleLayer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Laptop / Desktop wide scatter around the centered form */
+.botCookie {
+  width: 196px;
+  height: 196px;
+  left: clamp(24px, 7vw, 130px);
+  top: clamp(86px, 14vh, 150px);
+}
+
+.botBean {
+  width: 150px;
+  height: 290px;
+  right: clamp(20px, 6vw, 120px);
+  top: clamp(72px, 12vh, 140px);
+}
+
+.botSun {
+  width: 150px;
+  height: 150px;
+  left: clamp(60px, 17vw, 250px);
+  bottom: clamp(120px, 22vh, 210px);
+}
+
+.botWobble {
+  width: 205px;
+  height: 205px;
+  left: clamp(-24px, 2vw, 48px);
+  bottom: -44px;
+  z-index: 14;
+}
+
+.botPebble {
+  width: 268px;
+  height: 248px;
+  right: clamp(-32px, 3vw, 60px);
+  bottom: -66px;
+  z-index: 14;
+}
+
+/* Mobile native full-screen layout (NO fake phone bezel, NO fake Dynamic Island) */
+@media (max-width: 899px) {
+  .viewport {
+    justify-content: flex-start;
+    padding: 64px 22px 110px;
+  }
+
+  .botCookie {
+    width: 132px;
+    height: 132px;
+    left: -18px;
+    top: 58px;
+  }
+
+  .botSun {
+    width: 108px;
+    height: 108px;
+    left: 50%;
+    top: 84px;
+    bottom: auto;
+    margin-left: -54px;
+  }
+
+  .botBean {
+    width: 96px;
+    height: 190px;
+    right: -14px;
+    top: 50px;
+  }
+
+  .botWobble {
+    width: 142px;
+    height: 142px;
+    left: -28px;
+    bottom: -36px;
+  }
+
+  .botPebble {
+    width: 186px;
+    height: 174px;
+    right: -28px;
+    bottom: -54px;
+  }
+}
+
+/* ---------- Centered Custom Login / Signup Card ---------- */
+.formCard {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  max-width: 420px;
+  padding: 36px 32px;
+  border-radius: 32px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(20, 18, 24, 0.08);
+  box-shadow: 0 28px 64px -32px rgba(20, 18, 24, 0.16);
+}
+
+@media (max-width: 899px) {
+  .formCard {
+    margin-top: 134px;
+    padding: 0;
+    background: transparent;
+    backdrop-filter: none;
+    border: 0;
+    box-shadow: none;
+    max-width: 380px;
+  }
+}
+
+.title {
+  text-align: center;
+  font-size: clamp(32px, 4vw, 40px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  margin: 0;
+}
+
+.subtitle {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.form {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.label {
+  padding-left: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+
+.inputBox {
+  position: relative;
+  height: 54px;
+  border-radius: 18px;
+  background: #ffffff;
+  box-shadow: 0 0 0 1.5px rgba(20, 18, 24, 0.09);
+  display: flex;
+  align-items: center;
+  padding: 0 14px 0 18px;
+  transition: box-shadow 150ms ease;
+}
+
+.inputBox:focus-within {
+  box-shadow: 0 0 0 2px #141218;
+}
+
+.inputBox[data-state="error"] {
+  box-shadow: 0 0 0 2px var(--error);
+}
+
+.input {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font-family: var(--font);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.input::placeholder {
+  color: var(--placeholder);
+  font-weight: 400;
+}
+
+.check {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--ok);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.eyeBtn {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 6px;
+  display: grid;
+  place-items: center;
+}
+
+.eyeBtn:hover {
+  color: var(--ink);
+}
+
+.meter {
+  margin-top: 4px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(20, 18, 24, 0.09);
+  overflow: hidden;
+}
+
+.strength {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 180ms ease, background-color 180ms ease;
+}
+
+.errorMsg {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--error);
+  padding-left: 4px;
+  line-height: 1.35;
+}
+
+.submitBtn {
+  margin-top: 6px;
+  height: 56px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #ffffff;
+  font-family: var(--font);
+  font-size: 16.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  transition: transform 140ms ease, background-color 200ms ease, opacity 150ms ease;
+}
+
+.submitBtn:hover:not(:disabled) {
+  background: #23202a;
+}
+
+.submitBtn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.submitBtn[data-done="true"] {
+  background: var(--ok);
+}
+
+.submitBtn:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #ffffff;
+  animation: spin 650ms linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.switchRow {
+  margin-top: 18px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.switchRow a {
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.switchRow a:hover {
+  text-decoration: underline;
+}
+
+@keyframes shakeX {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(3px);
+  }
+}
+
+.shake {
+  animation: shakeX 420ms ease-out;
+}

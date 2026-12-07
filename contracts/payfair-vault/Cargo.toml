@@ -1,0 +1,24 @@
+[package]
+name = "payfair-vault"
+version = "0.1.0"
+edition = "2021"
+description = "PayFair Soroban Policy & Yield Treasury Vault on Stellar (10 sub-card cap, freeze, idle-to-yield sweep, delegated Turbo Autonomy & Kill Switch)"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+soroban-sdk = "22.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "22.0.0", features = ["testutils"] }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

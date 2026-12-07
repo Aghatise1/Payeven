@@ -1,0 +1,22 @@
+{
+  "name": "payfair-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PayFair — AI Money Guard, 10 Virtual Sub-Cards & Autonomous Yield Treasury on Stellar",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,green \"npm run dev -w @payfair/api\" \"npm run dev -w @payfair/web\"",
+    "dev:api": "npm run dev -w @payfair/api",
+    "dev:web": "npm run dev -w @payfair/web",
+    "build": "npm run build -w @payfair/shared && npm run build -w @payfair/api && npm run build -w @payfair/web",
+    "test": "npm run test -w @payfair/api",
+    "typecheck": "npm run typecheck -w @payfair/shared && npm run typecheck -w @payfair/api && npm run typecheck -w @payfair/web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.3"
+  }
+}

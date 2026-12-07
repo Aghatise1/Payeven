@@ -1,0 +1,1515 @@
+import {
+  MAX_SUB_CARDS,
+  ngnToXlm,
+  stellarExplorerTxUrl,
+  type ActivitySignal,
+  type AgentProposal,
+  type AgentTask,
+  type CardCategory,
+  type CardStatus,
+  type DashboardSnapshot,
+  type LedgerTransaction,
+  type TaskRecipient,
+  type TaskSchedule,
+  type TaskType,
+  type TurboPolicy,
+  type VaultAccount,
+  type VirtualSubCard,
+} from "@payfair/shared";
+import { PayFairDatabase, type VaultRow } from "../db/database.js";
+import { AIAgentProvider, suggestCheaperAlternative } from "../providers/aiAgent.js";
+import type { CardIssuerProvider } from "../providers/cardIssuer.js";
+import { StellarTestnetProvider } from "../providers/stellar.js";
+import type { StorageProvider } from "../providers/storage.js";
+
+export interface PayFairServiceDeps {
+  db: PayFairDatabase;
+  cardIssuer: CardIssuerProvider;
+  stellar: StellarTestnetProvider;
+  ai: AIAgentProvider;
+  storage: StorageProvider;
+}
+
+export class PayFairService {
+  private readonly db: PayFairDatabase;
+  private readonly cardIssuer: CardIssuerProvider;
+  private readonly stellar: StellarTestnetProvider;
+  private readonly ai: AIAgentProvider;
+  private readonly storage: StorageProvider;
+
+  constructor(deps: PayFairServiceDeps) {
+    this.db = deps.db;
+    this.cardIssuer = deps.cardIssuer;
+    this.stellar = deps.stellar;
+    this.ai = deps.ai;
+    this.storage = deps.storage;
+  }
+
+  public async getOrCreateDefaultDemoVault(): Promise<DashboardSnapshot> {
+    const existing = this.db.db
+      .prepare("SELECT * FROM vaults ORDER BY created_at DESC LIMIT 1")
+      .get() as VaultRow | undefined;
+
+    if (existing) {
+      return this.getDashboardSnapshot(existing.id);
+    }
+
+    return this.createDemoVault("Adaeze Okonkwo");
+  }
+
+  public async createDemoVault(
+    displayName = "Adaeze Okonkwo",
+    externalFreighterPublicKey?: string
+  ): Promise<DashboardSnapshot> {
+    const provisioned = await this.stellar.provisionDemoVault();
+    const vaultId = this.db.generateId("vault");
+    const now = new Date().toISOString();
+
+    const walletMode = externalFreighterPublicKey ? "FREIGHTER" : "DEMO_FRIENDBOT";
+    const mainPub = externalFreighterPublicKey || provisioned.mainPublicKey;
+    const mainSec = externalFreighterPublicKey ? null : provisioned.mainSecretKey;
+
+    this.db.db
+      .prepare(
+        `INSERT INTO vaults (
+          id, display_name, wallet_mode, stellar_public_key, stellar_secret_key,
+          yield_vault_public_key, yield_vault_secret_key, main_balance_ngn,
+          yield_balance_ngn, yield_apy, total_saved_ngn, autonomy_mode,
+          turbo_policy_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        vaultId,
+        displayName,
+        walletMode,
+        mainPub,
+        mainSec,
+        provisioned.yieldPublicKey,
+        provisioned.yieldSecretKey,
+        420_000,
+        68_500,
+        14.5,
+        24_500,
+        "ASK_FIRST",
+        null,
+        now
+      );
+
+    this.recordLedger({
+      vaultId,
+      kind: "VAULT_FUND",
+      title: provisioned.fundedOnTestnet
+        ? "Stellar Testnet Vault funded via Friendbot (10,000 XLM)"
+        : "PayEven Demo Vault initialized (Testnet sandbox mode)",
+      amountNgn: 420_000,
+      tag: "Main Vault",
+      status: provisioned.fundedOnTestnet ? "SETTLED" : "SIMULATED",
+      stellarTxHash: null,
+      metadata: {
+        stellarPublicKey: mainPub,
+        yieldVaultPublicKey: provisioned.yieldPublicKey,
+        fundedOnTestnet: provisioned.fundedOnTestnet,
+      },
+    });
+
+    // Seed 5 realistic sub-cards (leaving 5 open slots up to the 10-card cap)
+    const starterCards: Array<{
+      label: string;
+      category: CardCategory;
+      linkedService: string;
+      tag: string;
+      accentTone: VirtualSubCard["accentTone"];
+      monthlyBudgetNgn: number;
+      allocatedBalanceNgn: number;
+      spentThisMonthNgn: number;
+      daysInactive: number;
+      sessionsLast30d: number;
+      inactivityThresholdDays: number;
+      nextBillingDate: string;
+      isFreeTrial?: boolean;
+      trialDaysTotal?: number | null;
+      trialDaysRemaining?: number | null;
+    }> = [
+      {
+        label: "Adobe Creative Cloud",
+        category: "SUBSCRIPTION",
+        linkedService: "Adobe CC",
+        tag: "Free Trial",
+        accentTone: "rose",
+        monthlyBudgetNgn: 28_500,
+        allocatedBalanceNgn: 28_500,
+        spentThisMonthNgn: 0,
+        daysInactive: 6,
+        sessionsLast30d: 1,
+        inactivityThresholdDays: 7,
+        nextBillingDate: "2026-12-08",
+        isFreeTrial: true,
+        trialDaysTotal: 7,
+        trialDaysRemaining: 1,
+      },
+      {
+        label: "Spotify Family",
+        category: "SUBSCRIPTION",
+        linkedService: "Spotify",
+        tag: "Subscriptions",
+        accentTone: "amber",
+        monthlyBudgetNgn: 2_500,
+        allocatedBalanceNgn: 15_000,
+        spentThisMonthNgn: 0,
+        daysInactive: 24,
+        sessionsLast30d: 0,
+        inactivityThresholdDays: 14,
+        nextBillingDate: "2026-12-09",
+      },
+      {
+        label: "Instagram Boost",
+        category: "SUBSCRIPTION",
+        linkedService: "Instagram",
+        tag: "Social Media",
+        accentTone: "rose",
+        monthlyBudgetNgn: 18_000,
+        allocatedBalanceNgn: 36_000,
+        spentThisMonthNgn: 0,
+        daysInactive: 19,
+        sessionsLast30d: 1,
+        inactivityThresholdDays: 14,
+        nextBillingDate: "2026-12-10",
+      },
+      {
+        label: "Airtel 5G Home WiFi",
+        category: "BILL",
+        linkedService: "Airtel DU",
+        tag: "Bills",
+        accentTone: "emerald",
+        monthlyBudgetNgn: 25_000,
+        allocatedBalanceNgn: 50_000,
+        spentThisMonthNgn: 0,
+        daysInactive: 0,
+        sessionsLast30d: 30,
+        inactivityThresholdDays: 30,
+        nextBillingDate: "2027-01-01",
+      },
+      {
+        label: "Team Payroll Vault",
+        category: "PAYROLL",
+        linkedService: "Monthly Salary",
+        tag: "Monthly Salary",
+        accentTone: "zinc",
+        monthlyBudgetNgn: 180_000,
+        allocatedBalanceNgn: 180_000,
+        spentThisMonthNgn: 0,
+        daysInactive: 3,
+        sessionsLast30d: 12,
+        inactivityThresholdDays: 30,
+        nextBillingDate: "2026-12-28",
+      },
+    ];
+
+    const createdCardIds: Record<string, string> = {};
+    starterCards.forEach((sc, index) => {
+      const slotIndex = index + 1;
+      const issued = this.cardIssuer.issueVirtualSubCard(sc.label, slotIndex);
+      const cardId = this.db.generateId("card");
+      createdCardIds[sc.tag] = cardId;
+
+      const status: CardStatus =
+        (sc.isFreeTrial && (sc.trialDaysRemaining ?? 9) <= 2) ||
+        (sc.category === "SUBSCRIPTION" &&
+          sc.daysInactive >= sc.inactivityThresholdDays)
+          ? "AT_RISK"
+          : "ACTIVE";
+
+      const activity: ActivitySignal = {
+        serviceName: sc.linkedService,
+        daysInactive: sc.daysInactive,
+        sessionsLast30d: sc.sessionsLast30d,
+        lastActiveAt: new Date(
+          Date.now() - sc.daysInactive * 86_400_000
+        ).toISOString(),
+        connected: true,
+        source: "CONNECTED_MONITOR",
+      };
+
+      this.db.db
+        .prepare(
+          `INSERT INTO sub_cards (
+            id, vault_id, slot_index, label, category, linked_service, tag,
+            masked_pan, full_pseudo_pan, last4, expiry, cvv, accent_tone,
+            monthly_budget_ngn, allocated_balance_ngn, spent_this_month_ngn,
+            status, inactivity_threshold_days, next_billing_date,
+            auto_sweep_enabled, is_free_trial, trial_days_total,
+            trial_days_remaining, cancellation_memo, activity_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          cardId,
+          vaultId,
+          slotIndex,
+          sc.label,
+          sc.category,
+          sc.linkedService,
+          sc.tag,
+          issued.maskedPan,
+          issued.fullPseudoPan,
+          issued.last4,
+          issued.expiry,
+          issued.cvv,
+          sc.accentTone,
+          sc.monthlyBudgetNgn,
+          sc.allocatedBalanceNgn,
+          sc.spentThisMonthNgn,
+          status,
+          sc.inactivityThresholdDays,
+          sc.nextBillingDate,
+          1,
+          sc.isFreeTrial ? 1 : 0,
+          sc.trialDaysTotal ?? null,
+          sc.trialDaysRemaining ?? null,
+          null,
+          JSON.stringify(activity),
+          now
+        );
+    });
+
+    // Seed 3 tagged tasks matching the user's exact scenarios: Airtel WiFi, Monthly Salary, JAMB Batch
+    const starterTasks: Array<{
+      title: string;
+      tag: string;
+      taskType: TaskType;
+      linkedCardId: string | null;
+      schedule: TaskSchedule;
+      recipients: TaskRecipient[];
+    }> = [
+      {
+        title: "Pay Airtel 5G Home WiFi",
+        tag: "Bills",
+        taskType: "RECURRING_BILL",
+        linkedCardId: createdCardIds["Bills"] || null,
+        schedule: "MONTHLY_1ST",
+        recipients: [
+          {
+            name: "Airtel Nigeria (DU Router #0802-441-9902)",
+            identifier: "08024419902",
+            amountNgn: 25_000,
+            note: "Monthly Unlimited 5G Plan",
+          },
+        ],
+      },
+      {
+        title: "December Team Salary Dispatch",
+        tag: "Monthly Salary",
+        taskType: "PEOPLE_PAYOUT",
+        linkedCardId: createdCardIds["Monthly Salary"] || null,
+        schedule: "MONTHLY_28TH",
+        recipients: [
+          {
+            name: "Chinedu Eze (Frontend)",
+            identifier: "0128493021 · GTBank",
+            amountNgn: 65_000,
+            note: "Salary for December",
+          },
+          {
+            name: "Zainab Musa (Design)",
+            identifier: "8094412033 · Moniepoint",
+            amountNgn: 60_000,
+            note: "Salary for December",
+          },
+          {
+            name: "Tunde Balogun (Ops)",
+            identifier: "2049182210 · Kuda",
+            amountNgn: 55_000,
+            note: "Salary for December",
+          },
+        ],
+      },
+      {
+        title: "JAMB 2026 UTME Student Batch",
+        tag: "JAMB Batch",
+        taskType: "BATCH_REGISTRATION",
+        linkedCardId: null,
+        schedule: "ONE_TIME",
+        recipients: [
+          {
+            name: "Emeka Okafor",
+            identifier: "08035512901",
+            amountNgn: 7_700,
+            note: "JAMB UTME e-PIN + CBT Registration",
+          },
+          {
+            name: "Aisha Abdullahi",
+            identifier: "08147729014",
+            amountNgn: 7_700,
+            note: "JAMB UTME e-PIN + CBT Registration",
+          },
+          {
+            name: "Femi Adeyemi",
+            identifier: "07068810422",
+            amountNgn: 7_700,
+            note: "JAMB UTME e-PIN + CBT Registration",
+          },
+          {
+            name: "Ngozi Nwosu",
+            identifier: "09023318845",
+            amountNgn: 7_700,
+            note: "JAMB UTME e-PIN + CBT Registration",
+          },
+        ],
+      },
+    ];
+
+    for (const task of starterTasks) {
+      const total = task.recipients.reduce((sum, r) => sum + r.amountNgn, 0);
+      this.db.db
+        .prepare(
+          `INSERT INTO agent_tasks (
+            id, vault_id, title, tag, task_type, linked_card_id, schedule,
+            recipients_json, total_amount_ngn, status, last_run_at, last_tx_hash, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          this.db.generateId("task"),
+          vaultId,
+          task.title,
+          task.tag,
+          task.taskType,
+          task.linkedCardId,
+          task.schedule,
+          JSON.stringify(task.recipients),
+          total,
+          "ACTIVE",
+          null,
+          null,
+          now
+        );
+    }
+
+    // Run initial AI scan so the Approval Queue immediately displays live waste alerts
+    await this.runAgentScan(vaultId);
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public getDashboardSnapshot(vaultId: string): DashboardSnapshot {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const cards = this.listCards(vaultId);
+    const tasks = this.listTasks(vaultId);
+    const proposals = this.listProposals(vaultId);
+    const transactions = this.listTransactions(vaultId);
+
+    const turboPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
+      ? (JSON.parse(vaultRow.turbo_policy_json) as TurboPolicy)
+      : null;
+
+    const vault: VaultAccount = {
+      id: vaultRow.id,
+      displayName: vaultRow.display_name,
+      walletMode: vaultRow.wallet_mode as VaultAccount["walletMode"],
+      stellarPublicKey: vaultRow.stellar_public_key,
+      yieldVaultPublicKey: vaultRow.yield_vault_public_key,
+      mainBalanceNgn: vaultRow.main_balance_ngn,
+      mainBalanceXlm: ngnToXlm(vaultRow.main_balance_ngn),
+      yieldBalanceNgn: vaultRow.yield_balance_ngn,
+      yieldBalanceXlm: ngnToXlm(vaultRow.yield_balance_ngn),
+      yieldApy: vaultRow.yield_apy,
+      estimatedAnnualYieldNgn: Math.round(
+        (vaultRow.yield_balance_ngn * vaultRow.yield_apy) / 100
+      ),
+      totalSavedNgn: vaultRow.total_saved_ngn,
+      autonomyMode: vaultRow.autonomy_mode as VaultAccount["autonomyMode"],
+      turboPolicy,
+      createdAt: vaultRow.created_at,
+    };
+
+    return {
+      vault,
+      cards,
+      tasks,
+      proposals,
+      transactions,
+      systemMeta: {
+        stellarNetwork: "TESTNET",
+        cardIssuerProvider: this.cardIssuer.name,
+        storageProvider: this.storage.name,
+        aiProvider: this.ai.name,
+        maxSubCards: MAX_SUB_CARDS,
+        sorobanContractPath: "contracts/payfair-vault/src/lib.rs",
+      },
+    };
+  }
+
+  public async connectFreighterWallet(
+    vaultId: string,
+    publicKey: string
+  ): Promise<DashboardSnapshot> {
+    this.getVaultRowOrThrow(vaultId);
+    this.db.db
+      .prepare(
+        "UPDATE vaults SET wallet_mode = 'FREIGHTER', stellar_public_key = ? WHERE id = ?"
+      )
+      .run(publicKey, vaultId);
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public async fundMainVault(
+    vaultId: string,
+    amountNgn: number
+  ): Promise<DashboardSnapshot> {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    this.db.db
+      .prepare(
+        "UPDATE vaults SET main_balance_ngn = main_balance_ngn + ? WHERE id = ?"
+      )
+      .run(amountNgn, vaultId);
+
+    this.recordLedger({
+      vaultId,
+      kind: "VAULT_FUND",
+      title: `Topped up Main Vault (+${amountNgn.toLocaleString("en-NG")} NGN)`,
+      amountNgn,
+      tag: "Main Vault",
+      status: "SETTLED",
+      stellarTxHash: null,
+      metadata: { stellarPublicKey: vaultRow.stellar_public_key },
+    });
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public createSubCard(
+    vaultId: string,
+    input: {
+      label: string;
+      category: CardCategory;
+      linkedService: string;
+      tag: string;
+      monthlyBudgetNgn: number;
+      initialAllocationNgn: number;
+      inactivityThresholdDays: number;
+      autoSweepEnabled: boolean;
+      isFreeTrial?: boolean;
+      trialDaysTotal?: number | null;
+      trialDaysRemaining?: number | null;
+    }
+  ): DashboardSnapshot {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const existingCards = this.listCards(vaultId);
+
+    if (existingCards.length >= MAX_SUB_CARDS) {
+      throw new Error(
+        `Sub-card limit reached: maximum ${MAX_SUB_CARDS} virtual sub-cards per PayEven account.`
+      );
+    }
+    if (input.initialAllocationNgn > vaultRow.main_balance_ngn) {
+      throw new Error("Insufficient Main Vault balance for initial card allocation.");
+    }
+
+    const usedSlots = new Set(existingCards.map((c) => c.slotIndex));
+    let slotIndex = 1;
+    while (usedSlots.has(slotIndex) && slotIndex <= MAX_SUB_CARDS) slotIndex++;
+
+    const issued = this.cardIssuer.issueVirtualSubCard(input.label, slotIndex);
+    const cardId = this.db.generateId("card");
+    const now = new Date().toISOString();
+    const nextBilling = new Date(Date.now() + 28 * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+
+    const tones: Array<VirtualSubCard["accentTone"]> = [
+      "emerald",
+      "slate",
+      "zinc",
+      "amber",
+      "rose",
+    ];
+    const accentTone = tones[(slotIndex - 1) % tones.length];
+
+    const activity: ActivitySignal = {
+      serviceName: input.linkedService,
+      daysInactive: 0,
+      sessionsLast30d: 8,
+      lastActiveAt: now,
+      connected: true,
+      source: "CONNECTED_MONITOR",
+    };
+
+    if (input.initialAllocationNgn > 0) {
+      this.db.db
+        .prepare(
+          "UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?"
+        )
+        .run(input.initialAllocationNgn, vaultId);
+    }
+
+    const isFreeTrial = Boolean(input.isFreeTrial);
+    const trialDaysTotal = isFreeTrial ? (input.trialDaysTotal ?? 7) : null;
+    const trialDaysRemaining = isFreeTrial
+      ? (input.trialDaysRemaining ?? Math.min(2, trialDaysTotal ?? 3))
+      : null;
+    const initialStatus: CardStatus =
+      isFreeTrial && (trialDaysRemaining ?? 9) <= 2 ? "AT_RISK" : "ACTIVE";
+
+    this.db.db
+      .prepare(
+        `INSERT INTO sub_cards (
+          id, vault_id, slot_index, label, category, linked_service, tag,
+          masked_pan, full_pseudo_pan, last4, expiry, cvv, accent_tone,
+          monthly_budget_ngn, allocated_balance_ngn, spent_this_month_ngn,
+          status, inactivity_threshold_days, next_billing_date,
+          auto_sweep_enabled, is_free_trial, trial_days_total,
+          trial_days_remaining, cancellation_memo, activity_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        cardId,
+        vaultId,
+        slotIndex,
+        input.label,
+        input.category,
+        input.linkedService,
+        input.tag,
+        issued.maskedPan,
+        issued.fullPseudoPan,
+        issued.last4,
+        issued.expiry,
+        issued.cvv,
+        accentTone,
+        input.monthlyBudgetNgn,
+        input.initialAllocationNgn,
+        0,
+        initialStatus,
+        input.inactivityThresholdDays,
+        nextBilling,
+        input.autoSweepEnabled ? 1 : 0,
+        isFreeTrial ? 1 : 0,
+        trialDaysTotal,
+        trialDaysRemaining,
+        null,
+        JSON.stringify(activity),
+        now
+      );
+
+    this.recordLedger({
+      vaultId,
+      kind: "CARD_ALLOCATE",
+      title: `Issued Sub-Card #${slotIndex}: ${input.label} (•••• ${issued.last4})`,
+      amountNgn: input.initialAllocationNgn,
+      tag: input.tag,
+      status: "SETTLED",
+      stellarTxHash: null,
+      metadata: { cardId, slotIndex, provider: issued.provider },
+    });
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public updateCardActivity(
+    vaultId: string,
+    cardId: string,
+    daysInactive: number,
+    sessionsLast30d?: number
+  ): DashboardSnapshot {
+    const card = this.getCardOrThrow(vaultId, cardId);
+    const updatedActivity: ActivitySignal = {
+      ...card.activity,
+      daysInactive,
+      sessionsLast30d:
+        sessionsLast30d ?? Math.max(0, Math.round(30 - daysInactive)),
+      lastActiveAt: new Date(
+        Date.now() - daysInactive * 86_400_000
+      ).toISOString(),
+    };
+
+    let nextStatus: CardStatus = card.status;
+    if (card.status !== "FROZEN") {
+      nextStatus =
+        card.category === "SUBSCRIPTION" &&
+        daysInactive >= card.inactivityThresholdDays
+          ? "AT_RISK"
+          : "ACTIVE";
+    }
+
+    this.db.db
+      .prepare("UPDATE sub_cards SET activity_json = ?, status = ? WHERE id = ?")
+      .run(JSON.stringify(updatedActivity), nextStatus, cardId);
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public async freezeCardAndOptionalSweep(
+    vaultId: string,
+    cardId: string,
+    sweepToYield: boolean,
+    cancellationMemo?: string
+  ): Promise<{ snapshot: DashboardSnapshot; stellarTxHash: string | null }> {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const card = this.getCardOrThrow(vaultId, cardId);
+    const memoText =
+      cancellationMemo?.trim() ||
+      (card.isFreeTrial
+        ? `Canceled ${card.trialDaysTotal ?? 7}-day free trial before debit`
+        : "Canceled inactive subscription plan");
+
+    this.db.db
+      .prepare(
+        "UPDATE sub_cards SET status = 'FROZEN', cancellation_memo = ? WHERE id = ?"
+      )
+      .run(memoText, cardId);
+
+    let stellarTxHash: string | null = null;
+    const receiptId = `PE-REC-${Date.now().toString(36).toUpperCase()}`;
+
+    if (sweepToYield && card.allocatedBalanceNgn > 0) {
+      const sweepAmount = card.allocatedBalanceNgn;
+      const settlement = await this.stellar.submitYieldSweep({
+        mainSecretKey: vaultRow.stellar_secret_key,
+        yieldPublicKey: vaultRow.yield_vault_public_key,
+        amountNgn: sweepAmount,
+        cardLast4: card.last4,
+      });
+
+      stellarTxHash = settlement.txHash;
+
+      this.db.db
+        .prepare("UPDATE sub_cards SET allocated_balance_ngn = 0 WHERE id = ?")
+        .run(cardId);
+
+      this.db.db
+        .prepare(
+          `UPDATE vaults
+           SET yield_balance_ngn = yield_balance_ngn + ?,
+               total_saved_ngn = total_saved_ngn + ?
+           WHERE id = ?`
+        )
+        .run(sweepAmount, card.monthlyBudgetNgn, vaultId);
+
+      const receipt = await this.storage.putJsonReceipt(
+        `${receiptId.toLowerCase()}.json`,
+        {
+          receiptId,
+          type: "SUBSCRIPTION_CANCEL_AND_YIELD_SWEEP",
+          cardLabel: card.label,
+          cardLast4: card.last4,
+          linkedService: card.linkedService,
+          cancellationMemo: memoText,
+          cheaperAlternative: card.cheaperAlternative,
+          sweptAmountNgn: sweepAmount,
+          monthlySavedNgn: card.monthlyBudgetNgn,
+          stellarTxHash: settlement.txHash,
+          stellarExplorerUrl: settlement.explorerUrl,
+          issuedAt: new Date().toISOString(),
+        }
+      );
+
+      this.recordLedger({
+        vaultId,
+        kind: "YIELD_SWEEP",
+        title: `Canceled ${card.label} & swept idle funds to Yield`,
+        amountNgn: sweepAmount,
+        tag: card.tag,
+        status: settlement.settledOnChain ? "SETTLED" : "SIMULATED",
+        stellarTxHash: settlement.txHash,
+        metadata: {
+          receiptId,
+          receiptUrl: receipt.url,
+          cardId,
+          cardLast4: card.last4,
+          linkedService: card.linkedService,
+          cancellationMemo: memoText,
+          cheaperAlternative: card.cheaperAlternative,
+          note: settlement.note,
+        },
+      });
+    } else {
+      this.db.db
+        .prepare(
+          "UPDATE vaults SET total_saved_ngn = total_saved_ngn + ? WHERE id = ?"
+        )
+        .run(card.monthlyBudgetNgn, vaultId);
+
+      this.recordLedger({
+        vaultId,
+        kind: "YIELD_SWEEP",
+        title: `Canceled ${card.label} (saved ₦${card.monthlyBudgetNgn.toLocaleString("en-NG")}/mo)`,
+        amountNgn: card.monthlyBudgetNgn,
+        tag: card.tag,
+        status: "SETTLED",
+        stellarTxHash: null,
+        metadata: {
+          receiptId,
+          cardId,
+          cardLast4: card.last4,
+          linkedService: card.linkedService,
+          cancellationMemo: memoText,
+          cheaperAlternative: card.cheaperAlternative,
+        },
+      });
+    }
+
+    // Auto-resolve any pending freeze/sweep alerts targeting this card
+    this.db.db
+      .prepare(
+        `UPDATE agent_proposals
+         SET status = 'APPROVED',
+             stellar_tx_hash = COALESCE(stellar_tx_hash, ?),
+             resolved_at = COALESCE(resolved_at, ?)
+         WHERE vault_id = ? AND card_id = ? AND status = 'PENDING_APPROVAL'`
+      )
+      .run(stellarTxHash, new Date().toISOString(), vaultId, cardId);
+
+    return {
+      snapshot: this.getDashboardSnapshot(vaultId),
+      stellarTxHash,
+    };
+  }
+
+  public unfreezeCard(vaultId: string, cardId: string): DashboardSnapshot {
+    this.getCardOrThrow(vaultId, cardId);
+    this.db.db
+      .prepare("UPDATE sub_cards SET status = 'ACTIVE' WHERE id = ?")
+      .run(cardId);
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public deleteSubCard(vaultId: string, cardId: string): DashboardSnapshot {
+    const card = this.getCardOrThrow(vaultId, cardId);
+    if (card.allocatedBalanceNgn > 0) {
+      this.db.db
+        .prepare(
+          "UPDATE vaults SET main_balance_ngn = main_balance_ngn + ? WHERE id = ?"
+        )
+        .run(card.allocatedBalanceNgn, vaultId);
+    }
+    this.db.db.prepare("DELETE FROM sub_cards WHERE id = ?").run(cardId);
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public simulateCardCharge(
+    vaultId: string,
+    cardId: string,
+    merchant: string,
+    amountNgn: number
+  ): {
+    approved: boolean;
+    reason: string;
+    snapshot: DashboardSnapshot;
+  } {
+    const card = this.getCardOrThrow(vaultId, cardId);
+
+    if (card.status === "FROZEN") {
+      this.db.db
+        .prepare(
+          "UPDATE vaults SET total_saved_ngn = total_saved_ngn + ? WHERE id = ?"
+        )
+        .run(amountNgn, vaultId);
+
+      this.recordLedger({
+        vaultId,
+        kind: "CARD_CHARGE_BLOCKED",
+        title: `Blocked ${merchant} charge on frozen card ${card.label} (•••• ${card.last4})`,
+        amountNgn,
+        tag: card.tag,
+        status: "BLOCKED",
+        stellarTxHash: null,
+        metadata: { cardId, merchant },
+      });
+
+      return {
+        approved: false,
+        reason: `Charge declined: ${card.label} (•••• ${card.last4}) is FROZEN by PayEven. Your Main Vault was untouched.`,
+        snapshot: this.getDashboardSnapshot(vaultId),
+      };
+    }
+
+    if (amountNgn > card.allocatedBalanceNgn) {
+      this.recordLedger({
+        vaultId,
+        kind: "CARD_CHARGE_BLOCKED",
+        title: `Blocked over-cap ${merchant} charge on ${card.label}`,
+        amountNgn,
+        tag: card.tag,
+        status: "BLOCKED",
+        stellarTxHash: null,
+        metadata: { cardId, merchant, allocated: card.allocatedBalanceNgn },
+      });
+
+      return {
+        approved: false,
+        reason: `Charge declined: exceeds sub-card isolated balance (${card.allocatedBalanceNgn.toLocaleString("en-NG")} NGN). Main Vault protected.`,
+        snapshot: this.getDashboardSnapshot(vaultId),
+      };
+    }
+
+    this.db.db
+      .prepare(
+        `UPDATE sub_cards
+         SET allocated_balance_ngn = allocated_balance_ngn - ?,
+             spent_this_month_ngn = spent_this_month_ngn + ?
+         WHERE id = ?`
+      )
+      .run(amountNgn, amountNgn, cardId);
+
+    this.recordLedger({
+      vaultId,
+      kind: "CARD_CHARGE",
+      title: `Approved ${merchant} on ${card.label} (•••• ${card.last4})`,
+      amountNgn,
+      tag: card.tag,
+      status: "SETTLED",
+      stellarTxHash: null,
+      metadata: { cardId, merchant },
+    });
+
+    return {
+      approved: true,
+      reason: `Approved on isolated sub-card ${card.label} (•••• ${card.last4}).`,
+      snapshot: this.getDashboardSnapshot(vaultId),
+    };
+  }
+
+  public async runAgentScan(vaultId: string): Promise<{
+    newProposalsCount: number;
+    autoExecutedCount: number;
+    snapshot: DashboardSnapshot;
+  }> {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const cards = this.listCards(vaultId);
+    const existingPending = this.listProposals(vaultId).filter(
+      (p) => p.status === "PENDING_APPROVAL"
+    );
+
+    const recs = await this.ai.analyzeCardsForWasteAndIdleYield(
+      cards,
+      vaultRow.yield_apy
+    );
+
+    const turboPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
+      ? (JSON.parse(vaultRow.turbo_policy_json) as TurboPolicy)
+      : null;
+
+    const isTurboActive =
+      vaultRow.autonomy_mode === "TURBO" &&
+      turboPolicy !== null &&
+      !turboPolicy.killSwitchActive;
+
+    let newProposalsCount = 0;
+    let autoExecutedCount = 0;
+
+    for (const rec of recs) {
+      const alreadyPending = existingPending.some(
+        (p) => p.cardId === rec.cardId && p.actionType === rec.actionType
+      );
+      if (alreadyPending) continue;
+
+      const proposalId = this.db.generateId("prop");
+      const now = new Date().toISOString();
+
+      const withinTurboCap =
+        isTurboActive && rec.amountNgn <= (turboPolicy?.maxPerTxNgn ?? 0);
+
+      if (withinTurboCap) {
+        const result = await this.freezeCardAndOptionalSweep(
+          vaultId,
+          rec.cardId,
+          rec.actionType === "FREEZE_AND_SWEEP" ||
+            rec.actionType === "SWEEP_TO_YIELD",
+          rec.isFreeTrialAlert
+            ? "Auto-canceled by PayEven Turbo before free trial expired"
+            : "Auto-canceled by PayEven Turbo due to inactivity"
+        );
+        this.db.db
+          .prepare(
+            `INSERT INTO agent_proposals (
+              id, vault_id, action_type, title, reasoning, card_id, task_id,
+              amount_ngn, projected_annual_yield_ngn, status, stellar_tx_hash,
+              created_at, resolved_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            proposalId,
+            vaultId,
+            rec.actionType,
+            rec.title,
+            rec.reasoning,
+            rec.cardId,
+            null,
+            rec.amountNgn,
+            rec.projectedAnnualYieldNgn,
+            "AUTO_EXECUTED",
+            result.stellarTxHash,
+            now,
+            now
+          );
+        autoExecutedCount++;
+      } else {
+        this.db.db
+          .prepare(
+            `INSERT INTO agent_proposals (
+              id, vault_id, action_type, title, reasoning, card_id, task_id,
+              amount_ngn, projected_annual_yield_ngn, status, stellar_tx_hash,
+              created_at, resolved_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            proposalId,
+            vaultId,
+            rec.actionType,
+            rec.title,
+            rec.reasoning,
+            rec.cardId,
+            null,
+            rec.amountNgn,
+            rec.projectedAnnualYieldNgn,
+            "PENDING_APPROVAL",
+            null,
+            now,
+            null
+          );
+        newProposalsCount++;
+      }
+    }
+
+    return {
+      newProposalsCount,
+      autoExecutedCount,
+      snapshot: this.getDashboardSnapshot(vaultId),
+    };
+  }
+
+  public async approveProposal(
+    vaultId: string,
+    proposalId: string,
+    cancellationMemo?: string
+  ): Promise<DashboardSnapshot> {
+    const proposal = this.listProposals(vaultId).find(
+      (p) => p.id === proposalId
+    );
+    if (!proposal) throw new Error("Proposal not found.");
+    if (proposal.status !== "PENDING_APPROVAL") {
+      return this.getDashboardSnapshot(vaultId);
+    }
+
+    let txHash: string | null = null;
+
+    if (
+      (proposal.actionType === "FREEZE_AND_SWEEP" ||
+        proposal.actionType === "FREEZE_CARD" ||
+        proposal.actionType === "SWEEP_TO_YIELD") &&
+      proposal.cardId
+    ) {
+      const res = await this.freezeCardAndOptionalSweep(
+        vaultId,
+        proposal.cardId,
+        proposal.actionType !== "FREEZE_CARD",
+        cancellationMemo
+      );
+      txHash = res.stellarTxHash;
+    } else if (proposal.actionType === "RUN_TASK" && proposal.taskId) {
+      const res = await this.executeTaskNow(vaultId, proposal.taskId, true);
+      txHash = res.stellarTxHash;
+    }
+
+    this.db.db
+      .prepare(
+        "UPDATE agent_proposals SET status = 'APPROVED', stellar_tx_hash = ?, resolved_at = ? WHERE id = ?"
+      )
+      .run(txHash, new Date().toISOString(), proposalId);
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public rejectProposal(
+    vaultId: string,
+    proposalId: string
+  ): DashboardSnapshot {
+    this.getVaultRowOrThrow(vaultId);
+    this.db.db
+      .prepare(
+        "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE id = ? AND vault_id = ?"
+      )
+      .run(new Date().toISOString(), proposalId, vaultId);
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public createTask(
+    vaultId: string,
+    input: {
+      title: string;
+      tag: string;
+      taskType: TaskType;
+      linkedCardId?: string | null;
+      schedule: TaskSchedule;
+      recipients: TaskRecipient[];
+    }
+  ): DashboardSnapshot {
+    this.getVaultRowOrThrow(vaultId);
+    const total = input.recipients.reduce((sum, r) => sum + r.amountNgn, 0);
+    const now = new Date().toISOString();
+
+    this.db.db
+      .prepare(
+        `INSERT INTO agent_tasks (
+          id, vault_id, title, tag, task_type, linked_card_id, schedule,
+          recipients_json, total_amount_ngn, status, last_run_at, last_tx_hash, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        this.db.generateId("task"),
+        vaultId,
+        input.title,
+        input.tag,
+        input.taskType,
+        input.linkedCardId ?? null,
+        input.schedule,
+        JSON.stringify(input.recipients),
+        total,
+        "ACTIVE",
+        null,
+        null,
+        now
+      );
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public deleteTask(vaultId: string, taskId: string): DashboardSnapshot {
+    this.getVaultRowOrThrow(vaultId);
+    this.db.db
+      .prepare("DELETE FROM agent_tasks WHERE id = ? AND vault_id = ?")
+      .run(taskId, vaultId);
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public async parseRawBatchList(
+    rawText: string,
+    taskType: TaskType,
+    defaultAmountNgn: number
+  ) {
+    return this.ai.parseRawBatchList(rawText, taskType, defaultAmountNgn);
+  }
+
+  public async triggerTask(
+    vaultId: string,
+    taskId: string
+  ): Promise<{
+    mode: "EXECUTED" | "QUEUED_FOR_APPROVAL";
+    stellarTxHash: string | null;
+    receiptUrl: string | null;
+    snapshot: DashboardSnapshot;
+  }> {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const task = this.listTasks(vaultId).find((t) => t.id === taskId);
+    if (!task) throw new Error("Task not found.");
+
+    const turboPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
+      ? (JSON.parse(vaultRow.turbo_policy_json) as TurboPolicy)
+      : null;
+
+    const turboAllows =
+      vaultRow.autonomy_mode === "TURBO" &&
+      turboPolicy !== null &&
+      !turboPolicy.killSwitchActive &&
+      task.totalAmountNgn <= turboPolicy.maxPerTxNgn;
+
+    if (!turboAllows) {
+      const now = new Date().toISOString();
+      this.db.db
+        .prepare(
+          `INSERT INTO agent_proposals (
+            id, vault_id, action_type, title, reasoning, card_id, task_id,
+            amount_ngn, projected_annual_yield_ngn, status, stellar_tx_hash,
+            created_at, resolved_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          this.db.generateId("prop"),
+          vaultId,
+          "RUN_TASK",
+          `Approve "${task.title}" (${task.recipients.length} recipient${task.recipients.length === 1 ? "" : "s"})`,
+          `Ask-First safety is ON. Approving executes an atomic Stellar batch payment of ₦${task.totalAmountNgn.toLocaleString("en-NG")} tagged "${task.tag}".`,
+          task.linkedCardId,
+          task.id,
+          task.totalAmountNgn,
+          0,
+          "PENDING_APPROVAL",
+          null,
+          now,
+          null
+        );
+
+      return {
+        mode: "QUEUED_FOR_APPROVAL",
+        stellarTxHash: null,
+        receiptUrl: null,
+        snapshot: this.getDashboardSnapshot(vaultId),
+      };
+    }
+
+    const res = await this.executeTaskNow(vaultId, taskId, false);
+    return {
+      mode: "EXECUTED",
+      stellarTxHash: res.stellarTxHash,
+      receiptUrl: res.receiptUrl,
+      snapshot: res.snapshot,
+    };
+  }
+
+  private async executeTaskNow(
+    vaultId: string,
+    taskId: string,
+    fromApproval: boolean
+  ): Promise<{
+    stellarTxHash: string | null;
+    receiptUrl: string | null;
+    snapshot: DashboardSnapshot;
+  }> {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const task = this.listTasks(vaultId).find((t) => t.id === taskId);
+    if (!task) throw new Error("Task not found.");
+
+    if (task.totalAmountNgn > vaultRow.main_balance_ngn) {
+      throw new Error(
+        "Insufficient Main Vault balance to execute this tagged task."
+      );
+    }
+
+    const settlement = await this.stellar.submitAtomicBatchPayout({
+      mainSecretKey: vaultRow.stellar_secret_key,
+      yieldPublicKey: vaultRow.yield_vault_public_key,
+      tag: task.tag,
+      recipients: task.recipients,
+    });
+
+    const now = new Date().toISOString();
+
+    this.db.db
+      .prepare(
+        "UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?"
+      )
+      .run(task.totalAmountNgn, vaultId);
+
+    this.db.db
+      .prepare(
+        `UPDATE agent_tasks
+         SET last_run_at = ?, last_tx_hash = ?,
+             status = CASE WHEN schedule = 'ONE_TIME' THEN 'COMPLETED' ELSE status END
+         WHERE id = ?`
+      )
+      .run(now, settlement.txHash, taskId);
+
+    // Store durable structured batch receipt via StorageProvider (R2/Cloudinary/Local)
+    const receipt = await this.storage.putJsonReceipt(
+      `batch_${task.id}_${Date.now()}.json`,
+      {
+        taskId: task.id,
+        title: task.title,
+        tag: task.tag,
+        taskType: task.taskType,
+        executedAt: now,
+        executionMode: fromApproval ? "ASK_FIRST_APPROVED" : "TURBO_AUTONOMOUS",
+        totalAmountNgn: task.totalAmountNgn,
+        stellarTxHash: settlement.txHash,
+        stellarExplorerUrl: settlement.explorerUrl,
+        recipients: task.recipients.map((r, i) => ({
+          ...r,
+          confirmationCode:
+            task.taskType === "BATCH_REGISTRATION"
+              ? `JAMB-2026-${String(104820 + i * 37)}`
+              : `PF-PAY-${String(88210 + i * 19)}`,
+        })),
+      }
+    );
+
+    this.recordLedger({
+      vaultId,
+      kind: "TASK_BATCH_PAYOUT",
+      title: `Executed "${task.title}" (${task.recipients.length} ops · ${task.tag})`,
+      amountNgn: task.totalAmountNgn,
+      tag: task.tag,
+      status: settlement.settledOnChain ? "SETTLED" : "SIMULATED",
+      stellarTxHash: settlement.txHash,
+      metadata: {
+        taskId: task.id,
+        recipientCount: task.recipients.length,
+        receiptUrl: receipt.url,
+        note: settlement.note,
+      },
+    });
+
+    return {
+      stellarTxHash: settlement.txHash,
+      receiptUrl: receipt.url,
+      snapshot: this.getDashboardSnapshot(vaultId),
+    };
+  }
+
+  public async signTurboAgreement(
+    vaultId: string,
+    input: {
+      signerName: string;
+      maxPerTxNgn: number;
+      maxMonthlyNgn: number;
+      allowedTags: string[];
+    }
+  ): Promise<DashboardSnapshot> {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const signedAt = new Date().toISOString();
+
+    const canonicalPayload = JSON.stringify({
+      vaultId,
+      signerName: input.signerName,
+      maxPerTxNgn: input.maxPerTxNgn,
+      maxMonthlyNgn: input.maxMonthlyNgn,
+      allowedTags: input.allowedTags,
+      signedAt,
+    });
+
+    const { agreementHash, settlement } =
+      await this.stellar.anchorTurboAgreement({
+        mainSecretKey: vaultRow.stellar_secret_key,
+        agreementPayload: canonicalPayload,
+      });
+
+    const policy: TurboPolicy = {
+      signerName: input.signerName,
+      maxPerTxNgn: input.maxPerTxNgn,
+      maxMonthlyNgn: input.maxMonthlyNgn,
+      allowedTags: input.allowedTags,
+      signedAt,
+      agreementHash,
+      stellarTxHash: settlement.txHash,
+      killSwitchActive: false,
+    };
+
+    this.db.db
+      .prepare(
+        "UPDATE vaults SET autonomy_mode = 'TURBO', turbo_policy_json = ? WHERE id = ?"
+      )
+      .run(JSON.stringify(policy), vaultId);
+
+    this.recordLedger({
+      vaultId,
+      kind: "TURBO_AGREEMENT_ANCHOR",
+      title: `Signed Turbo Autonomy Agreement (cap ₦${input.maxPerTxNgn.toLocaleString("en-NG")}/tx)`,
+      amountNgn: 0,
+      tag: "Autonomy Policy",
+      status: settlement.settledOnChain ? "SETTLED" : "SIMULATED",
+      stellarTxHash: settlement.txHash,
+      metadata: { agreementHash, signerName: input.signerName },
+    });
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public async triggerKillSwitch(vaultId: string): Promise<DashboardSnapshot> {
+    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const existingPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
+      ? (JSON.parse(vaultRow.turbo_policy_json) as TurboPolicy)
+      : null;
+
+    const settlement = await this.stellar.anchorKillSwitchRevocation(
+      vaultRow.stellar_secret_key
+    );
+
+    const updatedPolicy = existingPolicy
+      ? { ...existingPolicy, killSwitchActive: true }
+      : null;
+
+    this.db.db
+      .prepare(
+        "UPDATE vaults SET autonomy_mode = 'ASK_FIRST', turbo_policy_json = ? WHERE id = ?"
+      )
+      .run(updatedPolicy ? JSON.stringify(updatedPolicy) : null, vaultId);
+
+    this.recordLedger({
+      vaultId,
+      kind: "KILL_SWITCH_REVOKE",
+      title: "Emergency Kill Switch activated — Autonomous Turbo Mode revoked",
+      amountNgn: 0,
+      tag: "Security",
+      status: settlement.settledOnChain ? "SETTLED" : "SIMULATED",
+      stellarTxHash: settlement.txHash,
+      metadata: { note: settlement.note },
+    });
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  private getVaultRowOrThrow(vaultId: string): VaultRow {
+    const row = this.db.db
+      .prepare("SELECT * FROM vaults WHERE id = ?")
+      .get(vaultId) as VaultRow | undefined;
+    if (!row) throw new Error(`Vault ${vaultId} not found.`);
+    return row;
+  }
+
+  private getCardOrThrow(vaultId: string, cardId: string): VirtualSubCard {
+    const card = this.listCards(vaultId).find((c) => c.id === cardId);
+    if (!card) throw new Error(`Sub-card ${cardId} not found.`);
+    return card;
+  }
+
+  private listCards(vaultId: string): VirtualSubCard[] {
+    const rows = this.db.db
+      .prepare(
+        "SELECT * FROM sub_cards WHERE vault_id = ? ORDER BY slot_index ASC"
+      )
+      .all(vaultId) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      vaultId: String(r.vault_id),
+      slotIndex: Number(r.slot_index),
+      label: String(r.label),
+      category: String(r.category) as CardCategory,
+      linkedService: String(r.linked_service),
+      tag: String(r.tag),
+      maskedPan: String(r.masked_pan),
+      fullPseudoPan: String(r.full_pseudo_pan),
+      last4: String(r.last4),
+      expiry: String(r.expiry),
+      cvv: String(r.cvv),
+      accentTone: String(r.accent_tone) as VirtualSubCard["accentTone"],
+      monthlyBudgetNgn: Number(r.monthly_budget_ngn),
+      allocatedBalanceNgn: Number(r.allocated_balance_ngn),
+      spentThisMonthNgn: Number(r.spent_this_month_ngn),
+      status: String(r.status) as CardStatus,
+      inactivityThresholdDays: Number(r.inactivity_threshold_days),
+      nextBillingDate: String(r.next_billing_date),
+      autoSweepEnabled: Boolean(r.auto_sweep_enabled),
+      isFreeTrial: Boolean(r.is_free_trial),
+      trialDaysTotal:
+        r.trial_days_total !== null && r.trial_days_total !== undefined
+          ? Number(r.trial_days_total)
+          : null,
+      trialDaysRemaining:
+        r.trial_days_remaining !== null && r.trial_days_remaining !== undefined
+          ? Number(r.trial_days_remaining)
+          : null,
+      cancellationMemo: r.cancellation_memo ? String(r.cancellation_memo) : null,
+      cheaperAlternative: suggestCheaperAlternative(
+        String(r.linked_service),
+        Number(r.monthly_budget_ngn)
+      ),
+      activity: JSON.parse(String(r.activity_json)) as ActivitySignal,
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  private listTasks(vaultId: string): AgentTask[] {
+    const rows = this.db.db
+      .prepare(
+        "SELECT * FROM agent_tasks WHERE vault_id = ? ORDER BY created_at DESC"
+      )
+      .all(vaultId) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      vaultId: String(r.vault_id),
+      title: String(r.title),
+      tag: String(r.tag),
+      taskType: String(r.task_type) as TaskType,
+      linkedCardId: r.linked_card_id ? String(r.linked_card_id) : null,
+      schedule: String(r.schedule) as TaskSchedule,
+      recipients: JSON.parse(String(r.recipients_json)) as TaskRecipient[],
+      totalAmountNgn: Number(r.total_amount_ngn),
+      status: String(r.status) as AgentTask["status"],
+      lastRunAt: r.last_run_at ? String(r.last_run_at) : null,
+      lastTxHash: r.last_tx_hash ? String(r.last_tx_hash) : null,
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  private listProposals(vaultId: string): AgentProposal[] {
+    const rows = this.db.db
+      .prepare(
+        "SELECT * FROM agent_proposals WHERE vault_id = ? ORDER BY created_at DESC LIMIT 30"
+      )
+      .all(vaultId) as Array<Record<string, unknown>>;
+
+    const cardsById = new Map(this.listCards(vaultId).map((c) => [c.id, c]));
+
+    return rows.map((r) => {
+      const cardId = r.card_id ? String(r.card_id) : null;
+      const linkedCard = cardId ? cardsById.get(cardId) : undefined;
+      return {
+        id: String(r.id),
+        vaultId: String(r.vault_id),
+        actionType: String(r.action_type) as AgentProposal["actionType"],
+        title: String(r.title),
+        reasoning: String(r.reasoning),
+        cardId,
+        taskId: r.task_id ? String(r.task_id) : null,
+        amountNgn: Number(r.amount_ngn),
+        projectedAnnualYieldNgn: Number(r.projected_annual_yield_ngn),
+        isFreeTrialAlert: Boolean(
+          linkedCard?.isFreeTrial ||
+            String(r.title).toLowerCase().includes("free trial")
+        ),
+        cheaperAlternative: linkedCard?.cheaperAlternative ?? null,
+        status: String(r.status) as AgentProposal["status"],
+        stellarTxHash: r.stellar_tx_hash ? String(r.stellar_tx_hash) : null,
+        createdAt: String(r.created_at),
+        resolvedAt: r.resolved_at ? String(r.resolved_at) : null,
+      };
+    });
+  }
+
+  private listTransactions(vaultId: string): LedgerTransaction[] {
+    const rows = this.db.db
+      .prepare(
+        "SELECT * FROM ledger_transactions WHERE vault_id = ? ORDER BY created_at DESC LIMIT 40"
+      )
+      .all(vaultId) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      vaultId: String(r.vault_id),
+      kind: String(r.kind) as LedgerTransaction["kind"],
+      title: String(r.title),
+      amountNgn: Number(r.amount_ngn),
+      amountXlm: Number(r.amount_xlm),
+      tag: String(r.tag),
+      status: String(r.status) as LedgerTransaction["status"],
+      stellarTxHash: r.stellar_tx_hash ? String(r.stellar_tx_hash) : null,
+      stellarExplorerUrl: r.stellar_explorer_url
+        ? String(r.stellar_explorer_url)
+        : null,
+      metadata: r.metadata_json
+        ? (JSON.parse(String(r.metadata_json)) as Record<string, unknown>)
+        : undefined,
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  private recordLedger(entry: {
+    vaultId: string;
+    kind: LedgerTransaction["kind"];
+    title: string;
+    amountNgn: number;
+    tag: string;
+    status: LedgerTransaction["status"];
+    stellarTxHash: string | null;
+    metadata?: Record<string, unknown>;
+  }): void {
+    this.db.db
+      .prepare(
+        `INSERT INTO ledger_transactions (
+          id, vault_id, kind, title, amount_ngn, amount_xlm, tag,
+          status, stellar_tx_hash, stellar_explorer_url, metadata_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        this.db.generateId("tx"),
+        entry.vaultId,
+        entry.kind,
+        entry.title,
+        entry.amountNgn,
+        ngnToXlm(entry.amountNgn),
+        entry.tag,
+        entry.status,
+        entry.stellarTxHash,
+        stellarExplorerTxUrl(entry.stellarTxHash),
+        entry.metadata ? JSON.stringify(entry.metadata) : null,
+        new Date().toISOString()
+      );
+  }
+}

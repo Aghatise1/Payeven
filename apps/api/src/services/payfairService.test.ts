@@ -1,0 +1,301 @@
+import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { MAX_SUB_CARDS } from "@payfair/shared";
+import { PayFairDatabase } from "../db/database.js";
+import { AIAgentProvider } from "../providers/aiAgent.js";
+import { SandboxCardIssuerProvider } from "../providers/cardIssuer.js";
+import {
+  StellarTestnetProvider,
+  type ProvisionedStellarVault,
+  type StellarSettlementResult,
+} from "../providers/stellar.js";
+import { LocalStorageProvider } from "../providers/storage.js";
+import { LocalSqliteAuthService } from "./authService.js";
+import { PayFairService } from "./payfairService.js";
+
+class MockStellarProvider extends StellarTestnetProvider {
+  public override async provisionDemoVault(): Promise<ProvisionedStellarVault> {
+    return {
+      mainPublicKey: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      mainSecretKey: "SAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB2",
+      yieldPublicKey: "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBX7A",
+      yieldSecretKey: "SBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB2A",
+      fundedOnTestnet: true,
+    };
+  }
+
+  public override async submitYieldSweep(): Promise<StellarSettlementResult> {
+    return {
+      settledOnChain: true,
+      txHash: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+      explorerUrl:
+        "https://stellar.expert/explorer/testnet/tx/a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+      note: "Mock settled yield sweep",
+    };
+  }
+
+  public override async submitAtomicBatchPayout(): Promise<StellarSettlementResult> {
+    return {
+      settledOnChain: true,
+      txHash: "f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2",
+      explorerUrl:
+        "https://stellar.expert/explorer/testnet/tx/f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2d3c4b5a6f1e2",
+      note: "Mock settled atomic batch",
+    };
+  }
+
+  public override async anchorTurboAgreement(): Promise<{
+    agreementHash: string;
+    settlement: StellarSettlementResult;
+  }> {
+    return {
+      agreementHash: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      settlement: {
+        settledOnChain: true,
+        txHash: "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+        explorerUrl:
+          "https://stellar.expert/explorer/testnet/tx/1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff",
+        note: "Mock turbo agreement anchored",
+      },
+    };
+  }
+
+  public override async anchorKillSwitchRevocation(): Promise<StellarSettlementResult> {
+    return {
+      settledOnChain: true,
+      txHash: "eeeeffff0000111122223333444455556666777788889999aaaabbbbccccdddd",
+      explorerUrl:
+        "https://stellar.expert/explorer/testnet/tx/eeeeffff0000111122223333444455556666777788889999aaaabbbbccccdddd",
+      note: "Mock kill switch anchored",
+    };
+  }
+}
+
+function createTestService() {
+  const db = new PayFairDatabase(":memory:");
+  return new PayFairService({
+    db,
+    cardIssuer: new SandboxCardIssuerProvider(),
+    stellar: new MockStellarProvider(),
+    ai: new AIAgentProvider(),
+    storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-receipts")),
+  });
+}
+
+describe("PayFairService core treasury engine", () => {
+  it("enforces the 10 virtual sub-card cap per account", async () => {
+    const service = createTestService();
+    const initial = await service.createDemoVault("Test Builder");
+    assert.equal(initial.cards.length, 5);
+
+    for (let i = 6; i <= MAX_SUB_CARDS; i++) {
+      service.createSubCard(initial.vault.id, {
+        label: `Card ${i}`,
+        category: "SUBSCRIPTION",
+        linkedService: `Service ${i}`,
+        tag: "Subscriptions",
+        monthlyBudgetNgn: 5000,
+        initialAllocationNgn: 5000,
+        inactivityThresholdDays: 14,
+        autoSweepEnabled: true,
+      });
+    }
+
+    const atCap = service.getDashboardSnapshot(initial.vault.id);
+    assert.equal(atCap.cards.length, MAX_SUB_CARDS);
+
+    assert.throws(() => {
+      service.createSubCard(initial.vault.id, {
+        label: "Card 11",
+        category: "SUBSCRIPTION",
+        linkedService: "Overflow",
+        tag: "Subscriptions",
+        monthlyBudgetNgn: 5000,
+        initialAllocationNgn: 1000,
+        inactivityThresholdDays: 14,
+        autoSweepEnabled: true,
+      });
+    }, /maximum 10 virtual sub-cards/i);
+  });
+
+  it("detects inactive subscriptions, freezes card, blocks renewal, and sweeps idle balance to yield", async () => {
+    const service = createTestService();
+    const initial = await service.createDemoVault("Test Builder");
+    const spotifyCard = initial.cards.find((c) => c.linkedService === "Spotify");
+    assert.ok(spotifyCard);
+
+    const pendingSpotifyProposal = initial.proposals.find(
+      (p) => p.cardId === spotifyCard.id && p.status === "PENDING_APPROVAL"
+    );
+    assert.ok(pendingSpotifyProposal, "Spotify inactivity should create pending proposal");
+
+    const beforeYield = initial.vault.yieldBalanceNgn;
+    const afterApprove = await service.approveProposal(
+      initial.vault.id,
+      pendingSpotifyProposal.id
+    );
+
+    const updatedSpotify = afterApprove.cards.find((c) => c.id === spotifyCard.id);
+    assert.equal(updatedSpotify?.status, "FROZEN");
+    assert.equal(updatedSpotify?.allocatedBalanceNgn, 0);
+    assert.equal(
+      afterApprove.vault.yieldBalanceNgn,
+      beforeYield + spotifyCard.allocatedBalanceNgn
+    );
+
+    const blockedCharge = service.simulateCardCharge(
+      initial.vault.id,
+      spotifyCard.id,
+      "Spotify Recurring",
+      2500
+    );
+    assert.equal(blockedCharge.approved, false);
+  });
+
+  it("queues tagged tasks in Ask-First Mode and auto-executes in Signed Turbo Mode until Kill Switch", async () => {
+    const service = createTestService();
+    const initial = await service.createDemoVault("Test Builder");
+    const jambTask = initial.tasks.find((t) => t.tag === "JAMB Batch");
+    assert.ok(jambTask);
+
+    // Ask-First Mode queues for approval
+    const askFirstRun = await service.triggerTask(initial.vault.id, jambTask.id);
+    assert.equal(askFirstRun.mode, "QUEUED_FOR_APPROVAL");
+
+    // Sign Turbo Autonomy Agreement
+    const turboSnap = await service.signTurboAgreement(initial.vault.id, {
+      signerName: "Test Builder",
+      maxPerTxNgn: 100_000,
+      maxMonthlyNgn: 500_000,
+      allowedTags: ["JAMB Batch", "Bills"],
+    });
+    assert.equal(turboSnap.vault.autonomyMode, "TURBO");
+    assert.ok(turboSnap.vault.turboPolicy?.agreementHash);
+
+    // Now JAMB Batch executes immediately in Turbo Mode
+    const turboRun = await service.triggerTask(initial.vault.id, jambTask.id);
+    assert.equal(turboRun.mode, "EXECUTED");
+    assert.ok(turboRun.stellarTxHash);
+
+    // Kill Switch immediately revokes Turbo Mode
+    const revoked = await service.triggerKillSwitch(initial.vault.id);
+    assert.equal(revoked.vault.autonomyMode, "ASK_FIRST");
+    assert.equal(revoked.vault.turboPolicy?.killSwitchActive, true);
+  });
+
+  it("parses raw JAMB candidate lists and strips duplicates", async () => {
+    const service = createTestService();
+    const parsed = await service.parseRawBatchList(
+      `1. Chidi Okeke, 08031112233, 7700
+       2. Bola Adewale, 08094445566, 7700
+       3. Chidi Duplicate, 08031112233, 7700`,
+      "BATCH_REGISTRATION",
+      7700
+    );
+    assert.equal(parsed.recipients.length, 2);
+    assert.equal(parsed.warnings.length, 1);
+  });
+
+  it("flags expiring free trials with cheaper alternatives and persists cancellation memo on receipt", async () => {
+    const service = createTestService();
+    const initial = await service.createDemoVault("Test Builder");
+
+    const adobeCard = initial.cards.find(
+      (c) => c.linkedService === "Adobe CC"
+    );
+    assert.ok(adobeCard, "Starter vault should seed a 7-day free trial card");
+    assert.equal(adobeCard.isFreeTrial, true);
+    assert.equal(adobeCard.trialDaysTotal, 7);
+    assert.equal(adobeCard.trialDaysRemaining, 1);
+    assert.ok(
+      adobeCard.cheaperAlternative &&
+        adobeCard.cheaperAlternative.annualSavingsNgn > 0,
+      "Card should carry a cheaper alternative suggestion"
+    );
+
+    const trialProposal = initial.proposals.find(
+      (p) => p.cardId === adobeCard.id && p.status === "PENDING_APPROVAL"
+    );
+    assert.ok(trialProposal, "Expiring free trial should generate a pending alert");
+    assert.equal(trialProposal.isFreeTrialAlert, true);
+
+    const memo = "Canceling 7-day Adobe trial before 28,500 NGN debits";
+    const afterCancel = await service.approveProposal(
+      initial.vault.id,
+      trialProposal.id,
+      memo
+    );
+
+    const frozenAdobe = afterCancel.cards.find((c) => c.id === adobeCard.id);
+    assert.equal(frozenAdobe?.status, "FROZEN");
+    assert.equal(frozenAdobe?.cancellationMemo, memo);
+
+    const receiptTx = afterCancel.transactions.find(
+      (t) =>
+        t.kind === "YIELD_SWEEP" && t.metadata?.cancellationMemo === memo
+    );
+    assert.ok(
+      receiptTx && typeof receiptTx.metadata?.receiptId === "string",
+      "Cancellation should emit a ledger transaction with receiptId and cancellationMemo"
+    );
+  });
+
+  it("registers users in local SQLite, verifies password login, and manages session tokens", async () => {
+    const db = new PayFairDatabase(":memory:");
+    const service = new PayFairService({
+      db,
+      cardIssuer: new SandboxCardIssuerProvider(),
+      stellar: new MockStellarProvider(),
+      ai: new AIAgentProvider(),
+      storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-auth")),
+    });
+    const auth = new LocalSqliteAuthService(db, service);
+
+    const created = await auth.signUp({
+      name: "Adaeze Okonkwo",
+      email: "adaeze@payeven.ng",
+      password: "secret-password",
+    });
+    assert.ok(created.token.length >= 32);
+    assert.equal(created.user.email, "adaeze@payeven.ng");
+    assert.ok(created.user.vaultId.startsWith("vault_"));
+
+    // Session resolves user
+    const me = auth.getSessionUser(created.token);
+    assert.equal(me?.id, created.user.id);
+
+    // Duplicate email rejected
+    await assert.rejects(
+      () =>
+        auth.signUp({
+          name: "Duplicate",
+          email: "adaeze@payeven.ng",
+          password: "secret-password",
+        }),
+      /already exists/i
+    );
+
+    // Wrong password rejected
+    await assert.rejects(
+      () =>
+        auth.login({
+          email: "adaeze@payeven.ng",
+          password: "wrong-password",
+        }),
+      /incorrect password/i
+    );
+
+    // Valid login succeeds and returns same vaultId
+    const loggedIn = await auth.login({
+      email: "adaeze@payeven.ng",
+      password: "secret-password",
+    });
+    assert.equal(loggedIn.user.vaultId, created.user.vaultId);
+
+    // Logout revokes token
+    auth.logout(loggedIn.token);
+    assert.equal(auth.getSessionUser(loggedIn.token), null);
+  });
+});

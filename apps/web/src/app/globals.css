@@ -1,0 +1,293 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Self-hosted uberdesigner motion piece fonts */
+@font-face {
+  font-family: "Host Grotesk";
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url("/fonts/HostGrotesk-Variable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-stretch: 75% 100%;
+  font-display: swap;
+  src: url("/fonts/InstrumentSans-Variable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "GeistLocal";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/Geist-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "GeistLocal";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/Geist-500.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "GeistMonoLocal";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/GeistMono-Variable.woff2") format("woff2");
+}
+
+html[data-locked="true"] {
+  overflow: hidden;
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --pe-bg: #f0f0f2;
+  --pe-subtle: rgba(15, 23, 20, 0.055);
+  --pe-rail: rgba(248, 248, 250, 0.74);
+  --pe-card: rgba(255, 255, 255, 0.76);
+  --pe-card-solid: #ffffff;
+  --pe-ink: #151517;
+  --pe-muted: #55555c;
+  --pe-border: rgba(11, 17, 14, 0.08);
+  --pe-border-strong: rgba(11, 17, 14, 0.14);
+  --pe-invert-bg: #151517;
+  --pe-invert-ink: #f7faf8;
+  --pe-accent: #44444c;
+  --pe-accent-bright: #c7c7ce;
+  --pe-accent-soft: rgba(100, 100, 112, 0.13);
+  --pe-accent-ink: #ffffff;
+  --pe-focal-white-bg: #ffffff;
+  --pe-focal-white-ink: #151517;
+  --pe-focal-emerald-bg: #c7c7ce;
+  --pe-focal-emerald-ink: #ffffff;
+  --pe-specular: rgba(255, 255, 255, 0.72);
+  --pe-shadow: 0 12px 32px rgba(10, 18, 15, 0.07);
+  --pe-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --pe-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  color-scheme: light;
+}
+
+html.dark {
+  --pe-bg: #101012;
+  --pe-subtle: rgba(255, 255, 255, 0.045);
+  --pe-rail: rgba(22, 22, 25, 0.72);
+  --pe-card: rgba(26, 26, 29, 0.58);
+  --pe-card-solid: #19191c;
+  --pe-ink: #f1f1f3;
+  --pe-muted: #aaaab2;
+  --pe-border: rgba(255, 255, 255, 0.08);
+  --pe-border-strong: rgba(255, 255, 255, 0.13);
+  --pe-invert-bg: #f4f4f6;
+  --pe-invert-ink: #161619;
+  --pe-accent: #c7c7ce;
+  --pe-accent-bright: #ebebef;
+  --pe-accent-soft: rgba(170, 170, 185, 0.13);
+  --pe-accent-ink: #202024;
+  --pe-focal-white-bg: #f4f4f6;
+  --pe-focal-white-ink: #161619;
+  --pe-focal-emerald-bg: #c7c7ce;
+  --pe-focal-emerald-ink: #202024;
+  --pe-specular: rgba(255, 255, 255, 0.12);
+  --pe-shadow: 0 20px 50px rgba(0, 0, 0, 0.42);
+  color-scheme: dark;
+}
+
+/* Apple Liquid Glass + Agentix Obsidian Silk-Wave Ambient Canvas (static, zero idle loops) */
+.pe-glass-canvas {
+  background-color: var(--pe-bg);
+  background-image:
+    radial-gradient(62% 48% at 14% 8%, rgba(170, 170, 185, 0.09) 0%, transparent 65%),
+    radial-gradient(50% 42% at 86% 18%, rgba(140, 140, 155, 0.08) 0%, transparent 62%),
+    radial-gradient(58% 45% at 52% 94%, rgba(255, 255, 255, 0.05) 0%, transparent 60%);
+  background-attachment: fixed;
+}
+
+html.dark .pe-glass-canvas {
+  background-image:
+    radial-gradient(58% 44% at 18% 10%, rgba(170, 170, 185, 0.10) 0%, transparent 66%),
+    radial-gradient(54% 46% at 82% 24%, rgba(100, 100, 112, 0.12) 0%, transparent 64%),
+    radial-gradient(65% 40% at 45% 82%, rgba(232, 232, 238, 0.045) 0%, transparent 62%),
+    linear-gradient(128deg, rgba(255, 255, 255, 0.025) 0%, transparent 32%, rgba(170, 170, 185, 0.028) 64%, transparent 100%);
+}
+
+/* Smoked Glass Content Surface */
+.pe-glass-panel {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.015) 100%),
+    var(--pe-card);
+  border: 1px solid var(--pe-border-strong);
+  box-shadow:
+    var(--pe-shadow),
+    inset 0 1px 0 var(--pe-specular);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+}
+
+/* Functional Liquid Glass Chrome (sidebar, top command bar, sticky composers) */
+.pe-glass-chrome {
+  background: var(--pe-rail);
+  backdrop-filter: blur(26px) saturate(160%);
+  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  box-shadow: inset 0 1px 0 var(--pe-specular);
+}
+
+/* Two-Anchor Contrast Surfaces (Agentix signature focal cards) */
+.pe-focal-white {
+  background: var(--pe-focal-white-bg);
+  color: var(--pe-focal-white-ink);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.pe-focal-emerald {
+  background: linear-gradient(160deg, #eeeeef 0%, #bdbdc5 100%);
+  color: var(--pe-focal-emerald-ink);
+  border: 1px solid rgba(245, 245, 250, 0.55);
+  box-shadow:
+    0 18px 42px rgba(40, 40, 45, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .pe-glass-panel,
+  .pe-glass-chrome {
+    background: var(--pe-card-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+* {
+  border-color: var(--pe-border);
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--pe-bg);
+  color: var(--pe-ink);
+  overflow-x: clip;
+}
+
+body {
+  background-color: var(--pe-bg);
+  color: var(--pe-ink);
+  overflow-x: clip;
+  caret-color: var(--pe-accent);
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background-color: rgba(249, 115, 22, 0.25);
+  color: var(--pe-ink);
+}
+
+a {
+  text-underline-offset: 3px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--pe-accent);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile button press feedback (Emil Kowalski: 140ms ease-out, scale 0.97) */
+.pe-press {
+  transition:
+    transform 140ms var(--pe-ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    opacity 150ms ease;
+}
+
+.pe-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Modal & sheet entrance from scale(0.96), never scale(0) */
+@keyframes peFadeScale {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.pe-modal {
+  animation: peFadeScale 200ms var(--pe-ease-out) both;
+}
+
+@keyframes peToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.pe-toast {
+  animation: peToastIn 180ms var(--pe-ease-out) both;
+}
+
+.pe-state-swap {
+  transition:
+    filter 170ms ease,
+    opacity 170ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .pe-press:active:not(:disabled) {
+    transform: none;
+  }
+  .pe-modal,
+  .pe-toast {
+    animation: none;
+  }
+}
+
+/* Clean print stylesheet */
+@media print {
+  header,
+  aside,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  * {
+    box-shadow: none !important;
+    border-color: #cccccc !important;
+  }
+}

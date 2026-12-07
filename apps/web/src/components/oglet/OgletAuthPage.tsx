@@ -1,0 +1,706 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
+import { payfairApi } from "@/lib/api";
+import s from "./OgletAuthPage.module.css";
+
+interface OgletAuthPageProps {
+  mode: "login" | "signup";
+}
+
+const INK = "#15121c";
+const INK_RGB = "21,18,28";
+const EYE_WHITE = "#fff";
+const TONGUE = "#ff6b8a";
+
+function polar(f: (a: number) => number, N = 96): string {
+  const P: [number, number][] = [];
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2;
+    const r = f(a);
+    P.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  let d = `M${P[0][0].toFixed(1)} ${P[0][1].toFixed(1)}`;
+  for (let i = 0; i < N; i++) {
+    const p0 = P[(i - 1 + N) % N];
+    const p1 = P[i];
+    const p2 = P[(i + 1) % N];
+    const p3 = P[(i + 2) % N];
+    d +=
+      `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)} ${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ` +
+      `${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)} ${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ` +
+      `${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+  }
+  return d + "Z";
+}
+
+type EyeSpec = readonly [x: number, y: number, r: number];
+interface BotSpec {
+  id: string;
+  className: string;
+  viewBox: string;
+  rot: number;
+  color: string;
+  body: string;
+  eyes: readonly EyeSpec[];
+  mouth: readonly [x: number, y: number, w: number];
+}
+
+const BOTS: readonly BotSpec[] = [
+  {
+    id: "cookie",
+    className: s.botCookie,
+    viewBox: "-105 -105 210 210",
+    rot: 12,
+    color: "#f2b705",
+    body: polar((a) => 80 * (1 + 0.075 * Math.pow(Math.abs(Math.cos(a * 6)), 0.6)) - 6),
+    eyes: [
+      [-18, -4, 21],
+      [26, -12, 18],
+    ],
+    mouth: [4, 34, 19],
+  },
+  {
+    id: "bean",
+    className: s.botBean,
+    viewBox: "-75 -165 150 330",
+    rot: -12,
+    color: "#2b4bdb",
+    body: "M-50 -95 A50 50 0 0 1 50 -95 L50 95 A50 50 0 0 1 -50 95Z",
+    eyes: [
+      [-18, -36, 17],
+      [18, -40, 17],
+    ],
+    mouth: [0, 0, 14],
+  },
+  {
+    id: "sun",
+    className: s.botSun,
+    viewBox: "-85 -85 170 170",
+    rot: 0,
+    color: "#2f9e57",
+    body: polar((a) => 52 + 14 * Math.pow(Math.max(0, Math.cos(a * 5 + Math.PI / 2)), 3) * 1.4 - 4, 120),
+    eyes: [[0, -2, 20]],
+    mouth: [0, 26, 9],
+  },
+  {
+    id: "wobble",
+    className: s.botWobble,
+    viewBox: "-115 -115 230 230",
+    rot: 14,
+    color: "#f49ac1",
+    body: polar((a) => 88 * (1 + 0.07 * Math.sin(a * 4 + 0.5) + 0.05 * Math.sin(a * 7))),
+    eyes: [
+      [-14, -14, 18],
+      [26, -18, 15],
+    ],
+    mouth: [8, 22, 14],
+  },
+  {
+    id: "pebble",
+    className: s.botPebble,
+    viewBox: "-155 -155 310 310",
+    rot: -8,
+    color: "#f2542d",
+    body: polar((a) => 126 * (1 + 0.06 * Math.sin(a * 2 + 1) + 0.04 * Math.sin(a * 3 + 2))),
+    eyes: [
+      [-28, -32, 24],
+      [26, -40, 24],
+    ],
+    mouth: [0, 8, 22],
+  },
+];
+
+const SPARKLES = [
+  { left: "14%", top: "44%", r: 8 },
+  { left: "84%", top: "48%", r: 7 },
+  { left: "26%", top: "14%", r: 7 },
+  { left: "73%", top: "18%", r: 8 },
+  { left: "30%", top: "82%", r: 6 },
+  { left: "72%", top: "80%", r: 7 },
+];
+
+const rightEye = (m: BotSpec) => m.eyes[m.eyes.length - 1];
+const sweatAt = (m: BotSpec): [number, number] => {
+  const R = rightEye(m);
+  return [R[0] + R[2] + 8, R[1] - R[2] - 4];
+};
+const heartAt = (m: BotSpec): [number, number] => [m.mouth[0] + m.mouth[2] + 16, m.mouth[1] - 6];
+function blushPath(m: BotSpec): string {
+  const L = m.eyes[0];
+  const R = rightEye(m);
+  const bl = (x: number, y: number) => `M${x - 8} ${y + 5}l4 -6M${x - 2} ${y + 5}l4 -6M${x + 4} ${y + 5}l4 -6`;
+  return bl(L[0], L[1] + L[2] + 7) + (m.eyes.length > 1 ? bl(R[0], R[1] + R[2] + 7) : "");
+}
+const SWEAT_PATH = "M0 0 C-6 9 -5 15 0 15 C5 15 6 9 0 0Z";
+const HEART_PATH = "M0 4C-2 0 -8 -1 -8 4C-8 8 -3 11 0 14C3 11 8 8 8 4C8 -1 2 0 0 4Z";
+const happyPath = (r: number) => `M${-r * 0.72} ${r * 0.2} Q0 ${-r * 0.8} ${r * 0.72} ${r * 0.2}`;
+const browPath = (r: number) => `M${-r * 0.75} ${-r - 9} Q0 ${-r - 13} ${r * 0.75} ${-r - 9}`;
+const starPath = (r: number) => `M0 ${-r}V${r}M${-r} 0H${r}`;
+
+const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
+
+interface Spring {
+  x: number;
+  v: number;
+  k: number;
+  c: number;
+}
+const spring = (k: number, c: number): Spring => ({ x: 0, v: 0, k, c });
+const step = (sp: Spring, target: number, dt: number) => {
+  sp.v += (sp.k * (target - sp.x) - sp.c * sp.v) * dt;
+  sp.x += sp.v * dt;
+};
+
+const lineStyle = {
+  fill: "none",
+  stroke: INK,
+  strokeLinecap: "round",
+  strokeLinejoin: "round",
+} as const;
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function OgletAuthPage({ mode }: OgletAuthPageProps) {
+  const router = useRouter();
+  const botsLayerRef = useRef<HTMLDivElement>(null);
+
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [shakeTick, setShakeTick] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [doneName, setDoneName] = useState<string | null>(null);
+
+  const moodRef = useRef({
+    lookX: 640,
+    lookY: 400,
+    worry: 0,
+    joy: 0,
+    relief: 0,
+    errorKick: 0,
+    hopKick: 0,
+    shy: 0,
+  });
+
+  const emailValid = EMAIL_RE.test(email.trim());
+
+  useEffect(() => {
+    moodRef.current.relief = emailValid && !errorMsg && !doneName ? 1 : 0;
+    if (emailValid) moodRef.current.worry = 0;
+  }, [emailValid, errorMsg, doneName]);
+
+  useEffect(() => {
+    let active = true;
+    payfairApi
+      .authMe()
+      .then(() => {
+        if (active) router.replace("/dashboard");
+      })
+      .catch(() => {
+        // Not signed in
+      });
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  // 60fps full-viewport spring-physics loop tracking real mouse & form focus
+  useEffect(() => {
+    const layer = botsLayerRef.current;
+    if (!layer) return;
+
+    moodRef.current.lookX = window.innerWidth / 2;
+    moodRef.current.lookY = window.innerHeight / 2;
+
+    const one = <E extends Element>(part: string, scope: ParentNode) =>
+      scope.querySelector<E>(`[data-part="${part}"]`)!;
+
+    const rigs = BOTS.map((m) => {
+      const svg = layer.querySelector<SVGSVGElement>(`[data-bot="${m.id}"]`)!;
+      const bodyG = one<SVGGElement>("body", svg);
+      return {
+        m,
+        svg,
+        bodyG,
+        face: one<SVGGElement>("face", svg),
+        eyes: [...svg.querySelectorAll<SVGGElement>('[data-part="eye"]')].map((eg, k) => ({
+          x: m.eyes[k][0],
+          y: m.eyes[k][1],
+          r: m.eyes[k][2],
+          white: one<SVGCircleElement>("white", eg),
+          clip: one<SVGCircleElement>("clip", eg),
+          pupil: one<SVGCircleElement>("pupil", eg),
+          lid: one<SVGRectElement>("lid", eg),
+          happy: one<SVGPathElement>("happy", eg),
+          brow: one<SVGPathElement>("brow", eg),
+          px: 0,
+          py: 0,
+          vx: 0,
+          vy: 0,
+        })),
+        mouth: one<SVGPathElement>("mouth", svg),
+        sweat: one<SVGPathElement>("sweat", svg),
+        blush: one<SVGPathElement>("blush", svg),
+        heart: one<SVGPathElement>("heart", svg),
+        tongue: one<SVGEllipseElement>("tongue", svg),
+        sweatAt: sweatAt(m),
+        heartAt: heartAt(m),
+        hop: spring(230, 14),
+        lean: spring(70, 13),
+        shake: spring(300, 10),
+        sq: spring(360, 17),
+        turnX: spring(80, 14),
+        turnY: spring(80, 14),
+      };
+    });
+
+    const worrySp = spring(140, 20);
+    const joySp = spring(260, 30);
+    const reliefSp = spring(90, 17);
+    const look = [window.innerWidth / 2, window.innerHeight / 2];
+    let lastErrorKick = 0;
+    let lastHopKick = 0;
+    let lastTime: number | null = null;
+    let raf = 0;
+
+    const onPointerMove = (e: PointerEvent) => {
+      moodRef.current.lookX = e.clientX;
+      moodRef.current.lookY = e.clientY;
+    };
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const tick = (now: number) => {
+      const T = now / 1000;
+      const dt = lastTime === null ? 1 / 60 : Math.min(0.05, T - lastTime);
+      lastTime = T;
+      const M = moodRef.current;
+
+      look[0] += (M.lookX - look[0]) * Math.min(1, dt * 9);
+      look[1] += (M.lookY - look[1]) * Math.min(1, dt * 9);
+
+      step(worrySp, M.worry, dt);
+      step(joySp, M.joy, dt);
+      step(reliefSp, M.relief, dt);
+
+      const er = clamp(worrySp.x, 0, 1.2);
+      const jy = clamp(joySp.x, 0, 1.2);
+      const okk = clamp(reliefSp.x, 0, 1.2);
+
+      const didError = M.errorKick !== lastErrorKick;
+      const didHop = M.hopKick !== lastHopKick;
+      lastErrorKick = M.errorKick;
+      lastHopKick = M.hopKick;
+
+      rigs.forEach((c, ci) => {
+        const m = c.m;
+        if (didError) {
+          c.shake.v += (ci % 2 ? -1 : 1) * 260;
+          c.sq.v -= 7;
+        }
+        if (didHop) {
+          c.hop.v -= 420;
+          c.sq.v -= 10;
+        }
+
+        step(c.hop, 0, dt);
+        step(c.shake, 0, dt);
+        step(c.sq, 0, dt);
+
+        const rect = c.svg.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dx = look[0] - cx;
+        const dy = look[1] - cy;
+
+        step(c.lean, clamp(dx / 380, -1, 1) * 6, dt);
+
+        const stretch = clamp(-c.hop.v / 1800, -0.12, 0.14) + c.sq.x * 0.012;
+        const sx = (1 - stretch * 0.6) * (1 + Math.sin(T * 2 + ci) * 0.012);
+        const sy = (1 + stretch) * (1 - er * 0.04) * (1 + Math.sin(T * 2 + ci + 1) * 0.012);
+
+        c.bodyG.setAttribute(
+          "transform",
+          `translate(0 ${(c.hop.x * 0.06).toFixed(2)}) rotate(${(m.rot + c.lean.x + c.shake.x * 0.06 + Math.sin(T * 1.1 + ci) * 1.3).toFixed(2)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})`
+        );
+
+        const ang = (-m.rot * Math.PI) / 180;
+        const rx0 = dx * Math.cos(ang) - dy * Math.sin(ang);
+        const ry0 = dx * Math.sin(ang) + dy * Math.cos(ang);
+        const dd = Math.hypot(rx0, ry0) || 1;
+        step(c.turnX, (rx0 / dd) * 7, dt);
+        step(c.turnY, (ry0 / dd) * 5, dt);
+        c.face.setAttribute("transform", `translate(${c.turnX.x.toFixed(2)} ${c.turnY.x.toFixed(2)})`);
+
+        c.eyes.forEach((e, k) => {
+          const d = Math.hypot(rx0, ry0) || 1;
+          const reach = e.r * 0.42;
+          const tx = M.shy ? 0 : (rx0 / d) * reach * Math.min(1, d / 90);
+          const ty = M.shy ? -reach * 0.85 : (ry0 / d) * reach * Math.min(1, d / 90);
+
+          e.vx += (140 * (tx - e.px) - 8.5 * e.vx) * dt + c.shake.v * 0.0012;
+          e.vy += (140 * (ty - e.py) - 8.5 * e.vy) * dt + c.hop.v * 0.0016;
+          e.px += e.vx * dt;
+          e.py += e.vy * dt;
+          const pr2 = Math.hypot(e.px, e.py);
+          if (pr2 > reach * 1.15) {
+            e.px *= (reach * 1.15) / pr2;
+            e.py *= (reach * 1.15) / pr2;
+          }
+
+          const pupR = e.r * (0.52 - 0.12 * er + 0.04 * okk);
+          e.pupil.setAttribute("cx", e.px.toFixed(2));
+          e.pupil.setAttribute("cy", e.py.toFixed(2));
+          e.pupil.setAttribute("r", pupR.toFixed(2));
+
+          const ph = (T + ci * 0.83) % 4.6;
+          const bl = ph < 0.16 ? Math.sin((ph / 0.16) * Math.PI) : 0;
+          const lidH = Math.max(bl, er * 0.3, M.shy * 0.35);
+          e.lid.setAttribute("height", ((2 * e.r + 4) * lidH).toFixed(2));
+
+          const hj = clamp(jy);
+          [e.white, e.pupil, e.lid].forEach((z) => z.setAttribute("opacity", (1 - hj).toFixed(3)));
+          e.happy.setAttribute("opacity", hj.toFixed(3));
+          const big = 1 + er * 0.1;
+          e.white.setAttribute("r", String(e.r * big));
+          e.clip.setAttribute("r", String(e.r * big + 1.5));
+          const side = c.eyes.length === 1 ? 0 : k === 0 ? 1 : -1;
+          e.brow.setAttribute("opacity", clamp(er).toFixed(3));
+          e.brow.setAttribute("transform", `translate(0 ${(-3 * er).toFixed(2)}) rotate(${(side * -18 * er).toFixed(2)})`);
+        });
+
+        const sw = (T * 0.9 + ci * 0.3) % 1;
+        c.sweat.setAttribute("transform", `translate(${c.sweatAt[0]} ${(c.sweatAt[1] + sw * 14).toFixed(1)})`);
+        c.sweat.setAttribute("opacity", (clamp(er) * (1 - sw)).toFixed(3));
+        c.blush.setAttribute("opacity", (clamp(jy) * 0.9).toFixed(3));
+        const hf = (T * 0.7 + ci * 0.37) % 1;
+        c.heart.setAttribute(
+          "transform",
+          `translate(${(c.heartAt[0] + Math.sin(hf * 6) * 3).toFixed(1)} ${(c.heartAt[1] - hf * 22).toFixed(1)}) scale(${(0.8 + 0.3 * hf).toFixed(2)})`
+        );
+        c.heart.setAttribute("opacity", (clamp(jy) * Math.sin(Math.PI * hf)).toFixed(3));
+
+        const [mx, my, mw] = m.mouth;
+        const smVal = lerp(0.25, -0.85, clamp(er)) * (1 - Math.max(okk * 0.7, jy)) + Math.max(okk * 0.55, jy);
+        const op = clamp(jy);
+        const w = mw * (1 + 0.15 * jy - 0.15 * er);
+        const cy1 = my + w * 0.85 * smVal + op * w * 0.5;
+        const cy2 = my + op * w * 0.25;
+        c.mouth.setAttribute(
+          "d",
+          `M${(mx - w).toFixed(1)} ${my} Q${mx} ${cy1.toFixed(1)} ${(mx + w).toFixed(1)} ${my} Q${mx} ${cy2.toFixed(1)} ${(mx - w).toFixed(1)} ${my}Z`
+        );
+        c.mouth.setAttribute("fill", `rgba(${INK_RGB},${op.toFixed(3)})`);
+        c.tongue.setAttribute("cx", String(mx));
+        c.tongue.setAttribute("cy", (my + w * 0.6 * op).toFixed(1));
+        c.tongue.setAttribute("opacity", (op * 0.9).toFixed(3));
+        c.tongue.setAttribute("rx", (w * 0.45 * op).toFixed(2));
+      });
+
+      if (!reduced) raf = requestAnimationFrame(tick);
+    };
+
+    raf = requestAnimationFrame(tick);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("pointermove", onPointerMove);
+    };
+  }, []);
+
+  function focusInputTarget(el: HTMLElement, isPassword = false) {
+    const r = el.getBoundingClientRect();
+    moodRef.current.lookX = r.left + r.width / 2;
+    moodRef.current.lookY = r.top + r.height / 2;
+    moodRef.current.shy = isPassword ? 1 : 0;
+  }
+
+  function triggerError(msg: string) {
+    setErrorMsg(msg);
+    setShakeTick((n) => n + 1);
+    moodRef.current.worry = 1;
+    moodRef.current.errorKick += 1;
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    moodRef.current.shy = 0;
+
+    if (mode === "signup" && name.trim().length < 2) {
+      triggerError("Enter your name first");
+      return;
+    }
+    if (!EMAIL_RE.test(email.trim())) {
+      triggerError("Enter a valid email address");
+      return;
+    }
+    if (password.length < 6) {
+      triggerError("Password must be at least 6 characters");
+      return;
+    }
+
+    setErrorMsg(null);
+    moodRef.current.worry = 0;
+    setSubmitting(true);
+
+    try {
+      const session =
+        mode === "signup"
+          ? await payfairApi.authSignup({
+              name: name.trim(),
+              email: email.trim(),
+              password,
+            })
+          : await payfairApi.authLogin({
+              email: email.trim(),
+              password,
+            });
+
+      const firstName = session.user.name.split(" ")[0] || "friend";
+      setDoneName(firstName);
+      moodRef.current.joy = 1;
+      moodRef.current.hopKick += 1;
+      window.setTimeout(() => {
+        moodRef.current.hopKick += 1;
+      }, 420);
+      window.setTimeout(() => {
+        router.push("/dashboard");
+      }, 1050);
+    } catch (err) {
+      triggerError(err instanceof Error ? err.message : "Could not sign in.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const strengthPct = Math.min(100, Math.round((password.length / 8) * 100));
+  const strengthColor = password.length < 6 ? "var(--weak)" : "var(--ok)";
+
+  const heading = doneName
+    ? `You're in, ${doneName}!`
+    : mode === "signup"
+      ? "Join PayEven"
+      : "Welcome back";
+
+  return (
+    <div className={s.viewport}>
+      <header className={s.topBar}>
+        <Link href="/">&larr; PayEven</Link>
+        <Link href={mode === "login" ? "/signup" : "/login"}>
+          {mode === "login" ? "Sign up" : "Sign in"}
+        </Link>
+      </header>
+
+      {/* Subtle twinkling sparkles */}
+      <div className={s.sparkleLayer} aria-hidden="true">
+        {SPARKLES.map((sp, i) => (
+          <svg
+            key={i}
+            width={sp.r * 2 + 4}
+            height={sp.r * 2 + 4}
+            viewBox={`${-sp.r - 2} ${-sp.r - 2} ${sp.r * 2 + 4} ${sp.r * 2 + 4}`}
+            style={{ position: "absolute", left: sp.left, top: sp.top, opacity: 0.35 }}
+          >
+            <path d={starPath(sp.r)} stroke={INK} strokeWidth={1.6} strokeLinecap="round" />
+          </svg>
+        ))}
+      </div>
+
+      {/* 5 Oglet Bots scattered organically across the full viewport */}
+      <div ref={botsLayerRef} className={s.botLayer} aria-hidden="true">
+        {BOTS.map((m) => (
+          <svg
+            key={m.id}
+            data-bot={m.id}
+            viewBox={m.viewBox}
+            className={`${s.bot} ${m.className}`}
+          >
+            <g data-part="body">
+              <path d={m.body} fill={m.color} />
+              <g data-part="face">
+                {m.eyes.map(([x, y, r], k) => {
+                  const clip = `oglet-full-eye-${m.id}-${k}`;
+                  return (
+                    <g key={k} data-part="eye" transform={`translate(${x} ${y})`}>
+                      <clipPath id={clip}>
+                        <circle data-part="clip" r={r} />
+                      </clipPath>
+                      <circle data-part="white" r={r} fill={EYE_WHITE} />
+                      <g clipPath={`url(#${clip})`}>
+                        <circle data-part="pupil" r={r * 0.52} fill={INK} />
+                        <rect data-part="lid" x={-r - 2} y={-r - 2} width={2 * r + 4} height={0} fill={m.color} />
+                      </g>
+                      <path data-part="happy" d={happyPath(r)} {...lineStyle} strokeWidth={2.6} opacity={0} />
+                      <path data-part="brow" d={browPath(r)} {...lineStyle} strokeWidth={2.2} opacity={0} />
+                    </g>
+                  );
+                })}
+                <path data-part="mouth" {...lineStyle} strokeWidth={2.2} />
+                <path data-part="sweat" d={SWEAT_PATH} {...lineStyle} strokeWidth={1.8} opacity={0} />
+                <path data-part="blush" d={blushPath(m)} {...lineStyle} strokeWidth={1.5} opacity={0} />
+                <path data-part="heart" d={HEART_PATH} {...lineStyle} strokeWidth={1.8} opacity={0} />
+                <ellipse data-part="tongue" rx={m.mouth[2] * 0.45} ry={m.mouth[2] * 0.22} fill={TONGUE} opacity={0} />
+              </g>
+            </g>
+          </svg>
+        ))}
+      </div>
+
+      {/* Centered Native Form (clean card on laptop, edge-to-edge native on phone) */}
+      <main id="main-content" className={s.formCard}>
+        <h1 className={s.title}>{heading}</h1>
+
+        <form onSubmit={handleSubmit} className={s.form} noValidate>
+          {mode === "signup" && (
+            <div className={s.fieldGroup}>
+              <label htmlFor="auth-name" className={s.label}>
+                Name
+              </label>
+              <div className={s.inputBox}>
+                <input
+                  id="auth-name"
+                  type="text"
+                  autoComplete="name"
+                  value={name}
+                  onFocus={(e) => focusInputTarget(e.currentTarget)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setErrorMsg(null);
+                    moodRef.current.worry = 0;
+                  }}
+                  placeholder="Your name"
+                  className={s.input}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className={s.fieldGroup}>
+            <label htmlFor="auth-email" className={s.label}>
+              Email
+            </label>
+            <div
+              key={`email-${shakeTick}`}
+              className={`${s.inputBox} ${errorMsg && !emailValid ? s.shake : ""}`}
+              data-state={errorMsg && !emailValid ? "error" : ""}
+            >
+              <input
+                id="auth-email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onFocus={(e) => focusInputTarget(e.currentTarget)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setErrorMsg(null);
+                  moodRef.current.worry = 0;
+                }}
+                placeholder="you@email.com"
+                className={s.input}
+              />
+              {emailValid && (
+                <span className={s.check} aria-label="Valid email">
+                  ✓
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className={s.fieldGroup}>
+            <label htmlFor="auth-password" className={s.label}>
+              Password
+            </label>
+            <div
+              key={`pw-${shakeTick}`}
+              className={`${s.inputBox} ${errorMsg && emailValid ? s.shake : ""}`}
+              data-state={errorMsg && emailValid ? "error" : ""}
+            >
+              <input
+                id="auth-password"
+                type={showPassword ? "text" : "password"}
+                autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                value={password}
+                onFocus={(e) => focusInputTarget(e.currentTarget, true)}
+                onBlur={() => {
+                  moodRef.current.shy = 0;
+                }}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setErrorMsg(null);
+                  moodRef.current.worry = 0;
+                }}
+                placeholder={mode === "signup" ? "6+ characters" : "Enter password"}
+                className={s.input}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className={s.eyeBtn}
+              >
+                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+
+            {mode === "signup" && (
+              <div className={s.meter} aria-hidden="true">
+                <div
+                  className={s.strength}
+                  style={{ width: `${strengthPct}%`, backgroundColor: strengthColor }}
+                />
+              </div>
+            )}
+          </div>
+
+          {errorMsg && (
+            <p role="alert" className={s.errorMsg}>
+              {errorMsg}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={submitting || Boolean(doneName)}
+            data-done={doneName ? "true" : "false"}
+            className={s.submitBtn}
+          >
+            {submitting && <span className={s.spinner} aria-hidden="true" />}
+            <span>
+              {doneName
+                ? mode === "signup"
+                  ? "Welcome aboard"
+                  : "Welcome back"
+                : submitting
+                  ? mode === "signup"
+                    ? "Creating..."
+                    : "Signing in..."
+                  : mode === "signup"
+                    ? "Create account"
+                    : "Sign in"}
+            </span>
+          </button>
+        </form>
+
+        <p className={s.switchRow}>
+          {mode === "login" ? (
+            <>
+              New to PayEven? <Link href="/signup">Sign up</Link>
+            </>
+          ) : (
+            <>
+              Already a member? <Link href="/login">Log in</Link>
+            </>
+          )}
+        </p>
+      </main>
+    </div>
+  );
+}
