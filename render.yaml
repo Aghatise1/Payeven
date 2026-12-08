@@ -3,7 +3,7 @@ services:
     name: payeven-api
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build -w @payfair/shared && npm run build -w @payfair/api
+    buildCommand: npm ci --include=dev && npm run build -w @payfair/shared && npm run build -w @payfair/api
     startCommand: npm run start -w @payfair/api
     healthCheckPath: /api/health
     envVars:
