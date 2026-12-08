@@ -58,7 +58,7 @@ export function sqliteQueries(db: DatabaseSync): DatabaseQueries {
   })));
 }
 
-export async function connectPostgres(connectionString: string, schemaSql: string) {
+export async function connectPostgres(connectionString: string, schemaSql: string | null) {
   const url = new URL(connectionString);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (!["postgres:", "postgresql:"].includes(url.protocol)) throw new Error("Invalid PayEven database protocol.");
@@ -121,7 +121,13 @@ export async function connectPostgres(connectionString: string, schemaSql: strin
     return context.getStore() ? execute() : transaction(execute);
   };
   try {
-    await transaction(async () => { await context.getStore()!.query(schemaSql); }, true);
+    if (schemaSql) {
+      await transaction(async () => { await context.getStore()!.query(schemaSql); }, true);
+    } else {
+      await transaction(async () => {
+        await context.getStore()!.query("SELECT id FROM payeven_private.vaults LIMIT 0");
+      });
+    }
   } catch (error) {
     await pool.end();
     throw error;

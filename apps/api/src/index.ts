@@ -112,7 +112,7 @@ export async function createApp(dbPath = DB_PATH) {
   if (!databaseUrl && process.env.PAYEVEN_DATABASE_REQUIRED === "true") {
     throw new Error("PAYEVEN_DATABASE_URL is required.");
   }
-  const db = databaseUrl ? await PayFairDatabase.postgres(databaseUrl) : new PayFairDatabase(dbPath);
+  const db = databaseUrl ? await PayFairDatabase.postgres(databaseUrl, process.env.PAYEVEN_DATABASE_MANAGE_SCHEMA !== "false") : new PayFairDatabase(dbPath);
   const cardIssuer = createCardIssuerProvider();
   const stellar = new StellarTestnetProvider();
   const ai = new AIAgentProvider();

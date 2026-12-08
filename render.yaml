@@ -11,29 +11,9 @@ services:
         value: production
       - key: PAYEVEN_DATABASE_REQUIRED
         value: "true"
+      - key: PAYEVEN_DATABASE_MANAGE_SCHEMA
+        value: "false"
       - key: PAYEVEN_DATABASE_URL
         sync: false
       - key: PORT
         value: 4000
-      - key: CORS_ORIGIN
-        sync: false
-      - key: NEXT_PUBLIC_SITE_URL
-        sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_ANON_KEY
-        sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY
-        sync: false
-      - key: COINGECKO_API_KEY
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: RESEND_API_KEY
-        sync: false
-      - key: AUTH_EMAIL_CODE_SECRET
-        sync: false
-      - key: EMAIL_FROM
-        sync: false

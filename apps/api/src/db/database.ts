@@ -222,12 +222,12 @@ export class PayFairDatabase extends ExistingDatabase {
     super(sqliteQueries(db), () => db.close());
   }
 
-  static async postgres(url: string): Promise<PayFairDatabase> {
+  static async postgres(url: string, manageSchema = true): Promise<PayFairDatabase> {
     const postgresTables = tablesSql.replace(/\bREAL\b/g, "DOUBLE PRECISION")
       .replace(/(expires_at|resend_after) INTEGER/g, "$1 BIGINT");
     const postgresMigrations = migrations.map((sql) => sql.replace("ADD COLUMN ", "ADD COLUMN IF NOT EXISTS ")
       .replace(/(pin_active_at|pin_blocked_until) INTEGER/g, "$1 BIGINT"));
-    const { queries, close } = await connectPostgres(url, [postgresTables, ...postgresMigrations].join(";\n"));
+    const { queries, close } = await connectPostgres(url, manageSchema ? [postgresTables, ...postgresMigrations].join(";\n") : null);
     return new ExistingDatabase(queries, close);
   }
 }
