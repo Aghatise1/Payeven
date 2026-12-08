@@ -95,7 +95,8 @@ export async function connectPostgres(connectionString: string, schemaSql: strin
         await client.query("CREATE SCHEMA IF NOT EXISTS payeven_private");
         await client.query("REVOKE ALL ON SCHEMA payeven_private FROM PUBLIC");
       }
-      await client.query("SET LOCAL search_path = payeven_private, pg_catalog");
+      // Preserve the round-trip representation of wallet and ledger amounts.
+      await client.query("SET LOCAL search_path = payeven_private, pg_catalog; SET LOCAL extra_float_digits = 3");
       const result = await context.run(client, action);
       await client.query("COMMIT");
       return result;
