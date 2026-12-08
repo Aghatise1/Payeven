@@ -182,7 +182,7 @@ async function fetchOnChainNativeBalance(
         signal: AbortSignal.timeout(6_000),
       });
       if (!r.ok) return 0;
-      const data = (await r.json()) as {
+      const data = await r.json() as {
         balances?: Array<{ asset_type: string; balance: string }>;
       };
       const native = data.balances?.find((b) => b.asset_type === "native");
@@ -202,7 +202,7 @@ async function fetchOnChainNativeBalance(
         signal: AbortSignal.timeout(6_000),
       });
       if (!r.ok) return null;
-      const data = (await r.json()) as { result?: string };
+      const data = await r.json() as { result?: string };
       if (!data.result) return null;
       return Number(BigInt(data.result)) / 1e18;
     }
@@ -220,7 +220,7 @@ async function fetchOnChainNativeBalance(
         signal: AbortSignal.timeout(6_000),
       });
       if (!r.ok) return null;
-      const data = (await r.json()) as { result?: { value?: number } };
+      const data = await r.json() as { result?: { value?: number } };
       return typeof data.result?.value === "number" ? data.result.value / 1e9 : null;
     }
 
@@ -237,7 +237,7 @@ async function fetchOnChainNativeBalance(
         signal: AbortSignal.timeout(6_000),
       });
       if (!r.ok) return null;
-      const data = (await r.json()) as { result?: { totalBalance?: string } };
+      const data = await r.json() as { result?: { totalBalance?: string } };
       return data.result?.totalBalance ? Number(data.result.totalBalance) / 1e9 : 0;
     }
 
@@ -247,7 +247,7 @@ async function fetchOnChainNativeBalance(
         { signal: AbortSignal.timeout(6_000) }
       );
       if (!r.ok) return null;
-      const data = (await r.json()) as { ok?: boolean; result?: string };
+      const data = await r.json() as { ok?: boolean; result?: string };
       return data.ok && data.result ? Number(data.result) / 1e9 : 0;
     }
   } catch {
@@ -270,9 +270,9 @@ export class MultiWalletService {
     private readonly payfair: PayFairService
   ) {}
 
-  public getPortfolio(vaultId: string): MultiWalletPortfolio {
-    const snap = this.payfair.getDashboardSnapshot(vaultId);
-    const rows = this.db.db
+  public async getPortfolio(vaultId: string): Promise<MultiWalletPortfolio> {
+    const snap = await this.payfair.getDashboardSnapshot(vaultId);
+    const rows = await this.db.db
       .prepare(
         "SELECT chain_id, address, balance_native, usd_rate, balance_usd FROM wallet_chains WHERE vault_id = ?"
       )
@@ -323,14 +323,14 @@ export class MultiWalletService {
     };
   }
 
-  public createUnifiedWallet(vaultId: string): MultiWalletPortfolio {
-    let snap = this.payfair.getDashboardSnapshot(vaultId);
+  public async createUnifiedWallet(vaultId: string): Promise<MultiWalletPortfolio> {
+    let snap = await this.payfair.getDashboardSnapshot(vaultId);
     if (!snap.vault.stellarPublicKey) {
-      snap = this.payfair.createTestnetWallet(vaultId);
+      snap = await this.payfair.createTestnetWallet(vaultId);
     }
 
     const now = new Date().toISOString();
-    const existingRows = this.db.db
+    const existingRows = await this.db.db
       .prepare("SELECT chain_id, address, secret_key FROM wallet_chains WHERE vault_id = ?")
       .all(vaultId) as unknown as Array<{
       chain_id: string;
@@ -348,10 +348,11 @@ export class MultiWalletService {
       : generateChainAddress("EVM");
 
     const insert = this.db.db.prepare(
-      `INSERT OR IGNORE INTO wallet_chains (
+      `INSERT INTO wallet_chains (
         id, vault_id, chain_id, family, network_name, symbol,
         address, secret_key, balance_native, usd_rate, balance_usd, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(vault_id, chain_id) DO NOTHING`
     );
 
     for (const spec of CHAIN_SPECS) {
@@ -369,7 +370,7 @@ export class MultiWalletService {
         addr = gen.address;
         sec = gen.secretKey;
       }
-      insert.run(
+      await insert.run(
         this.db.generateId("wc"),
         vaultId,
         spec.chainId,
@@ -385,7 +386,7 @@ export class MultiWalletService {
       );
     }
 
-    return this.getPortfolio(vaultId);
+    return await this.getPortfolio(vaultId);
   }
 
   /**
@@ -395,7 +396,7 @@ export class MultiWalletService {
     portfolio: MultiWalletPortfolio;
     syncedChains: WalletChainId[];
   }> {
-    const portfolio = this.getPortfolio(vaultId);
+    const portfolio = await this.getPortfolio(vaultId);
     if (!portfolio.hasWallet) {
       return { portfolio, syncedChains: [] };
     }
@@ -417,14 +418,14 @@ export class MultiWalletService {
           syncedChains.push(spec.chainId);
           if (liveNative > 0) {
             const liveUsd = Number((liveNative * spec.usdRate).toFixed(2));
-            update.run(liveNative, liveUsd, vaultId, spec.chainId);
+            await update.run(liveNative, liveUsd, vaultId, spec.chainId);
           }
         }
       })
     );
 
     return {
-      portfolio: this.getPortfolio(vaultId),
+      portfolio: await this.getPortfolio(vaultId),
       syncedChains,
     };
   }
@@ -441,7 +442,7 @@ export class MultiWalletService {
     const spec = CHAIN_SPECS.find((c) => c.chainId === chainId);
     if (!spec) throw new Error("Unsupported blockchain network.");
 
-    const current = this.createUnifiedWallet(vaultId);
+    const current = await this.createUnifiedWallet(vaultId);
     const chain = current.chains.find((c) => c.chainId === chainId);
     const address = chain?.address || "";
 
@@ -451,13 +452,13 @@ export class MultiWalletService {
         const funded = await this.payfair.requestTestnetFunds(vaultId);
         const liveXlm = Number(funded.balance || 10_000);
         const liveUsd = Number((liveXlm * spec.usdRate).toFixed(2));
-        this.db.db
+        await this.db.db
           .prepare(
             `UPDATE wallet_chains SET balance_native = ?, balance_usd = ? WHERE vault_id = ? AND chain_id = 'stellar'`
           )
           .run(liveXlm, liveUsd, vaultId);
         return {
-          portfolio: this.getPortfolio(vaultId),
+          portfolio: await this.getPortfolio(vaultId),
           note: `Stellar Friendbot funded ${liveXlm.toLocaleString()} XLM on-chain ($${liveUsd.toFixed(2)}).`,
           mode: "ON_CHAIN",
           txHash: null,
@@ -481,17 +482,17 @@ export class MultiWalletService {
           }),
           signal: AbortSignal.timeout(10_000),
         });
-        const data = (await r.json()) as { result?: string; error?: { message?: string } };
+        const data = await r.json() as { result?: string; error?: { message?: string } };
         if (r.ok && data.result) {
           const addedSol = 0.1;
           const addedUsd = Number((addedSol * spec.usdRate).toFixed(2));
-          this.db.db
+          await this.db.db
             .prepare(
               `UPDATE wallet_chains SET balance_native = balance_native + ?, balance_usd = balance_usd + ? WHERE vault_id = ? AND chain_id = 'solana'`
             )
             .run(addedSol, addedUsd, vaultId);
           return {
-            portfolio: this.getPortfolio(vaultId),
+            portfolio: await this.getPortfolio(vaultId),
             note: `Solana Devnet airdropped 0.1 SOL on-chain (tx ${data.result.slice(0, 10)}…).`,
             mode: "ON_CHAIN",
             txHash: data.result,
@@ -514,13 +515,13 @@ export class MultiWalletService {
         if (r.ok) {
           const addedSui = 1;
           const addedUsd = Number((addedSui * spec.usdRate).toFixed(2));
-          this.db.db
+          await this.db.db
             .prepare(
               `UPDATE wallet_chains SET balance_native = balance_native + ?, balance_usd = balance_usd + ? WHERE vault_id = ? AND chain_id = 'sui'`
             )
             .run(addedSui, addedUsd, vaultId);
           return {
-            portfolio: this.getPortfolio(vaultId),
+            portfolio: await this.getPortfolio(vaultId),
             note: `Sui Testnet faucet sent 1 SUI on-chain to ${address.slice(0, 10)}….`,
             mode: "ON_CHAIN",
             txHash: null,
@@ -534,7 +535,7 @@ export class MultiWalletService {
     // 4. Sandbox fallback (when EVM/TON public faucets require CAPTCHA or Devnet rate-limits)
     const faucetUsd = 10;
     const faucetNative = Number((faucetUsd / spec.usdRate).toFixed(6));
-    this.db.db
+    await this.db.db
       .prepare(
         `UPDATE wallet_chains
          SET balance_native = balance_native + ?,
@@ -544,22 +545,22 @@ export class MultiWalletService {
       .run(faucetNative, faucetUsd, vaultId, chainId);
 
     return {
-      portfolio: this.getPortfolio(vaultId),
+      portfolio: await this.getPortfolio(vaultId),
       note: `Credited $${faucetUsd.toFixed(2)} (${faucetNative} ${spec.symbol}) on ${spec.name} ${spec.network} (sandbox fallback — use Sync On-Chain after funding via official faucet).`,
       mode: "SANDBOX_FALLBACK",
       txHash: null,
     };
   }
 
-  public sendFromChain(
+  public async sendFromChain(
     vaultId: string,
     chainId: WalletChainId,
     input: { destination: string; amountUsd: number; memo?: string }
-  ): { portfolio: MultiWalletPortfolio; txRef: string } {
+  ): Promise<{ portfolio: MultiWalletPortfolio; txRef: string }> {
     const spec = CHAIN_SPECS.find((c) => c.chainId === chainId);
     if (!spec) throw new Error("Unsupported blockchain network.");
 
-    const row = this.db.db
+    const row = await this.db.db
       .prepare(
         "SELECT balance_native, balance_usd, address FROM wallet_chains WHERE vault_id = ? AND chain_id = ?"
       )
@@ -579,7 +580,7 @@ export class MultiWalletService {
     const nativeAmount = Number((input.amountUsd / spec.usdRate).toFixed(6));
     const txRef = `${chainId}_tx_${crypto.randomBytes(6).toString("hex")}`;
 
-    this.db.db
+    await this.db.db
       .prepare(
         `UPDATE wallet_chains
          SET balance_native = MAX(0, balance_native - ?),
@@ -589,7 +590,7 @@ export class MultiWalletService {
       .run(nativeAmount, input.amountUsd, vaultId, chainId);
 
     return {
-      portfolio: this.getPortfolio(vaultId),
+      portfolio: await this.getPortfolio(vaultId),
       txRef,
     };
   }

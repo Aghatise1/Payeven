@@ -9,6 +9,10 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: PAYEVEN_DATABASE_REQUIRED
+        value: "true"
+      - key: PAYEVEN_DATABASE_URL
+        sync: false
       - key: PORT
         value: 4000
       - key: CORS_ORIGIN

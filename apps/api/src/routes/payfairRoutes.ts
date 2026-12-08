@@ -81,7 +81,7 @@ export function createPayFairRouter(
     }));
     router.post("/auth/reset-password", asyncHandler(async (req, res) => {
       const input = SignUpSchema.pick({ password: true }).extend({ email: emailSchema, code: codeSchema }).parse(req.body);
-      auth.resetPassword(input.email, input.code, input.password);
+      await auth.resetPassword(input.email, input.code, input.password);
       res.json({ ok: true });
     }));
     const timeoutSchema = z.object({ timeoutMinutes: z.number().int().min(0).max(60) });
@@ -94,27 +94,27 @@ export function createPayFairRouter(
     }));
     router.post("/auth/pin/:operation", asyncHandler(async (req, res) => {
       const token = extractBearerToken(req);
-      const user = auth.getSessionUser(token);
+      const user = await auth.getSessionUser(token);
       if (!user) {
         res.status(401).json({ error: "Sign in first." });
         return;
       }
       const operation = req.params.operation;
-      const access = auth.pinAccess(token, user);
+      const access = await auth.pinAccess(token, user);
       if (operation === "setup" && access === "setup") {
-        const updated = auth.setupPin(user.id, pinSchema.parse(req.body).pin);
-        auth.unlockSession(token);
+        const updated = await auth.setupPin(user.id, pinSchema.parse(req.body).pin);
+        await auth.unlockSession(token);
         res.json({ user: updated, pinAccess: "ready" });
       } else if (operation === "unlock" && access === "unlock") {
-        if (!auth.verifyPin(user.id, pinSchema.parse(req.body).pin)) {
+        if (!(await auth.verifyPin(user.id, pinSchema.parse(req.body).pin))) {
           res.status(403).json({ error: "Incorrect PIN or too many attempts. Try again in a few minutes." });
           return;
         }
-        auth.unlockSession(token);
+        await auth.unlockSession(token);
         res.json({ user, pinAccess: "ready" });
       } else if (operation === "settings" && access === "ready") {
-        const updated = auth.updatePinSettings(user.id, timeoutSchema.parse(req.body).timeoutMinutes);
-        auth.unlockSession(token);
+        const updated = await auth.updatePinSettings(user.id, timeoutSchema.parse(req.body).timeoutMinutes);
+        await auth.unlockSession(token);
         res.json({ user: updated, pinAccess: "ready" });
       } else {
         res.status(409).json({ error: "PIN state changed. Refresh and try again." });
@@ -125,7 +125,7 @@ export function createPayFairRouter(
       asyncHandler(async (req, res) => {
         const input = SignUpSchema.extend({ code: codeSchema.optional() }).parse(req.body);
         const session = await auth.signUp(input);
-        if (auth.emailVerified(session.user.id) || process.env.NODE_ENV !== "production") {
+        if (await auth.emailVerified(session.user.id) || process.env.NODE_ENV !== "production") {
           void sendWelcomeEmail(input.email, input.name).catch(() => {});
         }
         res.status(201).json(session);
@@ -140,12 +140,12 @@ export function createPayFairRouter(
       "/email/test",
       asyncHandler(async (req, res) => {
         const token = extractBearerToken(req);
-        const user = auth.getSessionUser(token);
+        const user = await auth.getSessionUser(token);
         if (!user) {
           res.status(401).json({ error: "Sign in first." });
           return;
         }
-        if (process.env.NODE_ENV === "production" && !auth.emailVerified(user.id)) {
+        if (process.env.NODE_ENV === "production" && !(await auth.emailVerified(user.id))) {
           res.status(403).json({ error: "Verify your email before sending a test." });
           return;
         }
@@ -174,28 +174,28 @@ export function createPayFairRouter(
       })
     );
 
-    router.get("/auth/me", (req, res) => {
+    router.get("/auth/me", asyncHandler(async (req, res) => {
       const token = extractBearerToken(req);
-      const user = auth.getSessionUser(token);
+      const user = await auth.getSessionUser(token);
       if (!user) {
         res.status(401).json({ error: "Not signed in" });
         return;
       }
-      res.json({ user, pinAccess: auth.pinAccess(token, user, req.query.active === '1') });
-    });
+      res.json({ user, pinAccess: await auth.pinAccess(token, user, req.query.active === '1') });
+    }));
 
-    router.post("/auth/logout", (req, res) => {
+    router.post("/auth/logout", asyncHandler(async (req, res) => {
       const token = extractBearerToken(req);
-      auth.logout(token);
+      await auth.logout(token);
       res.json({ ok: true });
-    });
+    }));
   }
 
   // --- Vault / Session Bootstrap (Strict Per-Account Isolation) ---
   if (auth) {
-    router.use("/vault/:vaultId", (req, res, next) => {
+    router.use("/vault/:vaultId", asyncHandler(async (req, res, next) => {
       const token = extractBearerToken(req);
-      const user = auth.getSessionUser(token);
+      const user = await auth.getSessionUser(token);
       if (!user) {
         res.status(401).json({ error: "Sign in to access your vault." });
         return;
@@ -204,12 +204,12 @@ export function createPayFairRouter(
         res.status(403).json({ error: "Access denied: you can only access your own vault." });
         return;
       }
-      if (auth.pinAccess(token, user, true) !== "ready") {
+      if (await auth.pinAccess(token, user, true) !== "ready") {
         res.status(423).json({ error: "Unlock your vault with your app PIN." });
         return;
       }
       next();
-    });
+    }));
   }
 
   router.get(
@@ -219,7 +219,7 @@ export function createPayFairRouter(
         typeof req.query.vaultId === "string" ? req.query.vaultId : undefined;
       if (auth) {
         const token = extractBearerToken(req);
-        const user = auth.getSessionUser(token);
+        const user = await auth.getSessionUser(token);
         if (!user) {
           res.status(401).json({ error: "Sign in to access your vault." });
           return;
@@ -228,15 +228,15 @@ export function createPayFairRouter(
           res.status(403).json({ error: "Access denied: you can only access your own vault." });
           return;
         }
-        if (auth.pinAccess(token, user, true) !== "ready") {
+        if (await auth.pinAccess(token, user, true) !== "ready") {
           res.status(423).json({ error: "Unlock your vault with your app PIN." });
           return;
         }
-        res.json(service.getDashboardSnapshot(user.vaultId));
+        res.json(await service.getDashboardSnapshot(user.vaultId));
         return;
       }
       const snapshot = requestedVaultId
-        ? service.getDashboardSnapshot(requestedVaultId)
+        ? await service.getDashboardSnapshot(requestedVaultId)
         : await service.getOrCreateDefaultDemoVault();
       res.json(snapshot);
     })
@@ -259,38 +259,38 @@ export function createPayFairRouter(
     })
   );
 
-  router.post("/vault/:vaultId/wallet", (req, res, next) => {
+  router.post("/vault/:vaultId/wallet", asyncHandler(async (req, res, next) => {
     try {
-      res.json(service.createTestnetWallet(String(req.params.vaultId)));
+      res.json(await service.createTestnetWallet(String(req.params.vaultId)));
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
   // --- 7-Chain Unified Multi-Wallet Hub (Stellar + EVM + Solana + TON + Sui) ---
-  router.get("/vault/:vaultId/wallets", (req, res, next) => {
+  router.get("/vault/:vaultId/wallets", asyncHandler(async (req, res, next) => {
     try {
       if (!multiWallet) {
         res.status(501).json({ error: "Multi-wallet service not initialized." });
         return;
       }
-      res.json(multiWallet.getPortfolio(String(req.params.vaultId)));
+      res.json(await multiWallet.getPortfolio(String(req.params.vaultId)));
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
-  router.post("/vault/:vaultId/wallets/create", (req, res, next) => {
+  router.post("/vault/:vaultId/wallets/create", asyncHandler(async (req, res, next) => {
     try {
       if (!multiWallet) {
         res.status(501).json({ error: "Multi-wallet service not initialized." });
         return;
       }
-      res.status(201).json(multiWallet.createUnifiedWallet(String(req.params.vaultId)));
+      res.status(201).json(await multiWallet.createUnifiedWallet(String(req.params.vaultId)));
     } catch (error) {
       next(error);
     }
-  });
+  }));
 
   router.post("/vault/:vaultId/wallets/sync", asyncHandler(async (req, res) => {
     if (!multiWallet) {
@@ -316,7 +316,7 @@ export function createPayFairRouter(
     }
     const chainId = WalletChainIdSchema.parse(String(req.params.chainId));
     const input = ChainSendSchema.parse(req.body);
-    res.json(multiWallet.sendFromChain(String(req.params.vaultId), chainId, input));
+    res.json(await multiWallet.sendFromChain(String(req.params.vaultId), chainId, input));
   }));
 
   router.post("/vault/:vaultId/wallet/faucet", asyncHandler(async (req, res) => {
@@ -341,17 +341,17 @@ export function createPayFairRouter(
       res.status(403).json({ error: "Open PayEven over HTTPS or on localhost to recover a secret key." });
       return;
     }
-    const user = auth?.getSessionUser(extractBearerToken(req));
+    const user = await auth?.getSessionUser(extractBearerToken(req));
     if (!user || user.vaultId !== req.params.vaultId) {
       res.status(403).json({ error: "Sign in to your own vault." });
       return;
     }
     const { pin } = z.object({ pin: z.string().regex(/^\d{4}$/) }).parse(req.body);
-    if (!auth?.verifyPin(user.id, pin)) {
+    if (!(await auth?.verifyPin(user.id, pin))) {
       res.status(403).json({ error: "Incorrect PIN or too many attempts." });
       return;
     }
-    res.json(service.getTestnetWalletRecovery(user.vaultId));
+    res.json(await service.getTestnetWalletRecovery(user.vaultId));
   }));
 
   router.post(
@@ -391,7 +391,7 @@ export function createPayFairRouter(
     "/vault/:vaultId/cards",
     asyncHandler(async (req, res) => {
       const input = CreateSubCardSchema.parse(req.body);
-      const snapshot = service.createSubCard(String(req.params.vaultId), input);
+      const snapshot = await service.createSubCard(String(req.params.vaultId), input);
       res.status(201).json(snapshot);
     })
   );
@@ -400,7 +400,7 @@ export function createPayFairRouter(
     "/vault/:vaultId/cards/:cardId/merchants",
     asyncHandler(async (req, res) => {
       const input = UpdateCardMerchantsSchema.parse(req.body);
-      const snapshot = service.updateCardMerchants(
+      const snapshot = await service.updateCardMerchants(
         String(req.params.vaultId),
         String(req.params.cardId),
         input.allowedMerchants
@@ -413,7 +413,7 @@ export function createPayFairRouter(
     "/vault/:vaultId/cards/:cardId/activity",
     asyncHandler(async (req, res) => {
       const input = UpdateActivitySchema.parse(req.body);
-      const snapshot = service.updateCardActivity(
+      const snapshot = await service.updateCardActivity(
         String(req.params.vaultId),
         String(req.params.cardId),
         input.daysInactive,
@@ -445,7 +445,7 @@ export function createPayFairRouter(
   router.post(
     "/vault/:vaultId/cards/:cardId/unfreeze",
     asyncHandler(async (req, res) => {
-      const snapshot = service.unfreezeCard(
+      const snapshot = await service.unfreezeCard(
         String(req.params.vaultId),
         String(req.params.cardId)
       );
@@ -456,7 +456,7 @@ export function createPayFairRouter(
   router.delete(
     "/vault/:vaultId/cards/:cardId",
     asyncHandler(async (req, res) => {
-      const snapshot = service.deleteSubCard(
+      const snapshot = await service.deleteSubCard(
         String(req.params.vaultId),
         String(req.params.cardId)
       );
@@ -468,7 +468,7 @@ export function createPayFairRouter(
     "/vault/:vaultId/cards/:cardId/simulate-charge",
     asyncHandler(async (req, res) => {
       const input = SimulateChargeSchema.parse(req.body);
-      const result = service.simulateCardCharge(
+      const result = await service.simulateCardCharge(
         String(req.params.vaultId),
         String(req.params.cardId),
         input.merchant,
@@ -479,7 +479,7 @@ export function createPayFairRouter(
   );
 
   router.post("/vault/:vaultId/chat", asyncHandler(async (req, res) => {
-    const user = auth?.getSessionUser(extractBearerToken(req));
+    const user = await auth?.getSessionUser(extractBearerToken(req));
     if (!user) {
       res.status(401).json({ error: "Sign in to message Bob." });
       return;
@@ -494,7 +494,7 @@ export function createPayFairRouter(
     }).parse(req.body);
     const reply = await buildBobReplyAsync(
       message,
-      service.getDashboardSnapshot(user.vaultId),
+      await service.getDashboardSnapshot(user.vaultId),
       timezone,
       { name: user.name, email: user.email, createdAt: user.createdAt },
       priceTriggers
@@ -503,13 +503,13 @@ export function createPayFairRouter(
   }));
 
   // --- Bob Autonomous Cloud Price-Trigger Rules (CoinGecko-Powered) ---
-  router.get("/vault/:vaultId/triggers", (req, res) => {
+  router.get("/vault/:vaultId/triggers", asyncHandler(async (req, res) => {
     if (!priceTriggers) {
       res.json({ rules: [] });
       return;
     }
-    res.json({ rules: priceTriggers.listRules(String(req.params.vaultId)) });
-  });
+    res.json({ rules: await priceTriggers.listRules(String(req.params.vaultId)) });
+  }));
 
   router.post("/vault/:vaultId/triggers", asyncHandler(async (req, res) => {
     if (!priceTriggers) {
@@ -534,15 +534,15 @@ export function createPayFairRouter(
     res.json(await priceTriggers.evaluateActiveRules(String(req.params.vaultId)));
   }));
 
-  router.delete("/vault/:vaultId/triggers/:ruleId", (req, res) => {
+  router.delete("/vault/:vaultId/triggers/:ruleId", asyncHandler(async (req, res) => {
     if (!priceTriggers) {
       res.json({ rules: [] });
       return;
     }
     res.json({
-      rules: priceTriggers.cancelRule(String(req.params.vaultId), String(req.params.ruleId)),
+      rules: await priceTriggers.cancelRule(String(req.params.vaultId), String(req.params.ruleId)),
     });
-  });
+  }));
 
   // --- AI Subscription Guard & Proposal Queue ---
   router.post(
@@ -571,7 +571,7 @@ export function createPayFairRouter(
   router.post(
     "/vault/:vaultId/agent/proposals/:proposalId/reject",
     asyncHandler(async (req, res) => {
-      const snapshot = service.rejectProposal(
+      const snapshot = await service.rejectProposal(
         String(req.params.vaultId),
         String(req.params.proposalId)
       );
@@ -597,7 +597,7 @@ export function createPayFairRouter(
     "/vault/:vaultId/tasks",
     asyncHandler(async (req, res) => {
       const input = CreateTaskSchema.parse(req.body);
-      const snapshot = service.createTask(String(req.params.vaultId), input);
+      const snapshot = await service.createTask(String(req.params.vaultId), input);
       res.status(201).json(snapshot);
     })
   );
@@ -616,7 +616,7 @@ export function createPayFairRouter(
   router.delete(
     "/vault/:vaultId/tasks/:taskId",
     asyncHandler(async (req, res) => {
-      const snapshot = service.deleteTask(
+      const snapshot = await service.deleteTask(
         String(req.params.vaultId),
         String(req.params.taskId)
       );
@@ -643,8 +643,8 @@ export function createPayFairRouter(
       const snapshot = await service.triggerKillSwitch(
         String(req.params.vaultId)
       );
-      const user = auth?.getSessionUser(extractBearerToken(req));
-      if (user) auth?.sendAccountAlert(user.id, "Turbo Mode disabled", "The emergency kill switch disabled Turbo Mode for your vault.");
+      const user = await auth?.getSessionUser(extractBearerToken(req));
+      if (user) await auth?.sendAccountAlert(user.id, "Turbo Mode disabled", "The emergency kill switch disabled Turbo Mode for your vault.");
       res.json(snapshot);
     })
   );
@@ -693,7 +693,7 @@ export function createPayFairRouter(
             signal: AbortSignal.timeout(7000),
           });
           if (vtRes.ok) {
-            const payload = (await vtRes.json()) as {
+            const payload = await vtRes.json() as {
               content?: {
                 Customer_Name?: string;
                 Current_Bouquet?: string;

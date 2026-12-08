@@ -52,8 +52,8 @@ function mapRow(r: RuleRow): PriceTriggerRule {
 export class PriceTriggerService {
   constructor(private readonly db: PayFairDatabase) {}
 
-  public listRules(vaultId: string): PriceTriggerRule[] {
-    const rows = this.db.db
+  public async listRules(vaultId: string): Promise<PriceTriggerRule[]> {
+    const rows = await this.db.db
       .prepare(
         "SELECT * FROM price_trigger_rules WHERE vault_id = ? AND status != 'CANCELLED' ORDER BY created_at DESC"
       )
@@ -85,7 +85,7 @@ export class PriceTriggerService {
     const status = hitNow ? "TRIGGERED" : "ACTIVE";
     const triggeredAt = hitNow ? now : null;
 
-    this.db.db
+    await this.db.db
       .prepare(
         `INSERT INTO price_trigger_rules (
           id, vault_id, side, asset_symbol, direction, target_price_usd,
@@ -108,19 +108,19 @@ export class PriceTriggerService {
         now
       );
 
-    const row = this.db.db
+    const row = await this.db.db
       .prepare("SELECT * FROM price_trigger_rules WHERE id = ?")
       .get(id) as unknown as RuleRow;
     return { rule: mapRow(row), livePriceUsd: livePrice };
   }
 
-  public cancelRule(vaultId: string, ruleId: string): PriceTriggerRule[] {
-    this.db.db
+  public async cancelRule(vaultId: string, ruleId: string): Promise<PriceTriggerRule[]> {
+    await this.db.db
       .prepare(
         "UPDATE price_trigger_rules SET status = 'CANCELLED' WHERE id = ? AND vault_id = ?"
       )
       .run(ruleId, vaultId);
-    return this.listRules(vaultId);
+    return await this.listRules(vaultId);
   }
 
   /**
@@ -133,12 +133,12 @@ export class PriceTriggerService {
   }> {
     const rows = (
       vaultId
-        ? this.db.db
+        ? await this.db.db
             .prepare(
               "SELECT * FROM price_trigger_rules WHERE vault_id = ? AND status = 'ACTIVE'"
             )
             .all(vaultId)
-        : this.db.db
+        : await this.db.db
             .prepare("SELECT * FROM price_trigger_rules WHERE status = 'ACTIVE'")
             .all()
     ) as unknown as RuleRow[];
@@ -165,25 +165,25 @@ export class PriceTriggerService {
         (r.direction === "ABOVE" && live >= r.target_price_usd);
 
       if (isHit) {
-        const changed = this.db.db
+        const changed = await this.db.db
           .prepare(
             "UPDATE price_trigger_rules SET status = 'TRIGGERED', last_checked_price_usd = ?, last_checked_at = ?, triggered_at = ? WHERE id = ? AND status = 'ACTIVE'"
           )
           .run(live, now, now, r.id);
         if (!changed.changes) continue;
-        const recipient = this.db.db.prepare(
+        const recipient = await this.db.db.prepare(
           "SELECT email, name FROM users WHERE vault_id = ? AND email_verified_at IS NOT NULL"
         ).get(r.vault_id) as { email: string; name: string } | undefined;
         if (recipient) void sendSecurityAlertEmail(
           recipient.email, recipient.name, "Crypto price target reached",
           `${r.asset_symbol} reached ${live} USD. Your target was ${r.target_price_usd} USD. This alert does not execute a trade.`,
         ).catch(() => {});
-        const updated = this.db.db
+        const updated = await this.db.db
           .prepare("SELECT * FROM price_trigger_rules WHERE id = ?")
           .get(r.id) as unknown as RuleRow;
         triggered.push(mapRow(updated));
       } else {
-        this.db.db
+        await this.db.db
           .prepare(
             "UPDATE price_trigger_rules SET last_checked_price_usd = ?, last_checked_at = ? WHERE id = ?"
           )

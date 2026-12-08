@@ -176,7 +176,7 @@ async function tryOpenAiBobReply(
       return null;
     }
 
-    const data = (await res.json()) as {
+    const data = await res.json() as {
       choices?: Array<{ message?: { content?: string } }>;
     };
     const text = data.choices?.[0]?.message?.content?.trim();
@@ -470,7 +470,7 @@ async function tryGeminiBobReply(
       return null;
     }
 
-    const data = (await res.json()) as {
+    const data = await res.json() as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
@@ -643,7 +643,7 @@ export async function buildBobReplyAsync(
 
     if (/(my price rules|my triggers|list triggers|check triggers|active rules)/i.test(prompt)) {
       await priceTriggers.evaluateActiveRules(snapshot.vault.id);
-      const rules = priceTriggers.listRules(snapshot.vault.id);
+      const rules = await priceTriggers.listRules(snapshot.vault.id);
       if (rules.length === 0) {
         return {
           text: `You have no active price-trigger rules yet. Try telling me: "When Bitcoin hits $45,000, buy $50 of Bitcoin" or "If Solana hits $80, buy $25 of SOL".`,
@@ -725,8 +725,8 @@ export async function buildBobReplyAsync(
   }
 
   const aiReply =
-    (await tryOpenAiBobReply(prompt, snapshot, timezone, userProfile)) ||
-    (await tryGeminiBobReply(prompt, snapshot, timezone, userProfile));
+    await tryOpenAiBobReply(prompt, snapshot, timezone, userProfile) ||
+    await tryGeminiBobReply(prompt, snapshot, timezone, userProfile);
   if (aiReply) return aiReply;
 
   return buildBobReply(prompt, snapshot, timezone, userProfile);

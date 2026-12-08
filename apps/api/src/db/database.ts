@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { connectPostgres, sqliteQueries, type DatabaseQueries } from "./queries.js";
 
 export interface VaultRow {
   id: string;
@@ -20,21 +21,7 @@ export interface VaultRow {
   created_at: string;
 }
 
-export class PayFairDatabase {
-  public readonly db: DatabaseSync;
-
-  constructor(dbFilePath: string) {
-    if (dbFilePath !== ":memory:") {
-      const dir = path.dirname(dbFilePath);
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    this.db = new DatabaseSync(dbFilePath);
-    this.db.exec("PRAGMA foreign_keys = ON;");
-    this.initSchema();
-  }
-
-  private initSchema(): void {
-    this.db.exec(`
+const tablesSql = `
       CREATE TABLE IF NOT EXISTS vaults (
         id TEXT PRIMARY KEY,
         display_name TEXT NOT NULL,
@@ -193,10 +180,8 @@ export class PayFairDatabase {
         created_at TEXT NOT NULL,
         FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
       );
-    `);
-
-    // Safe additive migrations for existing SQLite databases
-    const migrations = [
+    `;
+const migrations = [
       "ALTER TABLE users ADD COLUMN email_verified_at TEXT",
       "ALTER TABLE sub_cards ADD COLUMN is_free_trial INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE sub_cards ADD COLUMN trial_days_total INTEGER",
@@ -211,17 +196,38 @@ export class PayFairDatabase {
       "ALTER TABLE users ADD COLUMN pin_blocked_until INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE users ADD COLUMN supabase_user_id TEXT",
       "CREATE UNIQUE INDEX IF NOT EXISTS users_supabase_identity ON users(supabase_user_id)",
-    ];
-    for (const sql of migrations) {
-      try {
-        this.db.exec(sql);
-      } catch {
-        // Column already exists
-      }
-    }
-  }
+];
+
+class ExistingDatabase {
+  constructor(readonly db: DatabaseQueries, readonly close: () => void | Promise<void>) {}
 
   public generateId(prefix: string): string {
     return `${prefix}_${crypto.randomBytes(6).toString("hex")}`;
+  }
+}
+
+export class PayFairDatabase extends ExistingDatabase {
+  constructor(dbFilePath: string) {
+    if (dbFilePath !== ":memory:") fs.mkdirSync(path.dirname(dbFilePath), { recursive: true });
+    const db = new DatabaseSync(dbFilePath);
+    db.exec("PRAGMA foreign_keys = ON");
+    db.exec(tablesSql);
+    for (const sql of migrations) {
+      try {
+        db.exec(sql);
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes("duplicate column name")) throw error;
+      }
+    }
+    super(sqliteQueries(db), () => db.close());
+  }
+
+  static async postgres(url: string): Promise<PayFairDatabase> {
+    const postgresTables = tablesSql.replace(/\bREAL\b/g, "DOUBLE PRECISION")
+      .replace(/(expires_at|resend_after) INTEGER/g, "$1 BIGINT");
+    const postgresMigrations = migrations.map((sql) => sql.replace("ADD COLUMN ", "ADD COLUMN IF NOT EXISTS ")
+      .replace(/(pin_active_at|pin_blocked_until) INTEGER/g, "$1 BIGINT"));
+    const { queries, close } = await connectPostgres(url, [postgresTables, ...postgresMigrations].join(";\n"));
+    return new ExistingDatabase(queries, close);
   }
 }

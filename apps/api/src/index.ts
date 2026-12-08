@@ -9,7 +9,7 @@ import { createCardIssuerProvider } from "./providers/cardIssuer.js";
 import { StellarTestnetProvider } from "./providers/stellar.js";
 import { createStorageProvider } from "./providers/storage.js";
 import { createPayFairRouter } from "./routes/payfairRoutes.js";
-import { LocalSqliteAuthService } from "./services/authService.js";
+import { LocalAuthService } from "./services/authService.js";
 import { MultiWalletService } from "./services/multiWalletService.js";
 import { PayFairService } from "./services/payfairService.js";
 import { PriceTriggerService } from "./services/priceTriggerService.js";
@@ -61,7 +61,7 @@ function createRateLimiter(windowMs: number, maxRequests: number) {
   };
 }
 
-export function createApp(dbPath = DB_PATH) {
+export async function createApp(dbPath = DB_PATH) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
@@ -108,7 +108,11 @@ export function createApp(dbPath = DB_PATH) {
 
   app.use(express.json({ limit: "512kb" }));
 
-  const db = new PayFairDatabase(dbPath);
+  const databaseUrl = process.env.PAYEVEN_DATABASE_URL?.trim();
+  if (!databaseUrl && process.env.PAYEVEN_DATABASE_REQUIRED === "true") {
+    throw new Error("PAYEVEN_DATABASE_URL is required.");
+  }
+  const db = databaseUrl ? await PayFairDatabase.postgres(databaseUrl) : new PayFairDatabase(dbPath);
   const cardIssuer = createCardIssuerProvider();
   const stellar = new StellarTestnetProvider();
   const ai = new AIAgentProvider();
@@ -122,10 +126,10 @@ export function createApp(dbPath = DB_PATH) {
     storage,
   });
 
-  const auth = new LocalSqliteAuthService(db, service);
+  const auth = new LocalAuthService(db, service);
   const multiWallet = new MultiWalletService(db, service);
   const priceTriggers = new PriceTriggerService(db);
-  setInterval(() => {
+  const priceTimer = setInterval(() => {
     void priceTriggers.evaluateActiveRules().catch(() => {});
   }, 60_000).unref();
   app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth, multiWallet, priceTriggers));
@@ -149,7 +153,7 @@ export function createApp(dbPath = DB_PATH) {
     }
   );
 
-  return { app, service };
+  return { app, service, close: async () => { clearInterval(priceTimer); await db.close(); } };
 }
 
 const isDirectRun =
@@ -157,7 +161,10 @@ const isDirectRun =
   (process.argv[1].endsWith("index.ts") || process.argv[1].endsWith("index.js"));
 
 if (isDirectRun) {
-  const { app } = createApp();
+  const { app } = await createApp().catch(() => {
+    console.error("[PayEven] API startup failed. Check the database configuration and connectivity.");
+    process.exit(1);
+  });
   app.listen(PORT, () => {
     console.log(`[PayFair API] Listening on http://localhost:${PORT} (Stellar Testnet)`);
   });

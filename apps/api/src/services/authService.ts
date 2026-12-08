@@ -6,24 +6,22 @@ import { AuthEmailCodes, type EmailCodePurpose } from "./authEmailCodes.js";
 import { getEmailProviderStatus, sendAccountCode, sendSecurityAlertEmail } from "./emailService.js";
 
 /**
- * Local SQLite Auth Service (temporary laptop database layer).
- * Designed behind a clean async contract so swapping to Supabase Auth + Postgres
- * only requires replacing this service implementation.
+ * Account authentication and PIN checks use the configured PayEven database.
  */
 export interface AuthRepository {
   signUp(input: { name: string; email: string; password: string; code?: string }): Promise<AuthSessionResponse>;
   requestEmailCode(email: string, purpose: EmailCodePurpose): Promise<boolean>;
-  resetPassword(email: string, code: string, password: string): void;
-  sendAccountAlert(userId: string, title: string, text: string): void;
-  emailVerified(userId: string): boolean;
+  resetPassword(email: string, code: string, password: string): Promise<void>;
+  sendAccountAlert(userId: string, title: string, text: string): Promise<void>;
+  emailVerified(userId: string): Promise<boolean>;
   login(input: { email: string; password: string }): Promise<AuthSessionResponse>;
-  getSessionUser(token: string): AuthUser | null;
-  logout(token: string): void;
-  pinAccess(token: string, user: AuthUser, touch?: boolean): "setup" | "unlock" | "ready";
-  unlockSession(token: string): void;
-  setupPin(userId: string, pin: string, timeoutMinutes?: number): AuthUser;
-  verifyPin(userId: string, pin: string): boolean;
-  updatePinSettings(userId: string, timeoutMinutes: number): AuthUser;
+  getSessionUser(token: string): Promise<AuthUser | null>;
+  logout(token: string): Promise<void>;
+  pinAccess(token: string, user: AuthUser, touch?: boolean): Promise<"setup" | "unlock" | "ready">;
+  unlockSession(token: string): Promise<void>;
+  setupPin(userId: string, pin: string, timeoutMinutes?: number): Promise<AuthUser>;
+  verifyPin(userId: string, pin: string): Promise<boolean>;
+  updatePinSettings(userId: string, timeoutMinutes: number): Promise<AuthUser>;
   exchangeSupabaseGoogleCode(code: string, verifier: string): Promise<AuthSessionResponse>;
 }
 
@@ -40,7 +38,7 @@ function verifyPassword(password: string, salt: string, storedHex: string): bool
   return crypto.timingSafeEqual(derived, expected);
 }
 
-export class LocalSqliteAuthService implements AuthRepository {
+export class LocalAuthService implements AuthRepository {
   private readonly codes: AuthEmailCodes;
 
   constructor(
@@ -54,10 +52,10 @@ export class LocalSqliteAuthService implements AuthRepository {
   public async requestEmailCode(rawEmail: string, purpose: EmailCodePurpose): Promise<boolean> {
     if (!this.codes.enabled) return false;
     const email = rawEmail.trim().toLowerCase();
-    const account = this.db.db.prepare("SELECT email_verified_at, supabase_user_id FROM users WHERE email = ?")
+    const account = await this.db.db.prepare("SELECT email_verified_at, supabase_user_id FROM users WHERE email = ?")
       .get(email) as { email_verified_at: string | null; supabase_user_id: string | null } | undefined;
     const eligible = purpose === "signup" ? !account : Boolean(account?.email_verified_at && !account.supabase_user_id);
-    const code = this.codes.issue(email, purpose);
+    const code = await this.codes.issue(email, purpose);
     if (eligible && code) {
       // Do not expose account existence or provider response details.
       void sendAccountCode(email, purpose, code).catch(() => {});
@@ -65,35 +63,30 @@ export class LocalSqliteAuthService implements AuthRepository {
     return true;
   }
 
-  public resetPassword(rawEmail: string, code: string, password: string): void {
+  public async resetPassword(rawEmail: string, code: string, password: string): Promise<void> {
     const email = rawEmail.trim().toLowerCase();
-    const user = this.db.db.prepare(
+    const user = await this.db.db.prepare(
       "SELECT id FROM users WHERE email = ? AND email_verified_at IS NOT NULL AND supabase_user_id IS NULL"
     ).get(email) as { id: string } | undefined;
-    if (!user || !this.codes.consume(email, "reset", code)) throw new Error("Invalid or expired code.");
+    if (!user || !(await this.codes.consume(email, "reset", code))) throw new Error("Invalid or expired code.");
     const salt = crypto.randomBytes(16).toString("hex");
     const hash = hashPassword(password, salt);
-    this.db.db.exec("BEGIN");
-    try {
-      this.db.db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?").run(hash, salt, user.id);
-      this.db.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id);
-      this.db.db.exec("COMMIT");
-    } catch (error) {
-      this.db.db.exec("ROLLBACK");
-      throw error;
-    }
-    this.sendAccountAlert(user.id, "Password changed", "Your PayEven password was reset and existing sessions were signed out.");
+    await this.db.db.transaction(async () => {
+      await this.db.db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?").run(hash, salt, user.id);
+      await this.db.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id);
+    });
+    await this.sendAccountAlert(user.id, "Password changed", "Your PayEven password was reset and existing sessions were signed out.");
   }
 
-  public sendAccountAlert(userId: string, title: string, text: string): void {
+  public async sendAccountAlert(userId: string, title: string, text: string): Promise<void> {
     if (!getEmailProviderStatus().configured) return;
-    const recipient = this.db.db.prepare("SELECT email, name FROM users WHERE id = ? AND email_verified_at IS NOT NULL")
+    const recipient = await this.db.db.prepare("SELECT email, name FROM users WHERE id = ? AND email_verified_at IS NOT NULL")
       .get(userId) as { email: string; name: string } | undefined;
     if (recipient) void sendSecurityAlertEmail(recipient.email, recipient.name, title, text).catch(() => {});
   }
 
-  public emailVerified(userId: string): boolean {
-    return Boolean(this.db.db.prepare("SELECT 1 FROM users WHERE id = ? AND email_verified_at IS NOT NULL").get(userId));
+  public async emailVerified(userId: string): Promise<boolean> {
+    return Boolean(await this.db.db.prepare("SELECT 1 FROM users WHERE id = ? AND email_verified_at IS NOT NULL").get(userId));
   }
 
   public async signUp(input: {
@@ -105,14 +98,14 @@ export class LocalSqliteAuthService implements AuthRepository {
     const email = input.email.trim().toLowerCase();
     const name = input.name.trim();
 
-    const existing = this.db.db
+    const existing = await this.db.db
       .prepare("SELECT id FROM users WHERE email = ?")
       .get(email) as { id?: string } | undefined;
 
     if (existing?.id) {
       throw new Error("An account with that email already exists. Try signing in.");
     }
-    if (this.codes.enabled && !this.codes.consume(email, "signup", input.code ?? "")) {
+    if (this.codes.enabled && !(await this.codes.consume(email, "signup", input.code ?? ""))) {
       throw new Error("Enter the verification code sent to your email.");
     }
 
@@ -121,20 +114,20 @@ export class LocalSqliteAuthService implements AuthRepository {
     const vaultSnap =
       email === "demo@payeven.app"
         ? await this.payfair.createDemoVault(name)
-        : this.payfair.createEmptyVault(name);
+        : await this.payfair.createEmptyVault(name);
     const userId = this.db.generateId("usr");
     const salt = crypto.randomBytes(16).toString("hex");
     const passwordHash = hashPassword(input.password, salt);
     const now = new Date().toISOString();
 
-    this.db.db
+    await this.db.db
       .prepare(
         `INSERT INTO users (id, name, email, password_hash, password_salt, vault_id, created_at, email_verified_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(userId, name, email, passwordHash, salt, vaultSnap.vault.id, now, this.codes.enabled ? now : null);
 
-    const token = this.createSession(userId);
+    const token = await this.createSession(userId);
     return {
       token,
       user: {
@@ -154,7 +147,7 @@ export class LocalSqliteAuthService implements AuthRepository {
     password: string;
   }): Promise<AuthSessionResponse> {
     const email = input.email.trim().toLowerCase();
-    const row = this.db.db
+    const row = await this.db.db
       .prepare("SELECT * FROM users WHERE email = ?")
       .get(email) as
       | {
@@ -178,8 +171,8 @@ export class LocalSqliteAuthService implements AuthRepository {
       throw new Error("Incorrect password. Please try again.");
     }
 
-    const token = this.createSession(row.id);
-    this.sendAccountAlert(row.id, "New PayEven sign-in", "A new session signed in. If this was not you, change your password.");
+    const token = await this.createSession(row.id);
+    await this.sendAccountAlert(row.id, "New PayEven sign-in", "A new session signed in. If this was not you, change your password.");
     return {
       token,
       user: {
@@ -194,9 +187,9 @@ export class LocalSqliteAuthService implements AuthRepository {
     };
   }
 
-  public getSessionUser(token: string): AuthUser | null {
+  public async getSessionUser(token: string): Promise<AuthUser | null> {
     if (!token) return null;
-    const row = this.db.db
+    const row = await this.db.db
       .prepare(
         `SELECT u.id, u.name, u.email, u.vault_id, u.pin_hash, u.pin_timeout_minutes, u.created_at, s.expires_at
          FROM sessions s
@@ -218,7 +211,7 @@ export class LocalSqliteAuthService implements AuthRepository {
 
     if (!row) return null;
     if (Date.parse(row.expires_at) < Date.now()) {
-      this.logout(token);
+      await this.logout(token);
       return null;
     }
 
@@ -233,66 +226,70 @@ export class LocalSqliteAuthService implements AuthRepository {
     };
   }
 
-  public logout(token: string): void {
+  public async logout(token: string): Promise<void> {
     if (!token) return;
-    this.db.db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+    await this.db.db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
   }
 
-  public pinAccess(token: string, user: AuthUser, touch = false): "setup" | "unlock" | "ready" {
+  public async pinAccess(token: string, user: AuthUser, touch = false): Promise<"setup" | "unlock" | "ready"> {
     if (!user.hasPin) return "setup";
-    const session = this.db.db.prepare("SELECT pin_active_at FROM sessions WHERE token = ?")
+    const session = await this.db.db.prepare("SELECT pin_active_at FROM sessions WHERE token = ?")
       .get(token) as { pin_active_at: number | null } | undefined;
     const now = Date.now();
     if (!session?.pin_active_at ||
         (user.pinTimeoutMinutes && now - session.pin_active_at >= user.pinTimeoutMinutes * 60_000)) {
       return "unlock";
     }
-    if (touch) this.unlockSession(token);
+    if (touch) await this.unlockSession(token);
     return "ready";
   }
 
-  public unlockSession(token: string): void {
-    this.db.db.prepare("UPDATE sessions SET pin_active_at = ? WHERE token = ?")
+  public async unlockSession(token: string): Promise<void> {
+    await this.db.db.prepare("UPDATE sessions SET pin_active_at = ? WHERE token = ?")
       .run(Date.now(), token);
   }
 
-  public setupPin(userId: string, pin: string, timeoutMinutes?: number): AuthUser {
+  public async setupPin(userId: string, pin: string, timeoutMinutes?: number): Promise<AuthUser> {
     if (!/^\d{4}$/.test(pin)) {
       throw new Error("PIN must be exactly 4 digits.");
     }
     const salt = crypto.randomBytes(16).toString("hex");
     const hash = hashPassword(pin, salt);
     if (typeof timeoutMinutes === "number") {
-      this.db.db
+      await this.db.db
         .prepare("UPDATE users SET pin_hash = ?, pin_salt = ?, pin_timeout_minutes = ? WHERE id = ? AND pin_hash IS NULL")
         .run(hash, salt, timeoutMinutes, userId);
     } else {
-      this.db.db
+      await this.db.db
         .prepare("UPDATE users SET pin_hash = ?, pin_salt = ? WHERE id = ? AND pin_hash IS NULL")
         .run(hash, salt, userId);
     }
-    return this.getUserByIdOrThrow(userId);
+    return await this.getUserByIdOrThrow(userId);
   }
 
-  public verifyPin(userId: string, pin: string): boolean {
-    const row = this.db.db
-      .prepare("SELECT pin_hash, pin_salt, pin_failures, pin_blocked_until FROM users WHERE id = ?")
-      .get(userId) as { pin_hash: string | null; pin_salt: string | null; pin_failures: number; pin_blocked_until: number } | undefined;
-    const now = Date.now();
-    if (!row?.pin_hash || !row.pin_salt || row.pin_blocked_until > now) return false;
-    const valid = verifyPassword(pin, row.pin_salt, row.pin_hash);
-    const failures = valid ? 0 : (row.pin_blocked_until ? 0 : row.pin_failures) + 1;
-    this.db.db.prepare("UPDATE users SET pin_failures = ?, pin_blocked_until = ? WHERE id = ?")
-      .run(failures, failures >= 5 ? now + 5 * 60_000 : 0, userId);
-    if (failures >= 5) this.sendAccountAlert(userId, "PIN temporarily locked", "Too many incorrect PIN attempts. PayEven locked PIN verification for five minutes.");
+  public async verifyPin(userId: string, pin: string): Promise<boolean> {
+    const { valid, failures } = await this.db.db.transaction(async () => {
+      await this.db.db.lockRow("users", userId);
+      const row = await this.db.db
+        .prepare("SELECT pin_hash, pin_salt, pin_failures, pin_blocked_until FROM users WHERE id = ?")
+        .get(userId) as { pin_hash: string | null; pin_salt: string | null; pin_failures: number; pin_blocked_until: number } | undefined;
+      const now = Date.now();
+      if (!row?.pin_hash || !row.pin_salt || row.pin_blocked_until > now) return { valid: false, failures: 0 };
+      const valid = verifyPassword(pin, row.pin_salt, row.pin_hash);
+      const failures = valid ? 0 : (row.pin_blocked_until ? 0 : row.pin_failures) + 1;
+      await this.db.db.prepare("UPDATE users SET pin_failures = ?, pin_blocked_until = ? WHERE id = ?")
+        .run(failures, failures >= 5 ? now + 5 * 60_000 : 0, userId);
+      return { valid, failures };
+    });
+    if (failures >= 5) await this.sendAccountAlert(userId, "PIN temporarily locked", "Too many incorrect PIN attempts. PayEven locked PIN verification for five minutes.");
     return valid;
   }
 
-  public updatePinSettings(userId: string, timeoutMinutes: number): AuthUser {
-    this.db.db
+  public async updatePinSettings(userId: string, timeoutMinutes: number): Promise<AuthUser> {
+    await this.db.db
       .prepare("UPDATE users SET pin_timeout_minutes = ? WHERE id = ?")
       .run(timeoutMinutes, userId);
-    return this.getUserByIdOrThrow(userId);
+    return await this.getUserByIdOrThrow(userId);
   }
 
   public async exchangeSupabaseGoogleCode(code: string, verifier: string): Promise<AuthSessionResponse> {
@@ -313,7 +310,7 @@ export class LocalSqliteAuthService implements AuthRepository {
       throw new Error("Google sign-in token could not be verified. Please try again.");
     }
 
-    const { user: supaUser } = (await res.json()) as {
+    const { user: supaUser } = await res.json() as {
       user?: {
         id: string;
         email?: string;
@@ -328,7 +325,7 @@ export class LocalSqliteAuthService implements AuthRepository {
       throw new Error("Google did not return a verified identity.");
     }
 
-    const existing = this.db.db
+    const existing = await this.db.db
       .prepare("SELECT * FROM users WHERE supabase_user_id = ?")
       .get(supaUser.id) as
       | {
@@ -343,10 +340,10 @@ export class LocalSqliteAuthService implements AuthRepository {
       | undefined;
 
     if (existing) {
-      this.db.db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?")
+      await this.db.db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?")
         .run(new Date().toISOString(), existing.id, email);
-      const token = this.createSession(existing.id);
-      this.sendAccountAlert(existing.id, "New Google sign-in", "A new PayEven session signed in with Google.");
+      const token = await this.createSession(existing.id);
+      await this.sendAccountAlert(existing.id, "New Google sign-in", "A new PayEven session signed in with Google.");
       return {
         token,
         user: {
@@ -361,7 +358,7 @@ export class LocalSqliteAuthService implements AuthRepository {
       };
     }
 
-    if (this.db.db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
+    if ((await this.db.db.prepare("SELECT 1 FROM users WHERE email = ?").get(email))) {
       throw new Error("This email already has a PayEven account. Sign in with your password.");
     }
     const displayName =
@@ -369,21 +366,21 @@ export class LocalSqliteAuthService implements AuthRepository {
       supaUser.user_metadata?.name?.trim() ||
       email.split("@")[0] ||
       "PayEven Member";
-    const vaultSnap = this.payfair.createEmptyVault(displayName);
+    const vaultSnap = await this.payfair.createEmptyVault(displayName);
     const userId = this.db.generateId("usr");
     const salt = crypto.randomBytes(16).toString("hex");
     const randomPw = crypto.randomBytes(24).toString("hex");
     const passwordHash = hashPassword(randomPw, salt);
     const now = new Date().toISOString();
 
-    this.db.db
+    await this.db.db
       .prepare(
         `INSERT INTO users (id, name, email, password_hash, password_salt, vault_id, created_at, supabase_user_id, email_verified_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(userId, displayName, email, passwordHash, salt, vaultSnap.vault.id, now, supaUser.id, now);
 
-    const token = this.createSession(userId);
+    const token = await this.createSession(userId);
     return {
       token,
       user: {
@@ -398,8 +395,8 @@ export class LocalSqliteAuthService implements AuthRepository {
     };
   }
 
-  private getUserByIdOrThrow(userId: string): AuthUser {
-    const row = this.db.db
+  private async getUserByIdOrThrow(userId: string): Promise<AuthUser> {
+    const row = await this.db.db
       .prepare("SELECT id, name, email, vault_id, pin_hash, pin_timeout_minutes, created_at FROM users WHERE id = ?")
       .get(userId) as
       | {
@@ -424,11 +421,11 @@ export class LocalSqliteAuthService implements AuthRepository {
     };
   }
 
-  private createSession(userId: string): string {
+  private async createSession(userId: string): Promise<string> {
     const token = crypto.randomBytes(32).toString("hex");
     const now = new Date();
     const expires = new Date(now.getTime() + SESSION_TTL_MS);
-    this.db.db
+    await this.db.db
       .prepare(
         `INSERT INTO sessions (token, user_id, created_at, expires_at)
          VALUES (?, ?, ?, ?)`

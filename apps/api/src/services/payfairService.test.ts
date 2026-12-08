@@ -15,7 +15,7 @@ import {
   type StellarSettlementResult,
 } from "../providers/stellar.js";
 import { LocalStorageProvider } from "../providers/storage.js";
-import { LocalSqliteAuthService } from "./authService.js";
+import { LocalAuthService } from "./authService.js";
 import { AuthEmailCodes } from "./authEmailCodes.js";
 import { buildBobReply } from "./bobChat.js";
 import { PayFairService } from "./payfairService.js";
@@ -108,36 +108,36 @@ describe("PayFairService core treasury engine", () => {
       storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-email")),
     });
     const secret = "synthetic-test-email-code-secret-32";
-    const auth = new LocalSqliteAuthService(db, service, secret);
+    const auth = new LocalAuthService(db, service, secret);
     const codes = new AuthEmailCodes(db, secret);
     const email = "verified@example.test";
     const input = { name: "Email Test", email, password: "example-password-old" };
     await assert.rejects(auth.signUp(input), /verification code/);
-    const signup = codes.issue(email, "signup");
+    const signup = await codes.issue(email, "signup");
     assert.ok(signup);
-    assert.equal(codes.issue(email, "signup"), null);
-    assert.equal(codes.consume(email, "reset", signup), false);
+    assert.equal(await codes.issue(email, "signup"), null);
+    assert.equal(await codes.consume(email, "reset", signup), false);
     const session = await auth.signUp({ ...input, code: signup });
-    assert.equal(auth.emailVerified(session.user.id), true);
-    assert.equal(codes.consume(email, "signup", signup), false);
+    assert.equal(await auth.emailVerified(session.user.id), true);
+    assert.equal(await codes.consume(email, "signup", signup), false);
 
-    const reset = codes.issue(email, "reset");
+    const reset = await codes.issue(email, "reset");
     assert.ok(reset);
-    auth.resetPassword(email, reset, "example-password-new");
-    assert.equal(auth.getSessionUser(session.token), null);
-    assert.throws(() => auth.resetPassword(email, reset, "another-test-password"), /Invalid or expired/);
+    await auth.resetPassword(email, reset, "example-password-new");
+    assert.equal(await auth.getSessionUser(session.token), null);
+    await assert.rejects(auth.resetPassword(email, reset, "another-test-password"), /Invalid or expired/);
     await assert.rejects(auth.login(input), /incorrect password/i);
     assert.equal((await auth.login({ email, password: "example-password-new" })).user.id, session.user.id);
 
-    const throttled = codes.issue("ratelimit@example.test", "signup");
+    const throttled = await codes.issue("ratelimit@example.test", "signup");
     assert.ok(throttled);
     const wrong = throttled === "000000" ? "111111" : "000000";
-    for (let attempt = 0; attempt < 5; attempt++) assert.equal(codes.consume("ratelimit@example.test", "signup", wrong), false);
-    assert.equal(codes.consume("ratelimit@example.test", "signup", throttled), false);
-    const expired = codes.issue("expired@example.test", "reset");
+    for (let attempt = 0; attempt < 5; attempt++) assert.equal(await codes.consume("ratelimit@example.test", "signup", wrong), false);
+    assert.equal(await codes.consume("ratelimit@example.test", "signup", throttled), false);
+    const expired = await codes.issue("expired@example.test", "reset");
     assert.ok(expired);
-    db.db.prepare("UPDATE auth_email_codes SET expires_at = 1 WHERE email = ?").run("expired@example.test");
-    assert.equal(codes.consume("expired@example.test", "reset", expired), false);
+    await db.db.prepare("UPDATE auth_email_codes SET expires_at = 1 WHERE email = ?").run("expired@example.test");
+    assert.equal(await codes.consume("expired@example.test", "reset", expired), false);
   });
   it("requires PIN enrolment, relocks idle and fresh sessions, and creates a wallet on the same vault", async () => {
     const db = new PayFairDatabase(":memory:");
@@ -149,7 +149,7 @@ describe("PayFairService core treasury engine", () => {
       ai: new AIAgentProvider(),
       storage: new LocalStorageProvider(receiptsDir),
     });
-    const auth = new LocalSqliteAuthService(db, service);
+    const auth = new LocalAuthService(db, service);
     const account = { name: "PIN Check", email: "pin@test.invalid", password: "test-password-987" };
     const user = await auth.signUp(account);
     const app = express().use(express.json()).use("/api", createPayFairRouter(service, receiptsDir, auth));
@@ -189,12 +189,12 @@ describe("PayFairService core treasury engine", () => {
       assert.equal(recoveryKey.publicKey, created.stellarPublicKey);
       assert.match(recoveryKey.secretKey, /^S[A-Z2-7]{55}$/);
 
-      db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
+      await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
       assert.equal((await request("/vault")).status, 423);
       assert.equal((await request("/auth/pin/unlock", { pin: "9204" })).status, 403);
       assert.equal((await request("/auth/pin/unlock", { pin: "5829" })).status, 200);
       assert.equal((await request("/auth/pin/settings", { timeoutMinutes: 0 })).status, 200);
-      db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
+      await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
       assert.equal((await request("/vault")).status, 200);
       const fresh = await auth.login(account);
       assert.equal((await request("/vault", undefined, fresh.token)).status, 423);
@@ -208,7 +208,7 @@ describe("PayFairService core treasury engine", () => {
     assert.equal(initial.cards.length, 5);
 
     for (let i = 6; i <= MAX_SUB_CARDS; i++) {
-      service.createSubCard(initial.vault.id, {
+      await service.createSubCard(initial.vault.id, {
         label: `Card ${i}`,
         category: "SUBSCRIPTION",
         linkedService: `Service ${i}`,
@@ -220,11 +220,11 @@ describe("PayFairService core treasury engine", () => {
       });
     }
 
-    const atCap = service.getDashboardSnapshot(initial.vault.id);
+    const atCap = await service.getDashboardSnapshot(initial.vault.id);
     assert.equal(atCap.cards.length, MAX_SUB_CARDS);
 
-    assert.throws(() => {
-      service.createSubCard(initial.vault.id, {
+    await assert.rejects(async () => {
+      await service.createSubCard(initial.vault.id, {
         label: "Card 11",
         category: "SUBSCRIPTION",
         linkedService: "Overflow",
@@ -262,7 +262,7 @@ describe("PayFairService core treasury engine", () => {
       beforeYield + spotifyCard.allocatedBalanceNgn
     );
 
-    const blockedCharge = service.simulateCardCharge(
+    const blockedCharge = await service.simulateCardCharge(
       initial.vault.id,
       spotifyCard.id,
       "Spotify Recurring",
@@ -368,7 +368,7 @@ describe("PayFairService core treasury engine", () => {
       ai: new AIAgentProvider(),
       storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-auth")),
     });
-    const auth = new LocalSqliteAuthService(db, service);
+    const auth = new LocalAuthService(db, service);
 
     const created = await auth.signUp({
       name: "Adaeze Okonkwo",
@@ -380,7 +380,7 @@ describe("PayFairService core treasury engine", () => {
     assert.ok(created.user.vaultId.startsWith("vault_"));
 
     // New real users MUST start with a clean empty vault (no demo cards, ₦0 balance, no auto-wallet)
-    const freshSnap = service.getDashboardSnapshot(created.user.vaultId);
+    const freshSnap = await service.getDashboardSnapshot(created.user.vaultId);
     assert.equal(freshSnap.cards.length, 0);
     assert.equal(freshSnap.tasks.length, 0);
     assert.equal(freshSnap.proposals.length, 0);
@@ -394,30 +394,30 @@ describe("PayFairService core treasury engine", () => {
       password: "secret-password-2",
     });
     assert.notEqual(userB.user.vaultId, created.user.vaultId);
-    assert.equal(service.getDashboardSnapshot(userB.user.vaultId).cards.length, 0);
+    assert.equal((await service.getDashboardSnapshot(userB.user.vaultId)).cards.length, 0);
 
     // Session resolves user
-    const me = auth.getSessionUser(created.token);
+    const me = await auth.getSessionUser(created.token);
     assert.equal(me?.id, created.user.id);
 
     // Duplicate email rejected
     await assert.rejects(
-      () =>
-        auth.signUp({
+      async () =>
+        (await auth.signUp({
           name: "Duplicate",
           email: "adaeze@payeven.ng",
           password: "secret-password",
-        }),
+        })),
       /already exists/i
     );
 
     // Wrong password rejected
     await assert.rejects(
-      () =>
-        auth.login({
+      async () =>
+        (await auth.login({
           email: "adaeze@payeven.ng",
           password: "wrong-password",
-        }),
+        })),
       /incorrect password/i
     );
 
@@ -429,15 +429,15 @@ describe("PayFairService core treasury engine", () => {
     assert.equal(loggedIn.user.vaultId, created.user.vaultId);
 
     // Logout revokes token
-    auth.logout(loggedIn.token);
-    assert.equal(auth.getSessionUser(loggedIn.token), null);
+    await auth.logout(loggedIn.token);
+    assert.equal(await auth.getSessionUser(loggedIn.token), null);
   });
 
   it("supports multiple approved merchants per prepaid card and answers timezone-grounded Bob date queries", async () => {
     const service = createTestService();
     const initial = await service.createDemoVault("Test Builder");
 
-    const afterCreate = service.createSubCard(initial.vault.id, {
+    const afterCreate = await service.createSubCard(initial.vault.id, {
       label: "Entertainment",
       category: "SUBSCRIPTION",
       linkedService: "Netflix",
@@ -453,7 +453,7 @@ describe("PayFairService core treasury engine", () => {
     assert.ok(entCard);
     assert.deepEqual(entCard.allowedMerchants, ["Netflix", "Spotify"]);
 
-    const afterUpdate = service.updateCardMerchants(
+    const afterUpdate = await service.updateCardMerchants(
       initial.vault.id,
       entCard.id,
       ["Netflix", "Spotify", "YouTube Premium"]
