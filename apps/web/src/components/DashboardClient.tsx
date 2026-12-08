@@ -1153,15 +1153,15 @@ export function DashboardClient() {
           </div>
         )}
 
-        {/* Active View Content */}
-        <main id="main-content" className="min-w-0 flex-1 overflow-x-hidden p-4 pb-20 sm:p-8 sm:pb-24">
+        {/* Active View Content (overflow-x-clip + opacity-only fade so mobile native scroll & fixed bottom composer never trap or lag) */}
+        <main id="main-content" className="min-w-0 flex-1 overflow-x-clip p-4 pb-24 sm:p-8 sm:pb-24">
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeTab}
-              initial={reduceMotion ? false : { opacity: 0, y: 5 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={reduceMotion ? undefined : { opacity: 0, y: -3 }}
-              transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+              initial={reduceMotion ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={reduceMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
             >
           {activeTab === "dashboard" && (
             <OverviewDashboard

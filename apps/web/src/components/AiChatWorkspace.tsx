@@ -356,11 +356,17 @@ export function AiChatWorkspace({
     field.style.height = `${field.scrollHeight}px`;
   }, [input]);
   useEffect(() => {
-    const thread = threadRef.current;
-    if (thread && messages.length && window.matchMedia("(min-width: 1024px)").matches) {
-      thread.scrollTop = thread.scrollHeight;
+    if (!messages.length) return;
+    if (window.matchMedia("(min-width: 1024px)").matches) {
+      const thread = threadRef.current;
+      if (thread) thread.scrollTop = thread.scrollHeight;
+    } else {
+      window.scrollTo({
+        top: document.documentElement.scrollHeight,
+        behavior: "smooth",
+      });
     }
-  }, [messages]);
+  }, [messages.length]);
 
 
   function inferMoodFromText(text: string): BobMood {
@@ -610,8 +616,8 @@ export function AiChatWorkspace({
 
       {/* Main 12-Col Chat Stage + Right Inspector Rail (Agentix Screen 3 layout) */}
       <div className="min-w-0">
-        {/* Center Conversation Stage: scrollable thread + always-visible fixed-bottom mobile composer */}
-        <section className="pe-chat-stage pe-glass-panel flex min-h-[calc(100dvh-13rem)] flex-col justify-between rounded-[20px] pb-24 min-w-0 lg:h-[calc(100dvh-11rem)] lg:overflow-hidden lg:pb-0">
+        {/* Center Conversation Stage: native 60fps document scroll on mobile, inner scroll on desktop */}
+        <section className="pe-chat-stage pe-glass-panel flex min-h-[calc(100dvh-13rem)] flex-col justify-between rounded-[20px] min-w-0 lg:h-[calc(100dvh-11rem)] lg:overflow-hidden">
           {/* Stage Top Bar: Active Bob + Inline Rename + 5-Kind Switcher + New Chat */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--pe-border)] px-5 py-3.5">
             <div className="flex min-w-0 items-center gap-3">
@@ -737,8 +743,8 @@ export function AiChatWorkspace({
             </div>
           </div>
 
-          {/* Center Body: 3x Bigger Bob + Orb Hero Empty State OR Live Chat Thread */}
-          <div ref={threadRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-5">
+          {/* Center Body: native page scroll on mobile (no trapped overscroll-contain), inner scroll on desktop */}
+          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-5 pb-28 sm:px-5 lg:overflow-y-auto lg:overscroll-contain lg:pb-5">
             {messages.length === 0 ? (
               <div className="flex min-h-full flex-col items-center justify-center py-3 text-center">
                 <button
@@ -891,7 +897,7 @@ export function AiChatWorkspace({
               </p>
             )}
             <div
-              className={`pe-bob-composer pointer-events-auto mx-auto backdrop-blur-xl ${
+              className={`pe-bob-composer pointer-events-auto mx-auto bg-[var(--pe-card-solid)] lg:backdrop-blur-xl ${
                 composerFocused || input.trim().length > 0
                   ? "w-full max-w-full rounded-[26px] py-2.5 pr-2.5 pl-4"
                   : "w-full max-w-[310px] rounded-full py-1.5 pr-2 pl-4 sm:max-w-[380px]"
@@ -912,11 +918,13 @@ export function AiChatWorkspace({
                 onFocus={(e) => {
                   setComposerFocused(true);
                   updateLookAtComposer(e.target.value.length);
-                  const thread = threadRef.current;
-                  if (thread) {
-                    window.setTimeout(() => {
-                      thread.scrollTop = thread.scrollHeight;
-                    }, 120);
+                  if (window.matchMedia("(min-width: 1024px)").matches) {
+                    const thread = threadRef.current;
+                    if (thread) {
+                      window.setTimeout(() => {
+                        thread.scrollTop = thread.scrollHeight;
+                      }, 120);
+                    }
                   }
                 }}
                 onBlur={() => {
