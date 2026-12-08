@@ -151,6 +151,16 @@ export class PayFairDatabase {
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS auth_email_codes (
+        email TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        resend_after INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (email, purpose)
+      );
+
       CREATE TABLE IF NOT EXISTS wallet_chains (
         id TEXT PRIMARY KEY,
         vault_id TEXT NOT NULL,
@@ -187,6 +197,7 @@ export class PayFairDatabase {
 
     // Safe additive migrations for existing SQLite databases
     const migrations = [
+      "ALTER TABLE users ADD COLUMN email_verified_at TEXT",
       "ALTER TABLE sub_cards ADD COLUMN is_free_trial INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE sub_cards ADD COLUMN trial_days_total INTEGER",
       "ALTER TABLE sub_cards ADD COLUMN trial_days_remaining INTEGER",

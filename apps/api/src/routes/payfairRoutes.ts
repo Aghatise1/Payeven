@@ -70,8 +70,20 @@ export function createPayFairRouter(
 
   // --- Local SQLite Authentication (ready to swap to Supabase) ---
   const faucetRequests = new Set<string>();
+  const emailTests = new Set<string>();
   if (auth) {
     const pinSchema = z.object({ pin: z.string().regex(/^\d{4}$/) });
+    const codeSchema = z.string().regex(/^\d{6}$/);
+    const emailSchema = z.string().trim().email().max(254);
+    router.post("/auth/email-code", asyncHandler(async (req, res) => {
+      const { email, purpose } = z.object({ email: emailSchema, purpose: z.enum(["signup", "reset"]) }).parse(req.body);
+      res.json({ required: await auth.requestEmailCode(email, purpose) });
+    }));
+    router.post("/auth/reset-password", asyncHandler(async (req, res) => {
+      const input = SignUpSchema.pick({ password: true }).extend({ email: emailSchema, code: codeSchema }).parse(req.body);
+      auth.resetPassword(input.email, input.code, input.password);
+      res.json({ ok: true });
+    }));
     const timeoutSchema = z.object({ timeoutMinutes: z.number().int().min(0).max(60) });
     router.post("/auth/google", asyncHandler(async (req, res) => {
       const { code, verifier } = z.object({
@@ -111,9 +123,11 @@ export function createPayFairRouter(
     router.post(
       "/auth/signup",
       asyncHandler(async (req, res) => {
-        const input = SignUpSchema.parse(req.body);
+        const input = SignUpSchema.extend({ code: codeSchema.optional() }).parse(req.body);
         const session = await auth.signUp(input);
-        void sendWelcomeEmail(input.email, input.name).catch(() => {});
+        if (auth.emailVerified(session.user.id) || process.env.NODE_ENV !== "production") {
+          void sendWelcomeEmail(input.email, input.name).catch(() => {});
+        }
         res.status(201).json(session);
       })
     );
@@ -131,6 +145,16 @@ export function createPayFairRouter(
           res.status(401).json({ error: "Sign in first." });
           return;
         }
+        if (process.env.NODE_ENV === "production" && !auth.emailVerified(user.id)) {
+          res.status(403).json({ error: "Verify your email before sending a test." });
+          return;
+        }
+        if (emailTests.has(user.id)) {
+          res.status(429).json({ error: "Wait a minute before sending another test." });
+          return;
+        }
+        emailTests.add(user.id);
+        setTimeout(() => emailTests.delete(user.id), 60_000).unref();
         const result = await sendSecurityAlertEmail(
           user.email,
           user.name,
@@ -619,6 +643,8 @@ export function createPayFairRouter(
       const snapshot = await service.triggerKillSwitch(
         String(req.params.vaultId)
       );
+      const user = auth?.getSessionUser(extractBearerToken(req));
+      if (user) auth?.sendAccountAlert(user.id, "Turbo Mode disabled", "The emergency kill switch disabled Turbo Mode for your vault.");
       res.json(snapshot);
     })
   );

@@ -179,6 +179,8 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [shakeTick, setShakeTick] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [verificationEmail, setVerificationEmail] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [doneName, setDoneName] = useState<string | null>(null);
   const [passkeyStep, setPasskeyStep] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
@@ -462,12 +464,21 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     setSubmitting(true);
 
     try {
+      if (mode === "signup" && verificationEmail !== email.trim().toLowerCase()) {
+        const { required } = await payfairApi.requestEmailCode(email.trim(), "signup");
+        if (required) {
+          setVerificationEmail(email.trim().toLowerCase());
+          setEmailCode("");
+          return;
+        }
+      }
       const session =
         mode === "signup"
           ? await payfairApi.authSignup({
               name: name.trim(),
               email: email.trim(),
               password,
+              code: verificationEmail === email.trim().toLowerCase() ? emailCode : undefined,
             })
           : await payfairApi.authLogin({
               email: email.trim(),
@@ -802,6 +813,21 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
             </div>
           )}
 
+          {mode === "signup" && !doneName && verificationEmail === email.trim().toLowerCase() && (
+            <div className={s.field}>
+              <label htmlFor="signup-email-code">Email verification code</label>
+              <div className={s.inputBox}>
+                <input id="signup-email-code" autoComplete="one-time-code" inputMode="numeric"
+                  maxLength={6} value={emailCode} onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, ""))}
+                  className={s.input} placeholder="6-digit code" />
+              </div>
+              <small>Check your email. Codes expire after 10 minutes.</small>
+              <button type="button" disabled={submitting} className="text-sm underline"
+                onClick={() => { setVerificationEmail(""); setEmailCode(""); }}>
+                Request a new code
+              </button>
+            </div>
+          )}
           {errorMsg && (
             <p role="alert" className={s.errorMsg}>
               {errorMsg}
@@ -861,11 +887,12 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                       ? "Creating..."
                       : "Signing in..."
                     : mode === "signup"
-                      ? "Create account"
+                      ? verificationEmail ? "Verify and create account" : "Create account"
                       : "Sign in"}
               </span>
             </button>
           )}
+          {mode === "login" && <Link href="/forgot-password">Forgot password?</Link>}
         </form>
 
         {!passkeyStep && (

@@ -16,6 +16,7 @@ import {
 } from "../providers/stellar.js";
 import { LocalStorageProvider } from "../providers/storage.js";
 import { LocalSqliteAuthService } from "./authService.js";
+import { AuthEmailCodes } from "./authEmailCodes.js";
 import { buildBobReply } from "./bobChat.js";
 import { PayFairService } from "./payfairService.js";
 
@@ -97,6 +98,47 @@ function createTestService() {
 }
 
 describe("PayFairService core treasury engine", () => {
+  it("requires a valid signup code and revokes old sessions after a single-use password reset", async () => {
+    const db = new PayFairDatabase(":memory:");
+    const service = new PayFairService({
+      db,
+      cardIssuer: new SandboxCardIssuerProvider(),
+      stellar: new MockStellarProvider(),
+      ai: new AIAgentProvider(),
+      storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-email")),
+    });
+    const secret = "synthetic-test-email-code-secret-32";
+    const auth = new LocalSqliteAuthService(db, service, secret);
+    const codes = new AuthEmailCodes(db, secret);
+    const email = "verified@example.test";
+    const input = { name: "Email Test", email, password: "example-password-old" };
+    await assert.rejects(auth.signUp(input), /verification code/);
+    const signup = codes.issue(email, "signup");
+    assert.ok(signup);
+    assert.equal(codes.issue(email, "signup"), null);
+    assert.equal(codes.consume(email, "reset", signup), false);
+    const session = await auth.signUp({ ...input, code: signup });
+    assert.equal(auth.emailVerified(session.user.id), true);
+    assert.equal(codes.consume(email, "signup", signup), false);
+
+    const reset = codes.issue(email, "reset");
+    assert.ok(reset);
+    auth.resetPassword(email, reset, "example-password-new");
+    assert.equal(auth.getSessionUser(session.token), null);
+    assert.throws(() => auth.resetPassword(email, reset, "another-test-password"), /Invalid or expired/);
+    await assert.rejects(auth.login(input), /incorrect password/i);
+    assert.equal((await auth.login({ email, password: "example-password-new" })).user.id, session.user.id);
+
+    const throttled = codes.issue("ratelimit@example.test", "signup");
+    assert.ok(throttled);
+    const wrong = throttled === "000000" ? "111111" : "000000";
+    for (let attempt = 0; attempt < 5; attempt++) assert.equal(codes.consume("ratelimit@example.test", "signup", wrong), false);
+    assert.equal(codes.consume("ratelimit@example.test", "signup", throttled), false);
+    const expired = codes.issue("expired@example.test", "reset");
+    assert.ok(expired);
+    db.db.prepare("UPDATE auth_email_codes SET expires_at = 1 WHERE email = ?").run("expired@example.test");
+    assert.equal(codes.consume("expired@example.test", "reset", expired), false);
+  });
   it("requires PIN enrolment, relocks idle and fresh sessions, and creates a wallet on the same vault", async () => {
     const db = new PayFairDatabase(":memory:");
     const receiptsDir = path.join(os.tmpdir(), "payfair-test-pin-wallet");

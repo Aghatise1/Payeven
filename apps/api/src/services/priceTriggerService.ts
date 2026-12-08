@@ -1,5 +1,6 @@
 import type { PayFairDatabase } from "../db/database.js";
 import { lookupCoinGeckoToken } from "./coingeckoService.js";
+import { sendSecurityAlertEmail } from "./emailService.js";
 
 export interface PriceTriggerRule {
   id: string;
@@ -164,11 +165,19 @@ export class PriceTriggerService {
         (r.direction === "ABOVE" && live >= r.target_price_usd);
 
       if (isHit) {
-        this.db.db
+        const changed = this.db.db
           .prepare(
-            "UPDATE price_trigger_rules SET status = 'TRIGGERED', last_checked_price_usd = ?, last_checked_at = ?, triggered_at = ? WHERE id = ?"
+            "UPDATE price_trigger_rules SET status = 'TRIGGERED', last_checked_price_usd = ?, last_checked_at = ?, triggered_at = ? WHERE id = ? AND status = 'ACTIVE'"
           )
           .run(live, now, now, r.id);
+        if (!changed.changes) continue;
+        const recipient = this.db.db.prepare(
+          "SELECT email, name FROM users WHERE vault_id = ? AND email_verified_at IS NOT NULL"
+        ).get(r.vault_id) as { email: string; name: string } | undefined;
+        if (recipient) void sendSecurityAlertEmail(
+          recipient.email, recipient.name, "Crypto price target reached",
+          `${r.asset_symbol} reached ${live} USD. Your target was ${r.target_price_usd} USD. This alert does not execute a trade.`,
+        ).catch(() => {});
         const updated = this.db.db
           .prepare("SELECT * FROM price_trigger_rules WHERE id = ?")
           .get(r.id) as unknown as RuleRow;

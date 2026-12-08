@@ -90,7 +90,19 @@ export const payfairApi = {
     });
   },
 
-  async authSignup(payload: { name: string; email: string; password: string }) {
+  requestEmailCode(email: string, purpose: "signup" | "reset") {
+    return apiFetch<{ required: boolean }>("/api/auth/email-code", {
+      method: "POST", body: JSON.stringify({ email, purpose }),
+    });
+  },
+
+  resetPassword(email: string, code: string, password: string) {
+    return apiFetch<{ ok: boolean }>("/api/auth/reset-password", {
+      method: "POST", body: JSON.stringify({ email, code, password }),
+    });
+  },
+
+  async authSignup(payload: { name: string; email: string; password: string; code?: string }) {
     const res = await apiFetch<AuthSessionResponse>("/api/auth/signup", {
       method: "POST",
       body: JSON.stringify(payload),

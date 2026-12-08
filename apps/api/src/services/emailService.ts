@@ -70,6 +70,7 @@ export async function sendTransactionalEmail(params: {
   subject: string;
   html: string;
   text: string;
+  sensitive?: boolean;
 }): Promise<EmailSendResult> {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   const from = process.env.EMAIL_FROM?.trim() || DEFAULT_FROM;
@@ -95,13 +96,16 @@ export async function sendTransactionalEmail(params: {
         const data = (await res.json()) as { id?: string };
         return { sent: true, provider: "resend", id: data.id };
       }
-      const errText = await res.text().catch(() => "Resend error");
-      console.warn(`[PayEven Email] Resend HTTP ${res.status}: ${errText.slice(0, 180)}`);
+      console.warn(`[PayEven Email] Resend HTTP ${res.status}`);
     } catch (err) {
       console.warn(
         `[PayEven Email] Resend network error: ${err instanceof Error ? err.message : "unknown"}`
       );
     }
+  }
+
+  if (apiKey || params.sensitive || process.env.NODE_ENV === "production") {
+    return { sent: false, provider: apiKey ? "resend" : "local-outbox", error: "Email delivery is unavailable." };
   }
 
   // Local outbox fallback so dev & tests never fail and judges can inspect queued emails
@@ -148,6 +152,18 @@ export async function sendWelcomeEmail(to: string, name: string): Promise<EmailS
     subject: "Welcome to PayEven — Your Vault & Bob AI Are Ready",
     html,
     text: `Hi ${cleanName}, welcome to PayEven! Your isolated vault is ready at ${siteUrl}/dashboard.`,
+  });
+}
+
+export function sendAccountCode(to: string, purpose: "signup" | "reset", code: string) {
+  const subject = purpose === "signup" ? "Verify your PayEven email" : "Reset your PayEven password";
+  return sendTransactionalEmail({
+    to, subject, sensitive: true,
+    text: `${subject}. Your code is ${code}. It expires in 10 minutes. If you did not request it, ignore this email.`,
+    html: renderBrandedEmail({
+      heading: subject, greeting: "Hello,",
+      bodyHtml: `<p>Your PayEven code is <strong>${escapeHtml(code)}</strong>.</p><p>It expires in 10 minutes. If you did not request it, ignore this email.</p>`,
+    }),
   });
 }
 

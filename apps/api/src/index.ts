@@ -40,10 +40,7 @@ function isAllowedOrigin(origin: string | undefined): boolean {
 function createRateLimiter(windowMs: number, maxRequests: number) {
   const hits = new Map<string, { count: number; resetAt: number }>();
   return (req: Request, res: Response, next: NextFunction) => {
-    const ip =
-      (typeof req.headers["x-forwarded-for"] === "string"
-        ? req.headers["x-forwarded-for"].split(",")[0].trim()
-        : req.ip) || "local";
+    const ip = req.ip || "local";
     const now = Date.now();
     const bucket = hits.get(ip);
     if (!bucket || now > bucket.resetAt) {

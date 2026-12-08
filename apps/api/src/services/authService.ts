@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import type { AuthSessionResponse, AuthUser } from "@payfair/shared";
 import type { PayFairDatabase } from "../db/database.js";
 import type { PayFairService } from "./payfairService.js";
+import { AuthEmailCodes, type EmailCodePurpose } from "./authEmailCodes.js";
+import { getEmailProviderStatus, sendAccountCode, sendSecurityAlertEmail } from "./emailService.js";
 
 /**
  * Local SQLite Auth Service (temporary laptop database layer).
@@ -9,7 +11,11 @@ import type { PayFairService } from "./payfairService.js";
  * only requires replacing this service implementation.
  */
 export interface AuthRepository {
-  signUp(input: { name: string; email: string; password: string }): Promise<AuthSessionResponse>;
+  signUp(input: { name: string; email: string; password: string; code?: string }): Promise<AuthSessionResponse>;
+  requestEmailCode(email: string, purpose: EmailCodePurpose): Promise<boolean>;
+  resetPassword(email: string, code: string, password: string): void;
+  sendAccountAlert(userId: string, title: string, text: string): void;
+  emailVerified(userId: string): boolean;
   login(input: { email: string; password: string }): Promise<AuthSessionResponse>;
   getSessionUser(token: string): AuthUser | null;
   logout(token: string): void;
@@ -35,15 +41,66 @@ function verifyPassword(password: string, salt: string, storedHex: string): bool
 }
 
 export class LocalSqliteAuthService implements AuthRepository {
+  private readonly codes: AuthEmailCodes;
+
   constructor(
     private readonly db: PayFairDatabase,
-    private readonly payfair: PayFairService
-  ) {}
+    private readonly payfair: PayFairService,
+    emailCodeSecret = process.env.AUTH_EMAIL_CODE_SECRET ?? "",
+  ) {
+    this.codes = new AuthEmailCodes(db, emailCodeSecret);
+  }
+
+  public async requestEmailCode(rawEmail: string, purpose: EmailCodePurpose): Promise<boolean> {
+    if (!this.codes.enabled) return false;
+    const email = rawEmail.trim().toLowerCase();
+    const account = this.db.db.prepare("SELECT email_verified_at, supabase_user_id FROM users WHERE email = ?")
+      .get(email) as { email_verified_at: string | null; supabase_user_id: string | null } | undefined;
+    const eligible = purpose === "signup" ? !account : Boolean(account?.email_verified_at && !account.supabase_user_id);
+    const code = this.codes.issue(email, purpose);
+    if (eligible && code) {
+      // Do not expose account existence or provider response details.
+      void sendAccountCode(email, purpose, code).catch(() => {});
+    }
+    return true;
+  }
+
+  public resetPassword(rawEmail: string, code: string, password: string): void {
+    const email = rawEmail.trim().toLowerCase();
+    const user = this.db.db.prepare(
+      "SELECT id FROM users WHERE email = ? AND email_verified_at IS NOT NULL AND supabase_user_id IS NULL"
+    ).get(email) as { id: string } | undefined;
+    if (!user || !this.codes.consume(email, "reset", code)) throw new Error("Invalid or expired code.");
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = hashPassword(password, salt);
+    this.db.db.exec("BEGIN");
+    try {
+      this.db.db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?").run(hash, salt, user.id);
+      this.db.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id);
+      this.db.db.exec("COMMIT");
+    } catch (error) {
+      this.db.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.sendAccountAlert(user.id, "Password changed", "Your PayEven password was reset and existing sessions were signed out.");
+  }
+
+  public sendAccountAlert(userId: string, title: string, text: string): void {
+    if (!getEmailProviderStatus().configured) return;
+    const recipient = this.db.db.prepare("SELECT email, name FROM users WHERE id = ? AND email_verified_at IS NOT NULL")
+      .get(userId) as { email: string; name: string } | undefined;
+    if (recipient) void sendSecurityAlertEmail(recipient.email, recipient.name, title, text).catch(() => {});
+  }
+
+  public emailVerified(userId: string): boolean {
+    return Boolean(this.db.db.prepare("SELECT 1 FROM users WHERE id = ? AND email_verified_at IS NOT NULL").get(userId));
+  }
 
   public async signUp(input: {
     name: string;
     email: string;
     password: string;
+    code?: string;
   }): Promise<AuthSessionResponse> {
     const email = input.email.trim().toLowerCase();
     const name = input.name.trim();
@@ -54,6 +111,9 @@ export class LocalSqliteAuthService implements AuthRepository {
 
     if (existing?.id) {
       throw new Error("An account with that email already exists. Try signing in.");
+    }
+    if (this.codes.enabled && !this.codes.consume(email, "signup", input.code ?? "")) {
+      throw new Error("Enter the verification code sent to your email.");
     }
 
     // Only the explicit demo account gets pre-seeded demo cards/balances.
@@ -69,10 +129,10 @@ export class LocalSqliteAuthService implements AuthRepository {
 
     this.db.db
       .prepare(
-        `INSERT INTO users (id, name, email, password_hash, password_salt, vault_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO users (id, name, email, password_hash, password_salt, vault_id, created_at, email_verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(userId, name, email, passwordHash, salt, vaultSnap.vault.id, now);
+      .run(userId, name, email, passwordHash, salt, vaultSnap.vault.id, now, this.codes.enabled ? now : null);
 
     const token = this.createSession(userId);
     return {
@@ -119,6 +179,7 @@ export class LocalSqliteAuthService implements AuthRepository {
     }
 
     const token = this.createSession(row.id);
+    this.sendAccountAlert(row.id, "New PayEven sign-in", "A new session signed in. If this was not you, change your password.");
     return {
       token,
       user: {
@@ -223,6 +284,7 @@ export class LocalSqliteAuthService implements AuthRepository {
     const failures = valid ? 0 : (row.pin_blocked_until ? 0 : row.pin_failures) + 1;
     this.db.db.prepare("UPDATE users SET pin_failures = ?, pin_blocked_until = ? WHERE id = ?")
       .run(failures, failures >= 5 ? now + 5 * 60_000 : 0, userId);
+    if (failures >= 5) this.sendAccountAlert(userId, "PIN temporarily locked", "Too many incorrect PIN attempts. PayEven locked PIN verification for five minutes.");
     return valid;
   }
 
@@ -281,7 +343,10 @@ export class LocalSqliteAuthService implements AuthRepository {
       | undefined;
 
     if (existing) {
+      this.db.db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?")
+        .run(new Date().toISOString(), existing.id, email);
       const token = this.createSession(existing.id);
+      this.sendAccountAlert(existing.id, "New Google sign-in", "A new PayEven session signed in with Google.");
       return {
         token,
         user: {
@@ -313,10 +378,10 @@ export class LocalSqliteAuthService implements AuthRepository {
 
     this.db.db
       .prepare(
-        `INSERT INTO users (id, name, email, password_hash, password_salt, vault_id, created_at, supabase_user_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO users (id, name, email, password_hash, password_salt, vault_id, created_at, supabase_user_id, email_verified_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(userId, displayName, email, passwordHash, salt, vaultSnap.vault.id, now, supaUser.id);
+      .run(userId, displayName, email, passwordHash, salt, vaultSnap.vault.id, now, supaUser.id, now);
 
     const token = this.createSession(userId);
     return {
