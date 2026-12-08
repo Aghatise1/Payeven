@@ -4,15 +4,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   ArrowRight,
+  Check,
   Clock,
   PaperPlaneTilt,
+  PencilSimple,
   Plus,
   Sparkle,
   Lightning,
   ShieldCheck,
+  X,
 } from "@phosphor-icons/react";
 import {
-  formatNgn,
   MAX_BOB_MESSAGE_LENGTH,
   type BobChatAction as ChatAction,
   type AgentProposal,
@@ -20,7 +22,7 @@ import {
 } from "@payfair/shared";
 import { payfairApi } from "../lib/api";
 import { AgentOrbCanvas } from "./AgentOrbCanvas";
-import { OgletFace, type OgletAgentId } from "./OgletAgentCrew";
+import { OgletFace, type BobMood, type OgletAgentId } from "./OgletAgentCrew";
 
 
 
@@ -116,9 +118,12 @@ export const OGLET_PROFILES: Array<{
   },
 ];
 
+import type { CustomBob } from "./AgentsStudio";
+
 interface AiChatWorkspaceProps {
   snapshot: DashboardSnapshot;
   busy: boolean;
+  activeBobId?: string;
 
   onScan: () => Promise<void>;
   onTopUp: () => Promise<void>;
@@ -126,26 +131,206 @@ interface AiChatWorkspaceProps {
   onNavigateTab: (tab: "cards" | "alerts" | "bills" | "yield" | "settings") => void;
 }
 
+const CUSTOM_BOBS_KEY = "payeven_custom_bobs_v1";
+const ACTIVE_BOB_KEY = "payeven_active_bob_id_v1";
+
+const TASK_DOMAIN_KEYWORDS: Record<string, RegExp> = {
+  "Subscriptions & Free Trials": /\b(sub|subs|subscription|trial|trials|netflix|spotify|adobe|cancel|renew|renewal|unused|idle)\b/i,
+  "Virtual Cards": /\b(card|cards|verve|mastercard|visa|amex|freeze|unfreeze|cvv|limit|cap|debit)\b/i,
+  "Airtime & Data": /\b(airtime|data|mtn|airtel|glo|9mobile|recharge|bundle|gb|mb|phone)\b/i,
+  "DStv & Utilities": /\b(dstv|gotv|cable|tv|power|electric|electricity|meter|ikedc|ekedc|aedc|ibedc|jamb|waec|neco|utility|utilities)\b/i,
+  "Salary Payouts": /\b(salary|salaries|payroll|staff|crew|payout|payouts|wage|wages|payday)\b/i,
+  "Recurring Bills": /\b(bill|bills|rent|recurring|due|schedule|autopay|pay)\b/i,
+  "Crypto Price Triggers": /\b(price|prices|btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|sui|ton|pol|bonk|jup|wif|coingecko|trigger|triggers|alert|alerts|buy|sell|market|crypto|token|coin)\b/i,
+  "Yield Sweeps": /\b(yield|apy|interest|sweep|idle|vault|earn|profit|savings|save|compound)\b/i,
+  "Spend Audits": /\b(spend|spending|audit|budget|expense|expenses|balance|summary|report|scan)\b/i,
+  "Wallet Monitoring": /\b(wallet|wallets|chain|chains|address|faucet|testnet|devnet|rpc|balance|transfer|send|receive)\b/i,
+  "Batch Payouts": /\b(batch|bulk|csv|candidates|list|dedupe|duplicates|payout|payouts)\b/i,
+};
+
+function isGreetingOrIntro(text: string): boolean {
+  return /^(hi|hey|hello|yo|i|sup|who are you|what can you do|help|intro|introduce yourself)[!?. ]*$/i.test(
+    text.trim()
+  );
+}
+
+function isWithinBobDomain(text: string, tasks: string[]): boolean {
+  if (tasks.length === 0) return false;
+  return tasks.some((t) => {
+    const regex = TASK_DOMAIN_KEYWORDS[t];
+    return regex ? regex.test(text) : false;
+  });
+}
+
+function formatOutOfScopeReply(bob: CustomBob): string {
+  const scope =
+    bob.tasks.length > 0
+      ? bob.tasks.join(", ")
+      : "no assigned tasks yet (assign tasks to me in Your Bobs)";
+  if (bob.tone === "Concise") {
+    return `Out of scope. I (${bob.name}) only handle: ${scope}. Go back to the main Bob chat for anything else.`;
+  }
+  if (bob.tone === "Serious") {
+    return `Domain restriction: I am ${bob.name}, dedicated strictly to ${scope}. I cannot operate outside those tasks—please switch back to the main Bob chat for this request.`;
+  }
+  if (bob.tone === "Playful") {
+    return `Whoa, that's outside my lane! I'm ${bob.name} and you only assigned me to ${scope}. Hop back over to the main Bob chat for that one!`;
+  }
+  return `I'm ${bob.name}, and I'm only dedicated to ${scope}. I can't handle requests outside those tasks—please go back to the main Bob chat and they'll take care of it for you.`;
+}
+
+function formatDedicatedIntro(bob: CustomBob): string {
+  const scope =
+    bob.tasks.length > 0
+      ? bob.tasks.join(", ")
+      : "no tasks yet—assign tasks to me in the Bobs tab";
+  const prefLine = bob.preferences?.trim() ? `\nMy saved rule: "${bob.preferences.trim()}"` : "";
+  return `Hi! I'm ${bob.name} (${bob.tone} mode), your dedicated Bob for: ${scope}.${prefLine}\nAsk me anything inside those tasks—for anything else, I'll send you back to the main Bob chat.`;
+}
+
+
+const BOB_KINDS: Array<{ id: OgletAgentId; label: string }> = [
+  { id: "cookie", label: "Classic Bob" },
+  { id: "bean", label: "Tall Bob" },
+  { id: "pebble", label: "Pebble Bob" },
+  { id: "sun", label: "Star Bob" },
+  { id: "wobble", label: "Cloud Bob" },
+];
 
 export function AiChatWorkspace({
   snapshot,
   busy,
+  activeBobId,
   onScan,
   onTopUp,
   onApproveProposal,
   onNavigateTab,
 }: AiChatWorkspaceProps) {
   const reduceMotion = useReducedMotion();
-  const selectedAgent: OgletAgentId = "cookie";
+  const [customBobs, setCustomBobs] = useState<CustomBob[]>([]);
+  const [currentBobId, setCurrentBobId] = useState<string>(activeBobId || "bob_primary");
+  const [selectedAgent, setSelectedAgent] = useState<OgletAgentId>("cookie");
+  const [bobName, setBobName] = useState("Bob");
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("Bob");
   const [input, setInput] = useState("");
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [lookAt, setLookAt] = useState<{ x: number; y: number } | null>(null);
   const [thinking, setThinking] = useState(false);
+  const [orbPromptsOpen, setOrbPromptsOpen] = useState(true);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
-  const endRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+  const historyRef = useRef<HTMLDialogElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const requestRef = useRef<AbortController | null>(null);
   const [chatError, setChatError] = useState("");
   useEffect(() => () => requestRef.current?.abort(), []);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(CUSTOM_BOBS_KEY);
+      const parsed = raw ? (JSON.parse(raw) as CustomBob[]) : [];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const migrated = parsed.map((b) =>
+          b.id === "bob_primary" && b.name === "Cookie" ? { ...b, name: "Bob" } : b
+        );
+        setCustomBobs(migrated);
+        window.localStorage.setItem(CUSTOM_BOBS_KEY, JSON.stringify(migrated));
+        const targetId =
+          activeBobId || window.localStorage.getItem(ACTIVE_BOB_KEY) || migrated[0].id;
+        const matched = migrated.find((b) => b.id === targetId) ?? migrated[0];
+        setCurrentBobId(matched.id);
+        setSelectedAgent(matched.kind);
+        setBobName(matched.name);
+        setNameDraft(matched.name);
+        return;
+      }
+      const savedKind = window.localStorage.getItem("payeven_bob_kind") as OgletAgentId | null;
+      if (savedKind && BOB_KINDS.some((k) => k.id === savedKind)) {
+        setSelectedAgent(savedKind);
+      }
+      const savedName = window.localStorage.getItem("payeven_bob_name");
+      if (savedName && savedName.trim()) {
+        setBobName(savedName.trim());
+        setNameDraft(savedName.trim());
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeBobId]);
+
+  const activeCustomBob =
+    customBobs.find((b) => b.id === currentBobId) ??
+    customBobs[0] ??
+    null;
+
+  function switchActiveBob(bob: CustomBob) {
+    setCurrentBobId(bob.id);
+    setSelectedAgent(bob.kind);
+    setBobName(bob.name);
+    setNameDraft(bob.name);
+    setMessages([]);
+    setChatError("");
+    try {
+      window.localStorage.setItem(ACTIVE_BOB_KEY, bob.id);
+      window.localStorage.setItem("payeven_bob_kind", bob.kind);
+      window.localStorage.setItem("payeven_bob_name", bob.name);
+    } catch {
+      // Ignore
+    }
+  }
+
+  function switchToMainBob() {
+    const primary = customBobs.find((b) => b.isPrimary) ?? customBobs[0];
+    if (primary) {
+      switchActiveBob(primary);
+    }
+  }
+
+  function selectBobKind(kind: OgletAgentId) {
+    setSelectedAgent(kind);
+    setCustomBobs((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.map((b) => (b.id === currentBobId ? { ...b, kind } : b));
+      try {
+        window.localStorage.setItem(CUSTOM_BOBS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+    try {
+      window.localStorage.setItem("payeven_bob_kind", kind);
+    } catch {
+      // Ignore
+    }
+  }
+
+  function commitBobName(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const cleaned = nameDraft.trim().slice(0, 24) || "Bob";
+    setBobName(cleaned);
+    setNameDraft(cleaned);
+    setEditingName(false);
+    setCustomBobs((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.map((b) =>
+        b.id === currentBobId ? { ...b, name: cleaned } : b
+      );
+      try {
+        window.localStorage.setItem(CUSTOM_BOBS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+    try {
+      window.localStorage.setItem("payeven_bob_name", cleaned);
+    } catch {
+      // Ignore
+    }
+  }
   useLayoutEffect(() => {
     const field = composerRef.current;
     if (!field) return;
@@ -163,27 +348,70 @@ export function AiChatWorkspace({
     if (field.parentElement) observer.observe(field.parentElement, { box: "border-box" });
     resize();
     return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const field = composerRef.current;
+    if (!field) return;
+    field.style.height = "0px";
+    field.style.height = `${field.scrollHeight}px`;
   }, [input]);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
-  }, [messages, reduceMotion]);
+    const thread = threadRef.current;
+    if (thread && messages.length && window.matchMedia("(min-width: 1024px)").matches) {
+      thread.scrollTop = thread.scrollHeight;
+    }
+  }, [messages]);
 
+
+  function inferMoodFromText(text: string): BobMood {
+    if (/shortfall|risk|idle|expiring|frozen|unavailable|error|warning|insufficient|overdue|missing|cancel/i.test(text)) {
+      return "concerned";
+    }
+    if (/saved|covered|today is|settled|healthy|welcome|draft|created|approved|earned|active|ready/i.test(text)) {
+      return "happy";
+    }
+    return "neutral";
+  }
+
+  function updateLookAtComposer(charCount: number) {
+    const field = composerRef.current;
+    if (!field) return;
+    const rect = field.getBoundingClientRect();
+    const progress = Math.min(1, charCount / 40);
+    setLookAt({
+      x: rect.left + 20 + progress * Math.max(40, rect.width - 60),
+      y: rect.top + rect.height / 2,
+    });
+  }
+
+  const latestAgentMessage = [...messages].reverse().find((m) => m.role === "agent");
+  const bobMood: BobMood = thinking
+    ? "thinking"
+    : chatError
+      ? "concerned"
+      : composerFocused
+        ? input.trim().length > 0
+          ? "happy"
+          : "listening"
+        : latestAgentMessage
+          ? inferMoodFromText(latestAgentMessage.text)
+          : "neutral";
+
+  const activeKindMeta =
+    BOB_KINDS.find((k) => k.id === selectedAgent) ?? BOB_KINDS[0];
   const profile = {
-    ...OGLET_PROFILES[0],
-    name: "Bob",
-    role: "PayEven assistant",
-    tagline: "One place to manage your cards, payments, and Stellar vault.",
-    prompts: ["Review my subscriptions", "Summarize my active virtual cards", "What bills are scheduled right now?", "How much am I earning on Stellar Yield?"],
+    ...(OGLET_PROFILES.find((p) => p.id === selectedAgent) ?? OGLET_PROFILES[0]),
+    id: selectedAgent,
+    name: bobName,
+    role: `${activeKindMeta.label} · PayEven assistant`,
+    tagline: "One place to manage your cards, payments, and multi-chain vault.",
+    prompts: ["Review my subscriptions", "Summarize my active virtual cards", "What bills are scheduled right now?", "How much am I earning on Multi-Chain Yield?"],
   };
 
   const pendingProposals = snapshot.proposals.filter(
     (p) => p.status === "PENDING_APPROVAL"
   );
 
-  const promptCount = messages.filter((m) => m.role === "user").length;
-  const ringPct = Math.min(100, Math.max(12, promptCount * 20 + pendingProposals.length * 14));
-  const ringCircumference = 2 * Math.PI * 30;
-  const ringOffset = ringCircumference * (1 - ringPct / 100);
 
   function startNewChat() {
     if (thinking) return;
@@ -200,7 +428,7 @@ export function AiChatWorkspace({
           }),
           messages,
         },
-        ...prev.slice(0, 5),
+        ...prev.filter((session) => session.messages !== messages).slice(0, 5),
       ]);
     }
     setChatError("");
@@ -230,6 +458,39 @@ export function AiChatWorkspace({
 
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
+
+    // Dedicated Bob domain enforcement: specialist Bobs stay strictly in their assigned tasks
+    if (activeCustomBob && !activeCustomBob.isPrimary) {
+      if (isGreetingOrIntro(text)) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now() + 1}`,
+            role: "agent",
+            agentId: selectedAgent,
+            text: formatDedicatedIntro(activeCustomBob),
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+        ]);
+        requestRef.current = null;
+        return;
+      }
+      if (!isWithinBobDomain(text, activeCustomBob.tasks)) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a_${Date.now() + 1}`,
+            role: "agent",
+            agentId: selectedAgent,
+            text: formatOutOfScopeReply(activeCustomBob),
+            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+          },
+        ]);
+        requestRef.current = null;
+        return;
+      }
+    }
+
     setThinking(true);
 
     try {
@@ -287,14 +548,50 @@ export function AiChatWorkspace({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-[var(--pe-ink)]">
-            AI Chat
+            {activeCustomBob && !activeCustomBob.isPrimary
+              ? `${activeCustomBob.name} · Dedicated Chat`
+              : "AI Chat"}
           </h2>
           <p className="mt-0.5 text-xs text-[var(--pe-muted)]">
-            Your cards, bills, and Stellar vault. One conversation with Bob.
+            {activeCustomBob && !activeCustomBob.isPrimary
+              ? `Dedicated to: ${activeCustomBob.tasks.length > 0 ? activeCustomBob.tasks.join(", ") : "No tasks assigned yet"} · ${activeCustomBob.tone}`
+              : "Main financial Bob — cards, bills, 7-chain wallets & live CoinGecko prices."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {customBobs.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {customBobs.map((b) => {
+                const isCurrent = b.id === activeCustomBob?.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => switchActiveBob(b)}
+                    className={`pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      isCurrent
+                        ? "border-[var(--pe-invert-bg)] bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
+                        : "border-[var(--pe-border-strong)] bg-[var(--pe-card)] text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
+                    }`}
+                  >
+                    <OgletFace agent={b.kind} size={16} />
+                    <span>{b.name}</span>
+                    {b.isPrimary && <span className="font-mono text-[9px] opacity-70">Main</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {activeCustomBob && !activeCustomBob.isPrimary && (
+            <button
+              type="button"
+              onClick={switchToMainBob}
+              className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-1.5 text-xs font-semibold text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
+            >
+              Back to Main Bob
+            </button>
+          )}
           <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3 py-1.5 text-xs text-[var(--pe-muted)]">
             {snapshot.vault.autonomyMode === "TURBO" ? (
               <>
@@ -312,68 +609,194 @@ export function AiChatWorkspace({
       </div>
 
       {/* Main 12-Col Chat Stage + Right Inspector Rail (Agentix Screen 3 layout) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Center Conversation Stage (8 cols) */}
-        <section className="pe-glass-panel flex min-h-[540px] flex-col justify-between overflow-hidden rounded-[20px] lg:col-span-9 min-w-0">
-          {/* Stage Top Bar */}
-          <div className="flex items-center justify-between gap-3 border-b border-[var(--pe-border)] px-5 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <OgletFace agent={profile.id} size={28} />
-              <div>
-                <p className="text-xs font-semibold text-[var(--pe-ink)]">
-                  {profile.name} · {profile.role}
-                </p>
+      <div className="min-w-0">
+        {/* Center Conversation Stage: scrollable thread + always-visible fixed-bottom mobile composer */}
+        <section className="pe-chat-stage pe-glass-panel flex min-h-[calc(100dvh-13rem)] flex-col justify-between rounded-[20px] pb-24 min-w-0 lg:h-[calc(100dvh-11rem)] lg:overflow-hidden lg:pb-0">
+          {/* Stage Top Bar: Active Bob + Inline Rename + 5-Kind Switcher + New Chat */}
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--pe-border)] px-5 py-3.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <OgletFace
+                agent={profile.id}
+                size={36}
+                mood={bobMood}
+                lookAt={composerFocused ? lookAt : null}
+                trackPointer={!composerFocused}
+              />
+              <div className="min-w-0">
+                {editingName ? (
+                  <form
+                    onSubmit={commitBobName}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      maxLength={24}
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setNameDraft(bobName);
+                          setEditingName(false);
+                        }
+                      }}
+                      aria-label="Rename Bob"
+                      className="w-32 rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--pe-ink)] outline-none"
+                    />
+                    <button
+                      type="submit"
+                      aria-label="Save name"
+                      className="pe-press flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
+                    >
+                      <Check size={12} weight="bold" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Cancel rename"
+                      onClick={() => {
+                        setNameDraft(bobName);
+                        setEditingName(false);
+                      }}
+                      className="pe-press flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-[var(--pe-border-strong)] text-[var(--pe-muted)]"
+                    >
+                      <X size={12} weight="bold" />
+                    </button>
+                  </form>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-xs font-semibold text-[var(--pe-ink)]">
+                      {profile.name}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNameDraft(bobName);
+                        setEditingName(true);
+                      }}
+                      title={`Rename ${profile.name}`}
+                      aria-label={`Rename ${profile.name}`}
+                      className="pe-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                    >
+                      <PencilSimple size={11} />
+                    </button>
+                    <span className="text-[11px] text-[var(--pe-muted)]">
+                      · {activeKindMeta.label}
+                    </span>
+                  </div>
+                )}
                 <p className="text-[11px] text-[var(--pe-muted)]">
-                  Connected to live Stellar Testnet vault
+                  Connected to live Multi-Chain Testnet vault
                 </p>
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={startNewChat}
-              disabled={thinking}
-              className="pe-press inline-flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
-            >
-              <Plus size={12} weight="bold" />
-              <span>New chat</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* Compact 5-Bob Kind Switcher */}
+              <div
+                role="group"
+                aria-label="Switch Bob kind"
+                className="inline-flex items-center gap-1 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-1"
+              >
+                {BOB_KINDS.map((k) => {
+                  const active = k.id === selectedAgent;
+                  return (
+                    <button
+                      key={k.id}
+                      type="button"
+                      title={k.label}
+                      aria-label={k.label}
+                      aria-pressed={active}
+                      onClick={() => selectBobKind(k.id)}
+                      className={`pe-press flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                        active
+                          ? "bg-[var(--pe-invert-bg)] shadow-xs"
+                          : "opacity-70 hover:opacity-100"
+                      }`}
+                    >
+                      <OgletFace agent={k.id} size={20} trackPointer={false} />
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button type="button" aria-haspopup="dialog"
+                onClick={() => historyRef.current?.showModal()}
+                className="pe-press inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)]">
+                <Clock size={15} />
+                History
+              </button>
+              <button
+                type="button"
+                onClick={startNewChat}
+                disabled={thinking}
+                className="pe-press inline-flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
+              >
+                <Plus size={12} weight="bold" />
+                <span>New chat</span>
+              </button>
+            </div>
           </div>
 
-          {/* Center Body: Orb Hero Empty State OR Live Chat Thread */}
-          <div className="flex-1 overflow-y-auto px-5 py-6">
+          {/* Center Body: 3x Bigger Bob + Orb Hero Empty State OR Live Chat Thread */}
+          <div ref={threadRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-5 sm:px-5">
             {messages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center py-6 text-center">
-                <div className="relative flex items-center justify-center">
+              <div className="flex min-h-full flex-col items-center justify-center py-3 text-center">
+                <button
+                  type="button"
+                  aria-expanded={orbPromptsOpen}
+                  aria-label={
+                    orbPromptsOpen
+                      ? `Hide ${profile.name} suggested prompts`
+                      : `Reveal ${profile.name} suggested prompts`
+                  }
+                  onClick={() => setOrbPromptsOpen((v) => !v)}
+                  className="pe-press group relative flex cursor-pointer items-center justify-center rounded-full p-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
+                >
                   <AgentOrbCanvas
-                    accentHex="#c7c7cd"
+                    accentHex="#d2d2da"
                     thinking={thinking}
-                    size={152}
+                    size={220}
                   />
-                  <div className="pointer-events-none absolute -bottom-1 rounded-full border border-[var(--pe-border-strong)] bg-[var(--pe-card-solid)] p-1 shadow-lg">
-                    <OgletFace agent={profile.id} size={28} />
+                  {/* 3x Bigger Bob Mascot (96px instead of 32px) */}
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
+                    <div className="rounded-full border border-white/15 bg-black/35 p-3 shadow-lg">
+                      <OgletFace
+                        agent={profile.id}
+                        size={96}
+                        mood={bobMood}
+                        lookAt={composerFocused ? lookAt : null}
+                        trackPointer={!composerFocused}
+                      />
+                    </div>
                   </div>
-                </div>
+                </button>
 
-                <h3 className="mt-5 text-lg font-semibold tracking-tight text-[var(--pe-ink)]">
+                <h3 className="mt-5 text-xl font-semibold tracking-tight text-[var(--pe-ink)]">
                   Start a conversation with {profile.name}
                 </h3>
                 <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--pe-muted)]">
-                  {profile.tagline}
+                  Tap {profile.name} to {orbPromptsOpen ? "hide" : "show"} starter prompts, switch Bob kinds above, or rename your Bob anytime.
                 </p>
 
-                <div className="mt-5 flex max-w-lg flex-wrap items-center justify-center gap-2">
-                  {profile.prompts.map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => sendPrompt(p)}
-                      className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-1.5 text-xs text-[var(--pe-ink)] transition-colors hover:border-[var(--pe-accent)]/60 hover:bg-[var(--pe-accent-soft)]"
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
+                {orbPromptsOpen && (
+                  <div className="mt-5 flex max-w-xl flex-wrap items-center justify-center gap-2">
+                    {[
+                      "What is today's date?",
+                      "Which free trials are expiring soon?",
+                      "Check if my balance covers scheduled bills",
+                      "Draft a ₦25,000 monthly bill for Airtel Home Wi-Fi",
+                    ].map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => sendPrompt(p)}
+                        className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3.5 py-2 text-xs text-[var(--pe-ink)] transition-colors hover:border-[var(--pe-accent)]/60 hover:bg-[var(--pe-accent-soft)]"
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-4">
@@ -392,7 +815,12 @@ export function AiChatWorkspace({
                       >
                         {!isUser && (
                           <div className="mt-0.5 shrink-0">
-                            <OgletFace agent={msg.agentId} size={28} />
+                            <OgletFace
+                              agent={selectedAgent}
+                              size={36}
+                              mood={inferMoodFromText(msg.text)}
+                              trackPointer={false}
+                            />
                           </div>
                         )}
 
@@ -442,29 +870,59 @@ export function AiChatWorkspace({
                     <span>{profile.name} is inspecting your vault...</span>
                   </div>
                 )}
-                <div ref={endRef} />
               </div>
             )}
           </div>
 
-          {/* Frosted Prompt Composer */}
+          {/* Expanding Floating Pill Bubble Composer — compact pill at rest, spreads open when typing */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               sendPrompt(input);
             }}
-            className="px-3 pb-3 sm:px-5 sm:pb-5"
+            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pointer-events-auto lg:static lg:inset-auto lg:z-auto lg:px-5 lg:pb-5"
           >
-            {chatError && <p role="alert" className="mb-2 text-sm text-[var(--pe-ink)]">{chatError}</p>}
-            <div className="pe-bob-composer">
+            {chatError && (
+              <p
+                role="alert"
+                className="pointer-events-auto mx-auto mb-2 max-w-xl rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card-solid)] px-3 py-1.5 text-center text-xs text-[var(--pe-ink)]"
+              >
+                {chatError}
+              </p>
+            )}
+            <div
+              className={`pe-bob-composer pointer-events-auto mx-auto backdrop-blur-xl ${
+                composerFocused || input.trim().length > 0
+                  ? "w-full max-w-full rounded-[26px] py-2.5 pr-2.5 pl-4"
+                  : "w-full max-w-[310px] rounded-full py-1.5 pr-2 pl-4 sm:max-w-[380px]"
+              }`}
+            >
               <textarea
                 ref={composerRef}
-                rows={2}
+                rows={1}
                 value={input}
                 maxLength={MAX_BOB_MESSAGE_LENGTH}
-                aria-label="Message Bob"
-                placeholder="Message Bob"
-                onChange={(e) => setInput(e.target.value)}
+                aria-label={`Message ${profile.name}`}
+                placeholder={`Ask ${profile.name} anything…`}
+                className="text-[16px] sm:text-sm"
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  updateLookAtComposer(e.target.value.length);
+                }}
+                onFocus={(e) => {
+                  setComposerFocused(true);
+                  updateLookAtComposer(e.target.value.length);
+                  const thread = threadRef.current;
+                  if (thread) {
+                    window.setTimeout(() => {
+                      thread.scrollTop = thread.scrollHeight;
+                    }, 120);
+                  }
+                }}
+                onBlur={() => {
+                  setComposerFocused(false);
+                  setLookAt(null);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing &&
                     window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
@@ -477,7 +935,7 @@ export function AiChatWorkspace({
                 type="submit"
                 disabled={!input.trim() || thinking}
                 aria-label="Send message"
-                className="pe-press flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-[10px] bg-[var(--pe-accent)] text-[var(--pe-accent-ink)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                className="pe-press flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--pe-accent)] text-[var(--pe-accent-ink)] transition-opacity hover:opacity-90 disabled:opacity-40"
               >
                 <PaperPlaneTilt size={15} weight="fill" />
               </button>
@@ -485,103 +943,11 @@ export function AiChatWorkspace({
           </form>
         </section>
 
-        {/* Right Inspector Rail (4 cols) */}
-        <aside className="flex flex-col gap-4 lg:col-span-3 min-w-0">
-          {/* Try Asking */}
-          <div className="pe-glass-panel rounded-[20px] p-4">
-            <div className="flex items-center gap-2">
-              <Sparkle size={14} weight="fill" className="text-[var(--pe-accent)]" />
-              <h3 className="text-xs font-semibold text-[var(--pe-ink)]">
-                Try asking {profile.name}
-              </h3>
-            </div>
-            <div className="mt-3 space-y-1.5">
-              {profile.prompts.map((p) => (
-                <button
-                  key={`rail-${p}`}
-                  type="button"
-                  onClick={() => sendPrompt(p)}
-                  className="pe-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] px-3 py-2 text-left text-xs text-[var(--pe-ink)] transition-colors hover:border-[var(--pe-accent)]/50"
-                >
-                  <span className="truncate">{p}</span>
-                  <ArrowRight size={12} className="shrink-0 text-[var(--pe-muted)]" />
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Signature Vivid Emerald Activity Card (Agentix Focal Accent) */}
-          <div className="pe-focal-emerald rounded-[20px] p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold">Your activity</h3>
-              <span className="font-mono text-[11px] font-semibold opacity-80">
-                Live Vault
-              </span>
-            </div>
-
-            <div className="mt-4 flex items-center gap-4">
-              <div className="relative flex h-[74px] w-[74px] shrink-0 items-center justify-center">
-                <svg width="74" height="74" viewBox="0 0 74 74" className="-rotate-90">
-                  <circle
-                    cx="37"
-                    cy="37"
-                    r="30"
-                    fill="none"
-                    stroke="rgba(32,32,36,0.16)"
-                    strokeWidth="6"
-                  />
-                  <circle
-                    cx="37"
-                    cy="37"
-                    r="30"
-                    fill="none"
-                    stroke="#202024"
-                    strokeWidth="6"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                  />
-                </svg>
-                <div className="absolute text-center">
-                  <p className="font-mono text-base font-bold leading-none tabular-nums">
-                    {promptCount}
-                  </p>
-                  <p className="mt-0.5 text-[9px] font-medium opacity-75">
-                    prompts
-                  </p>
-                </div>
-              </div>
-
-              <div className="min-w-0 flex-1 space-y-1.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="opacity-80">Saved</span>
-                  <span className="font-mono font-bold tabular-nums">
-                    {formatNgn(snapshot.vault.totalSavedNgn)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="opacity-80">Stellar APY</span>
-                  <span className="font-mono font-bold tabular-nums">
-                    {snapshot.vault.yieldApy}%
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="opacity-80">Pending</span>
-                  <span className="font-mono font-bold tabular-nums">
-                    {pendingProposals.length} alert{pendingProposals.length === 1 ? "" : "s"}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Your History */}
-          <div className="pe-glass-panel flex-1 rounded-[20px] p-4">
-            <div className="flex items-center gap-2">
-              <Clock size={14} className="text-[var(--pe-muted)]" />
-              <h3 className="text-xs font-semibold text-[var(--pe-ink)]">
-                Your history
-              </h3>
+        <dialog ref={historyRef} aria-labelledby="bob-history-title"
+          className="pe-chat-history pe-modal m-auto max-h-[80dvh] w-[min(92vw,28rem)] overflow-y-auto rounded-2xl border border-[var(--pe-border-strong)] bg-[var(--pe-card-solid)] p-5 text-[var(--pe-ink)]">
+            <div className="flex items-center justify-between gap-4">
+              <h3 id="bob-history-title" className="font-semibold">Chat history</h3>
+              <form method="dialog"><button className="pe-press min-h-11 rounded-lg px-3 text-sm">Close</button></form>
             </div>
 
             {sessions.length === 0 ? (
@@ -597,12 +963,14 @@ export function AiChatWorkspace({
                     disabled={thinking}
                     onClick={() => {
                       setChatError("");
+                      if (messages !== s.messages) startNewChat();
                       setMessages(s.messages);
+                      historyRef.current?.close();
                     }}
                     className="pe-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] px-3 py-2 text-left text-xs hover:border-[var(--pe-accent)]/50"
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <OgletFace agent={s.agentId} size={18} />
+                      <OgletFace agent={s.agentId} size={18} trackPointer={false} />
                       <span className="truncate font-medium text-[var(--pe-ink)]">
                         {s.title}
                       </span>
@@ -614,8 +982,7 @@ export function AiChatWorkspace({
                 ))}
               </div>
             )}
-          </div>
-        </aside>
+        </dialog>
       </div>
     </div>
   );

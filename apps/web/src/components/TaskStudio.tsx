@@ -1,13 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ArrowSquareOut,
+  CalendarBlank,
+  CaretDown,
   Check,
   Play,
   Plus,
   Sparkle,
   Trash,
+  X,
 } from "@phosphor-icons/react";
 import {
   formatNgn,
@@ -19,6 +22,7 @@ import {
   type TaskType,
 } from "@payfair/shared";
 import { payfairApi } from "@/lib/api";
+import { UtilitiesPanel } from "./UtilitiesPanel";
 
 interface BillsViewProps {
   vaultId: string;
@@ -36,10 +40,37 @@ interface BillsViewProps {
   }) => Promise<void>;
 }
 
-const SAMPLE_LIST = `1. Ibrahim Lawal, 08039914420, 7700
-2. Chioma Nwankwo, 08162209811, 7700
-3. Samuel Ogunleye, 07084417703, 7700
-4. Ibrahim Lawal (Duplicate), 08039914420, 7700`;
+function computeNextDueDate(schedule: TaskSchedule, status: AgentTask["status"]): string {
+  if (status === "COMPLETED" && schedule === "ONE_TIME") return "Paid";
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const d = now.getDate();
+
+  let target: Date;
+  if (schedule === "MONTHLY_1ST") {
+    target = d <= 1 ? new Date(y, m, 1) : new Date(y, m + 1, 1);
+  } else if (schedule === "MONTHLY_28TH") {
+    target = d <= 28 ? new Date(y, m, 28) : new Date(y, m + 1, 28);
+  } else if (schedule === "WEEKLY") {
+    target = new Date(now.getTime() + 7 * 86_400_000);
+  } else {
+    target = new Date(now.getTime() + 3 * 86_400_000);
+  }
+
+  return `Due ${target.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  })}`;
+}
+
+function formatFrequency(schedule: TaskSchedule): string {
+  if (schedule === "MONTHLY_1ST") return "Monthly · 1st";
+  if (schedule === "MONTHLY_28TH") return "Monthly · 28th";
+  if (schedule === "WEEKLY") return "Weekly";
+  return "One-time";
+}
 
 export function TaskStudio({
   vaultId,
@@ -50,23 +81,47 @@ export function TaskStudio({
   onRequestDeleteBill,
   onCreateBill,
 }: BillsViewProps) {
-  const [title, setTitle] = useState("JAMB 2026 UTME Batch B");
-  const [taskType, setTaskType] = useState<TaskType>("BATCH_REGISTRATION");
-  const [schedule, setSchedule] = useState<TaskSchedule>("ONE_TIME");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [entryMode, setEntryMode] = useState<"single" | "batch">("single");
+
+  // Shared modal fields
+  const [title, setTitle] = useState("Airtel Home Wi-Fi");
+  const [taskType, setTaskType] = useState<TaskType>("RECURRING_BILL");
+  const [schedule, setSchedule] = useState<TaskSchedule>("MONTHLY_1ST");
+
+  // Single-bill fields
+  const [recipientName, setRecipientName] = useState("Airtel Nigeria");
+  const [recipientIdentifier, setRecipientIdentifier] = useState("08024419902");
+  const [singleAmount, setSingleAmount] = useState(5000);
+
+  // Batch-import fields
   const [defaultAmount, setDefaultAmount] = useState(7700);
-  const [rawText, setRawText] = useState(SAMPLE_LIST);
+  const [rawText, setRawText] = useState("");
   const [parsedRecipients, setParsedRecipients] = useState<TaskRecipient[]>([]);
   const [parseSummary, setParseSummary] = useState<string | null>(null);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [parsing, setParsing] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [formSuccess, setFormSuccess] = useState<string | null>(null);
 
-  async function handleParse() {
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const totalScheduled = useMemo(
+    () => tasks.reduce((sum, t) => sum + t.totalAmountNgn, 0),
+    [tasks]
+  );
+
+  function openAddModal() {
     setFormError(null);
-    setFormSuccess(null);
+    setParsedRecipients([]);
+    setParseSummary(null);
+    setParseWarnings([]);
+    setModalOpen(true);
+  }
+
+  async function handleParseBatch() {
+    setFormError(null);
     if (rawText.trim().length < 5) {
-      setFormError("Paste at least one name and number or account.");
+      setFormError("Paste at least one recipient name and account or phone number.");
       return;
     }
     setParsing(true);
@@ -81,303 +136,510 @@ export function TaskStudio({
       setParseSummary(res.summary);
       setParseWarnings(res.warnings);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Could not parse list.");
+      setFormError(err instanceof Error ? err.message : "Could not validate pasted list.");
     } finally {
       setParsing(false);
     }
   }
 
-  async function handleCreate(e: React.FormEvent) {
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
-    if (parsedRecipients.length === 0) {
-      setFormError("Validate your list first before saving.");
+    if (title.trim().length < 2) {
+      setFormError("Enter a bill or payout name.");
       return;
     }
-    const categoryLabel =
+
+    let recipients: TaskRecipient[] = [];
+    if (entryMode === "single") {
+      if (recipientName.trim().length < 2 || recipientIdentifier.trim().length < 3) {
+        setFormError("Enter recipient name and account or phone identifier.");
+        return;
+      }
+      if (Number(singleAmount) <= 0) {
+        setFormError("Enter an amount above ₦0.");
+        return;
+      }
+      recipients = [
+        {
+          name: recipientName.trim(),
+          identifier: recipientIdentifier.trim(),
+          amountNgn: Number(singleAmount),
+        },
+      ];
+    } else {
+      if (parsedRecipients.length === 0) {
+        setFormError("Validate your pasted recipient list before saving.");
+        return;
+      }
+      recipients = parsedRecipients;
+    }
+
+    const categoryTag =
       taskType === "RECURRING_BILL"
         ? "Bills"
         : taskType === "PEOPLE_PAYOUT"
-          ? "Monthly Salary"
-          : "JAMB Batch";
+          ? "Payroll"
+          : "Batch";
+
     try {
       await onCreateBill({
         title: title.trim(),
-        tag: categoryLabel,
+        tag: categoryTag,
         taskType,
         schedule,
-        recipients: parsedRecipients,
+        recipients,
       });
+      setModalOpen(false);
+      setRawText("");
       setParsedRecipients([]);
       setParseSummary(null);
       setParseWarnings([]);
-      setFormSuccess(`Saved "${title.trim()}" under Bills.`);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Could not save bill.");
     }
   }
 
   return (
-    <div className="grid grid-cols-1 gap-8 xl:grid-cols-12">
-      {/* Left: Clean monochrome Bills list */}
-      <div className="xl:col-span-7">
-        <div className="flex items-baseline justify-between gap-4 border-b border-[var(--pe-border)] pb-3.5">
-          <div>
-            <h2 className="text-base font-semibold">Scheduled bills &amp; payouts</h2>
-            <p className="mt-0.5 text-xs text-[var(--pe-muted)]">
-              {autonomyMode === "TURBO"
-                ? "Turbo Mode active: bills settle atomically on Stellar right away."
-                : "Ask-First active: running a bill sends it to your Cards queue for confirmation."}
-            </p>
-          </div>
-          <span className="font-mono text-xs text-[var(--pe-muted)] tabular-nums">
-            {tasks.length} bills
-          </span>
+    <div className="mx-auto max-w-4xl space-y-5">
+      {/* Clean List-First Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-tight text-[var(--pe-ink)]">
+            Bills &amp; Payouts
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--pe-muted)]">
+            {tasks.length} scheduled ·{" "}
+            <span className="font-mono text-[var(--pe-ink)] tabular-nums">
+              {formatNgn(totalScheduled)}
+            </span>{" "}
+            total ·{" "}
+            {autonomyMode === "TURBO"
+              ? "Turbo active for eligible bills"
+              : "Ask-First approval before each payout"}
+          </p>
         </div>
 
+        <button
+          type="button"
+          onClick={openAddModal}
+          className="pe-press inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-4 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90"
+        >
+          <Plus size={14} weight="bold" />
+          <span>Add bill or payout</span>
+        </button>
+      </div>
+
+      {/* Nigerian Utilities Quick Pay (Testnet Simulation) */}
+      <UtilitiesPanel />
+
+      {/* List-First Bills Container */}
+      <section
+        aria-label="Scheduled bills and payouts"
+        className="pe-glass-panel overflow-hidden rounded-2xl"
+      >
         {tasks.length === 0 ? (
-          <p className="py-12 text-center text-sm text-[var(--pe-muted)]">
-            No bills scheduled yet. Add a utility bill, payroll list, or exam
-            batch on the right.
-          </p>
+          <div className="px-6 py-14 text-center">
+            <p className="text-sm font-semibold text-[var(--pe-ink)]">
+              No bills or payouts scheduled
+            </p>
+            <p className="mt-1 text-xs text-[var(--pe-muted)]">
+              Add a monthly bill like Airtel Home Wi-Fi or paste a payout batch.
+            </p>
+          </div>
         ) : (
           <div className="divide-y divide-[var(--pe-border)]">
             {tasks.map((task) => {
+              const expanded = expandedId === task.id;
+              const detailsId = `bill-details-${task.id}`;
               const explorerUrl = stellarExplorerTxUrl(task.lastTxHash);
+              const dueLabel = computeNextDueDate(task.schedule, task.status);
+
               return (
-                <section key={task.id} className="py-6 first:pt-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--pe-muted)]">
-                        <span className="rounded border border-[var(--pe-border-strong)] px-2 py-0.5 text-[11px] font-medium text-[var(--pe-ink)]">
-                          {task.tag}
+                <div key={task.id} className="px-5 py-4">
+                  {/* Prominent Single-Row Summary: Name · Next Due Date · Amount · Details */}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                        <h3 className="text-sm font-semibold text-[var(--pe-ink)] sm:text-[15px]">
+                          {task.title}
+                        </h3>
+                        <span className="inline-flex items-center gap-1 text-xs text-[var(--pe-muted)]">
+                          <CalendarBlank size={12} />
+                          <span>{dueLabel}</span>
                         </span>
-                        <span>
-                          {task.schedule.replace("_", " ").toLowerCase()}
-                        </span>
-                        {task.status === "COMPLETED" && (
-                          <span className="inline-flex items-center gap-1 font-medium text-[var(--pe-ink)]">
-                            <Check size={12} weight="bold" />
-                            <span>Paid</span>
-                          </span>
-                        )}
                       </div>
-                      <h3 className="mt-2 text-base font-semibold">
-                        {task.title}
-                      </h3>
                     </div>
 
-                    <div className="text-right">
-                      <p className="font-mono text-lg font-semibold tabular-nums">
+                    <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
+                      <span className="font-mono text-base font-semibold text-[var(--pe-ink)] tabular-nums">
                         {formatNgn(task.totalAmountNgn)}
-                      </p>
-                      <p className="text-xs text-[var(--pe-muted)]">
-                        {task.recipients.length} recipient
-                        {task.recipients.length === 1 ? "" : "s"}
-                      </p>
+                      </span>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void onRunBill(task.id)}
+                          className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90 disabled:opacity-50"
+                        >
+                          <Play size={12} weight="fill" />
+                          <span>
+                            {autonomyMode === "TURBO" ? "Pay now" : "Queue"}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          aria-controls={detailsId}
+                          onClick={() =>
+                            setExpandedId(expanded ? null : task.id)
+                          }
+                          className="pe-press inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[var(--pe-border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
+                        >
+                          <span>{expanded ? "Hide" : "Details"}</span>
+                          <CaretDown
+                            size={12}
+                            className={expanded ? "rotate-180" : undefined}
+                          />
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="mt-4 divide-y divide-[var(--pe-border)] border-y border-[var(--pe-border)]">
-                    {task.recipients.map((r, i) => (
-                      <div
-                        key={`${r.identifier}-${i}`}
-                        className="flex items-center justify-between gap-4 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-medium">{r.name}</span>
-                          <span className="ml-2.5 font-mono text-[11px] text-[var(--pe-muted)]">
-                            {r.identifier}
-                          </span>
-                        </div>
-                        <span className="shrink-0 font-mono tabular-nums">
-                          {formatNgn(r.amountNgn)}
+                  {/* Row Disclosure: Recipients, Schedule, Receipt, Delete */}
+                  <div
+                    id={detailsId}
+                    hidden={!expanded}
+                    className="mt-4 space-y-3 border-t border-[var(--pe-border)] pt-4 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--pe-muted)]">
+                      <span>
+                        Schedule:{" "}
+                        <strong className="text-[var(--pe-ink)]">
+                          {formatFrequency(task.schedule)}
+                        </strong>{" "}
+                        · {task.recipients.length} recipient
+                        {task.recipients.length === 1 ? "" : "s"}
+                      </span>
+                      {task.status === "COMPLETED" && (
+                        <span className="inline-flex items-center gap-1 font-medium text-[var(--pe-ink)]">
+                          <Check size={12} weight="bold" />
+                          <span>Settled</span>
                         </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => onRunBill(task.id)}
-                        className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--pe-invert-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90 disabled:opacity-50"
-                      >
-                        <Play size={13} weight="fill" />
-                        <span>
-                          {autonomyMode === "TURBO"
-                            ? "Pay now on Stellar"
-                            : "Queue payment"}
-                        </span>
-                      </button>
-
-                      {explorerUrl && (
-                        <a
-                          href={explorerUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-xs font-medium underline"
-                        >
-                          <span>Stellar receipt</span>
-                          <ArrowSquareOut size={13} />
-                        </a>
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => onRequestDeleteBill(task)}
-                      className="pe-press inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-[var(--pe-muted)] hover:bg-[var(--pe-rail)] hover:text-[var(--pe-ink)] disabled:opacity-50"
-                    >
-                      <Trash size={13} />
-                      <span>Delete</span>
-                    </button>
+                    <div className="divide-y divide-[var(--pe-border)] rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] px-3.5">
+                      {task.recipients.map((r, i) => (
+                        <div
+                          key={`${r.identifier}-${i}`}
+                          className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-medium text-[var(--pe-ink)]">
+                              {r.name}
+                            </span>
+                            <span className="ml-2 font-mono text-[11px] text-[var(--pe-muted)]">
+                              {r.identifier}
+                            </span>
+                          </div>
+                          <span className="font-mono font-semibold text-[var(--pe-ink)] tabular-nums">
+                            {formatNgn(r.amountNgn)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <div>
+                        {explorerUrl ? (
+                          <a
+                            href={explorerUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-mono text-xs text-[var(--pe-ink)] underline"
+                          >
+                            <span>View Stellar Testnet receipt</span>
+                            <ArrowSquareOut size={12} />
+                          </a>
+                        ) : (
+                          <span className="text-[11px] text-[var(--pe-muted)]">
+                            Not yet settled on-chain
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => onRequestDeleteBill(task)}
+                        className="pe-press inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)] disabled:opacity-50"
+                      >
+                        <Trash size={13} />
+                        <span>Delete bill</span>
+                      </button>
+                    </div>
                   </div>
-                </section>
+                </div>
               );
             })}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Right: Add Bill or Batch List */}
-      <div className="xl:col-span-5">
-        <div className="rounded-2xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] p-5">
-          <h3 className="text-base font-semibold">Add a bill or payout list</h3>
-          <p className="mt-1 text-xs leading-relaxed text-[var(--pe-muted)]">
-            Paste recipients (utility account, monthly salary list, or student
-            exam batch). PayEven removes duplicates and totals the batch.
-          </p>
-
-          <form onSubmit={handleCreate} className="mt-4 space-y-3.5">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="bill-title" className="text-xs font-medium">
-                Bill name
-              </label>
-              <input
-                id="bill-title"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] px-3 py-2 text-xs outline-none"
-              />
+      {/* Add Bill or Payout Modal (keeps main view calm and uncluttered) */}
+      {modalOpen && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setModalOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-bill-title"
+            className="pe-modal max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--pe-border-strong)] bg-[var(--pe-card-solid)] p-6 text-[var(--pe-ink)]"
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h3
+                  id="add-bill-title"
+                  className="text-lg font-semibold tracking-tight"
+                >
+                  Add bill or payout
+                </h3>
+                <p className="mt-0.5 text-xs text-[var(--pe-muted)]">
+                  Create a single recurring bill or validate a pasted batch list.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalOpen(false)}
+                aria-label="Close dialog"
+                className="pe-press cursor-pointer rounded-lg p-1.5 text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+              >
+                <X size={18} />
+              </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="bill-type" className="text-xs font-medium">
-                  Type
-                </label>
-                <select
-                  id="bill-type"
-                  value={taskType}
-                  onChange={(e) => setTaskType(e.target.value as TaskType)}
-                  className="rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] px-2.5 py-2 text-xs outline-none"
-                >
-                  <option value="RECURRING_BILL">Utility bill</option>
-                  <option value="PEOPLE_PAYOUT">Payroll</option>
-                  <option value="BATCH_REGISTRATION">Group batch</option>
-                </select>
-              </div>
+            {/* Single vs Batch Toggle */}
+            <div className="mt-4 inline-flex rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setEntryMode("single");
+                  setFormError(null);
+                }}
+                className={`cursor-pointer rounded-lg px-3 py-1.5 font-medium ${
+                  entryMode === "single"
+                    ? "bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
+                    : "text-[var(--pe-muted)]"
+                }`}
+              >
+                Single bill
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEntryMode("batch");
+                  setFormError(null);
+                }}
+                className={`cursor-pointer rounded-lg px-3 py-1.5 font-medium ${
+                  entryMode === "batch"
+                    ? "bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
+                    : "text-[var(--pe-muted)]"
+                }`}
+              >
+                Batch import
+              </button>
+            </div>
 
+            <form onSubmit={handleSave} className="mt-4 space-y-4">
               <div className="flex flex-col gap-1">
-                <label htmlFor="bill-schedule" className="text-xs font-medium">
-                  Frequency
-                </label>
-                <select
-                  id="bill-schedule"
-                  value={schedule}
-                  onChange={(e) => setSchedule(e.target.value as TaskSchedule)}
-                  className="rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] px-2.5 py-2 text-xs outline-none"
-                >
-                  <option value="ONE_TIME">One-time</option>
-                  <option value="MONTHLY_1ST">1st of month</option>
-                  <option value="MONTHLY_28TH">28th of month</option>
-                  <option value="WEEKLY">Weekly</option>
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor="bill-amount" className="text-xs font-medium">
-                  Amount (₦)
+                <label htmlFor="bill-title" className="text-xs font-medium">
+                  Bill or payout name
                 </label>
                 <input
-                  id="bill-amount"
-                  type="number"
-                  min={500}
-                  value={defaultAmount}
-                  onChange={(e) => setDefaultAmount(Number(e.target.value))}
-                  className="rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] px-2.5 py-2 font-mono text-xs tabular-nums outline-none"
+                  id="bill-title"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Airtel Home Wi-Fi"
+                  className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
                 />
               </div>
-            </div>
 
-            <div className="flex flex-col gap-1">
-              <label htmlFor="bill-raw" className="text-xs font-medium">
-                Recipients (Name, Account or Phone, Optional Amount)
-              </label>
-              <textarea
-                id="bill-raw"
-                rows={5}
-                value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
-                className="rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] p-3 font-mono text-xs leading-relaxed outline-none"
-              />
-            </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="bill-type" className="text-xs font-medium">
+                    Category
+                  </label>
+                  <select
+                    id="bill-type"
+                    value={taskType}
+                    onChange={(e) => setTaskType(e.target.value as TaskType)}
+                    className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
+                  >
+                    <option value="RECURRING_BILL">Utility / Rent bill</option>
+                    <option value="PEOPLE_PAYOUT">Payroll / Person payout</option>
+                    <option value="BATCH_REGISTRATION">Group batch</option>
+                  </select>
+                </div>
 
-            <button
-              type="button"
-              disabled={parsing}
-              onClick={handleParse}
-              className="pe-press inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] px-4 py-2 text-xs font-semibold hover:bg-[var(--pe-rail)] disabled:opacity-50"
-            >
-              <Sparkle size={14} weight="bold" />
-              <span>{parsing ? "Checking list..." : "Validate list"}</span>
-            </button>
+                <div className="flex flex-col gap-1">
+                  <label htmlFor="bill-schedule" className="text-xs font-medium">
+                    Due schedule
+                  </label>
+                  <select
+                    id="bill-schedule"
+                    value={schedule}
+                    onChange={(e) => setSchedule(e.target.value as TaskSchedule)}
+                    className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
+                  >
+                    <option value="MONTHLY_1ST">1st of every month</option>
+                    <option value="MONTHLY_28TH">28th of every month</option>
+                    <option value="WEEKLY">Weekly</option>
+                    <option value="ONE_TIME">One-time</option>
+                  </select>
+                </div>
+              </div>
 
-            {formError && (
-              <p
-                role="alert"
-                className="rounded-lg border border-[var(--pe-ink)] bg-[var(--pe-bg)] px-3 py-2 text-xs font-medium"
-              >
-                {formError}
-              </p>
-            )}
+              {entryMode === "single" ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="rec-name" className="text-xs font-medium">
+                      Beneficiary
+                    </label>
+                    <input
+                      id="rec-name"
+                      required
+                      value={recipientName}
+                      onChange={(e) => setRecipientName(e.target.value)}
+                      className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="rec-id" className="text-xs font-medium">
+                      Account / Phone
+                    </label>
+                    <input
+                      id="rec-id"
+                      required
+                      value={recipientIdentifier}
+                      onChange={(e) => setRecipientIdentifier(e.target.value)}
+                      className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 font-mono text-xs outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="rec-amt" className="text-xs font-medium">
+                      Amount (₦)
+                    </label>
+                    <input
+                      id="rec-amt"
+                      type="number"
+                      min={100}
+                      required
+                      value={singleAmount}
+                      onChange={(e) => setSingleAmount(Number(e.target.value))}
+                      className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 font-mono text-xs tabular-nums outline-none"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="batch-default" className="text-xs font-medium">
+                      Default amount per recipient (₦)
+                    </label>
+                    <input
+                      id="batch-default"
+                      type="number"
+                      min={100}
+                      value={defaultAmount}
+                      onChange={(e) => setDefaultAmount(Number(e.target.value))}
+                      className="w-40 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 font-mono text-xs tabular-nums outline-none"
+                    />
+                  </div>
 
-            {formSuccess && (
-              <p
-                role="status"
-                className="flex items-center gap-2 rounded-lg bg-[var(--pe-invert-bg)] px-3 py-2 text-xs font-semibold text-[var(--pe-invert-ink)]"
-              >
-                <Check size={14} weight="bold" />
-                <span>{formSuccess}</span>
-              </p>
-            )}
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor="batch-raw" className="text-xs font-medium">
+                      Paste recipients (Name, Account/Phone, Optional Amount)
+                    </label>
+                    <textarea
+                      id="batch-raw"
+                      rows={5}
+                      value={rawText}
+                      onChange={(e) => setRawText(e.target.value)}
+                      placeholder={"1. Ibrahim Lawal, 08039914420, 7700\n2. Chioma Nwankwo, 08162209811, 7700"}
+                      className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] p-3 font-mono text-xs leading-relaxed outline-none"
+                    />
+                  </div>
 
-            {parseSummary && (
-              <div className="space-y-2 border-t border-[var(--pe-border)] pt-3 text-xs">
-                <p className="font-medium">{parseSummary}</p>
-                {parseWarnings.map((w, i) => (
-                  <p key={i} className="text-[var(--pe-muted)]">
-                    {w}
-                  </p>
-                ))}
+                  <button
+                    type="button"
+                    disabled={parsing}
+                    onClick={() => void handleParseBatch()}
+                    className="pe-press inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-4 py-2 text-xs font-semibold hover:border-[var(--pe-accent)] disabled:opacity-50"
+                  >
+                    <Sparkle size={14} weight="bold" />
+                    <span>
+                      {parsing ? "Validating recipients..." : "Validate pasted list"}
+                    </span>
+                  </button>
+
+                  {parseSummary && (
+                    <div className="space-y-1.5 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-3 text-xs">
+                      <p className="font-medium text-[var(--pe-ink)]">
+                        {parseSummary}
+                      </p>
+                      {parseWarnings.map((w, i) => (
+                        <p key={i} className="text-[var(--pe-muted)]">
+                          {w}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {formError && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs font-medium"
+                >
+                  {formError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalOpen(false)}
+                  className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] px-4 py-2 text-xs font-medium"
+                >
+                  Cancel
+                </button>
                 <button
                   type="submit"
-                  disabled={busy || parsedRecipients.length === 0}
-                  className="pe-press mt-2 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90 disabled:opacity-50"
+                  disabled={
+                    busy || (entryMode === "batch" && parsedRecipients.length === 0)
+                  }
+                  className="pe-press cursor-pointer rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-40"
                 >
-                  <Plus size={14} weight="bold" />
-                  <span>Save bill ({parsedRecipients.length} entries)</span>
+                  {busy
+                    ? "Saving..."
+                    : entryMode === "batch"
+                      ? `Save batch (${parsedRecipients.length})`
+                      : "Save bill"}
                 </button>
               </div>
-            )}
-          </form>
+            </form>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

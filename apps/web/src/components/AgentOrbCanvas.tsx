@@ -27,12 +27,13 @@ export function AgentOrbCanvas({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+    const dpr = Math.min(coarsePointer ? 1.25 : 2, window.devicePixelRatio || 1);
     canvas.width = Math.round(size * dpr);
     canvas.height = Math.round(size * dpr);
 
     // Precompute 340 points on a unit Fibonacci sphere + orbital ribbon points
-    const N = 320;
+    const N = coarsePointer ? 144 : 260;
     const golden = Math.PI * (3 - Math.sqrt(5));
     const pts: Array<{ x: number; y: number; z: number; r: number; ribbon: boolean }> = [];
     for (let i = 0; i < N; i++) {
@@ -49,7 +50,7 @@ export function AgentOrbCanvas({
     }
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const shouldAnimate = (thinking || hovered) && !reduced;
+    const shouldAnimate = (thinking || hovered) && !reduced && !coarsePointer;
 
     let raf = 0;
     let angle = 0.65;
@@ -73,7 +74,7 @@ export function AgentOrbCanvas({
       );
       bgGrad.addColorStop(0, "rgba(255, 255, 255, 0.22)");
       bgGrad.addColorStop(0.42, `${accentHex}26`);
-      bgGrad.addColorStop(0.84, "rgba(10, 22, 18, 0.52)");
+      bgGrad.addColorStop(0.84, "rgba(18, 18, 22, 0.52)");
       bgGrad.addColorStop(1, "rgba(10, 22, 18, 0)");
 
       ctx.beginPath();
@@ -103,7 +104,7 @@ export function AgentOrbCanvas({
         ctx.beginPath();
         ctx.arc(px, py, dotR, 0, Math.PI * 2);
         ctx.fillStyle = p.ribbon
-          ? `rgba(232, 255, 244, ${alpha.toFixed(3)})`
+          ? `rgba(242, 242, 247, ${alpha.toFixed(3)})`
           : `${accentHex}${Math.round(Math.min(1, alpha) * 255)
               .toString(16)
               .padStart(2, "0")}`;

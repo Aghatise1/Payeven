@@ -54,6 +54,16 @@ export class StellarTestnetProvider {
     }
   }
 
+  public async getTestnetXlmBalance(publicKey: string): Promise<string | null> {
+    const result = await fetch(`${this.horizonUrl.replace(/\/$/, "")}/accounts/${encodeURIComponent(publicKey)}`, {
+      signal: AbortSignal.timeout(7000),
+    });
+    if (result.status === 404) return null;
+    if (!result.ok) throw new Error("Stellar Testnet is temporarily unavailable.");
+    const account = await result.json() as { balances: Array<{ asset_type: string; balance: string }> };
+    return account.balances.find((item) => item.asset_type === "native")?.balance ?? "0";
+  }
+
   public async provisionDemoVault(): Promise<ProvisionedStellarVault> {
     const mainKp = Keypair.random();
     const yieldKp = Keypair.random();

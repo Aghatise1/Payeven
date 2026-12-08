@@ -105,14 +105,24 @@ html.dark {
   color-scheme: dark;
 }
 
-/* Apple Liquid Glass + Agentix Obsidian Silk-Wave Ambient Canvas (static, zero idle loops) */
+html {
+  scroll-behavior: smooth;
+  overflow-x: clip;
+}
+
+body {
+  overflow-x: clip;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Apple Liquid Glass + Agentix Obsidian Silk-Wave Ambient Canvas (GPU-friendly scroll, zero repaint lag) */
 .pe-glass-canvas {
   background-color: var(--pe-bg);
   background-image:
     radial-gradient(62% 48% at 14% 8%, rgba(170, 170, 185, 0.09) 0%, transparent 65%),
     radial-gradient(50% 42% at 86% 18%, rgba(140, 140, 155, 0.08) 0%, transparent 62%),
     radial-gradient(58% 45% at 52% 94%, rgba(255, 255, 255, 0.05) 0%, transparent 60%);
-  background-attachment: fixed;
+  background-attachment: scroll;
 }
 
 html.dark .pe-glass-canvas {

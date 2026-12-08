@@ -3,9 +3,9 @@ import { DashboardClient } from "@/components/DashboardClient";
 import "../workspace.css";
 
 export const metadata: Metadata = {
-  title: "Vault",
+  title: "Dashboard",
   description:
-    "Manage PayEven virtual cards, recurring bills, Stellar Yield, and security settings.",
+    "Manage PayEven virtual debit cards, automated bills, Multi-Chain Yield, 7-chain wallets, and Bob AI.",
 };
 
 export default function DashboardPage() {

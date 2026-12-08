@@ -105,7 +105,7 @@ export function AlertsInbox({
             All clear
           </p>
           <p className="mt-1 text-xs text-[var(--pe-muted)]">
-            Cookie &amp; Wobble found no idle plans or expiring trials waiting for review.
+            Bob found no idle plans or expiring trials waiting for review.
           </p>
         </div>
       ) : (

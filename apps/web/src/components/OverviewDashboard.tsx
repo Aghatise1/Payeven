@@ -106,10 +106,11 @@ export function OverviewDashboard({
     Math.round((allocatedCardsTotal / Math.max(1, totalTreasury)) * 100)
   );
 
-  // Chart data (6M / 12M Yield + Swept Savings)
+  // Chart data (6M / 12M Yield + Swept Savings) — strictly grounded in real vault balances (no fake minimums)
+  const hasYieldOrSavings = vault.yieldBalanceNgn > 0 || vault.totalSavedNgn > 0;
   const chartData = useMemo(() => {
-    const baseYield = Math.max(vault.yieldBalanceNgn, 15_000);
-    const baseSaved = Math.max(vault.totalSavedNgn, 8_000);
+    const baseYield = vault.yieldBalanceNgn;
+    const baseSaved = vault.totalSavedNgn;
     const monthlyRate = vault.yieldApy / 100 / 12;
     const months = chartRange === "6m" ? 6 : 12;
     const now = new Date();
@@ -117,8 +118,12 @@ export function OverviewDashboard({
     return Array.from({ length: months }, (_, i) => {
       const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
       const label = d.toLocaleDateString("en-US", { month: "short" });
-      const yieldVal = Math.round(baseYield * Math.pow(1 + monthlyRate, i));
-      const sweptVal = Math.round(baseSaved * (0.35 + i * 0.16));
+      const yieldVal = hasYieldOrSavings
+        ? Math.round(baseYield * Math.pow(1 + monthlyRate, i))
+        : 0;
+      const sweptVal = hasYieldOrSavings
+        ? Math.round(baseSaved * (0.35 + i * 0.16))
+        : 0;
       return {
         label,
         fullMonth: d.toLocaleDateString("en-US", {
@@ -130,7 +135,7 @@ export function OverviewDashboard({
         total: yieldVal + sweptVal,
       };
     });
-  }, [chartRange, vault.yieldBalanceNgn, vault.totalSavedNgn, vault.yieldApy]);
+  }, [chartRange, hasYieldOrSavings, vault.yieldBalanceNgn, vault.totalSavedNgn, vault.yieldApy]);
 
   const maxChartTotal = Math.max(1, ...chartData.map((d) => d.total));
   const activePoint =
@@ -218,7 +223,7 @@ export function OverviewDashboard({
             {reportingMonth} · {snapshot.systemMeta.stellarNetwork}
           </p>
           <h2 className="mt-0.5 text-2xl font-semibold tracking-tight text-[var(--pe-ink)] sm:text-[26px]">
-            Review Desk
+            Dashboard
           </h2>
         </div>
 
@@ -336,7 +341,7 @@ export function OverviewDashboard({
           </div>
         </div>
 
-        {/* Tile 4: VIVID EMERALD FOCAL ANCHOR (Stellar Yield) */}
+        {/* Tile 4: VIVID EMERALD FOCAL ANCHOR (Multi-Chain Yield) */}
         <button
           type="button"
           onClick={() => onNavigateTab("yield")}
@@ -345,7 +350,7 @@ export function OverviewDashboard({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold opacity-85">
               <Coins size={14} weight="bold" />
-              <span>Stellar yield</span>
+              <span>Multi-Chain Yield</span>
             </span>
             <span className="font-mono text-[10px] font-bold opacity-80">
               {vault.yieldApy}% APY
@@ -756,7 +761,7 @@ export function OverviewDashboard({
                       Action preview
                     </h3>
                     <p className="text-[11px] text-[var(--pe-muted)]">
-                      Review before executing on Stellar Testnet
+                      Review before executing on Testnet
                     </p>
                   </div>
                   <span className="rounded-lg bg-[var(--pe-accent-soft)] px-2 py-1 font-mono text-[10px] font-semibold text-[var(--pe-accent)]">

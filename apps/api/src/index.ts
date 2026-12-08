@@ -10,34 +10,106 @@ import { StellarTestnetProvider } from "./providers/stellar.js";
 import { createStorageProvider } from "./providers/storage.js";
 import { createPayFairRouter } from "./routes/payfairRoutes.js";
 import { LocalSqliteAuthService } from "./services/authService.js";
+import { MultiWalletService } from "./services/multiWalletService.js";
 import { PayFairService } from "./services/payfairService.js";
+import { PriceTriggerService } from "./services/priceTriggerService.js";
 
 const PORT = Number(process.env.PORT || 4000);
-const CORS_ORIGIN = process.env.CORS_ORIGIN || "http://localhost:3000";
+const IS_PROD = process.env.NODE_ENV === "production";
+const CORS_ORIGINS = (process.env.CORS_ORIGIN || "http://localhost:3000")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
 const DATA_DIR = path.resolve(process.cwd(), "data");
 const DB_PATH = process.env.SQLITE_DB_PATH || path.join(DATA_DIR, "payfair.db");
 
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true;
+  if (CORS_ORIGINS.includes(origin)) return true;
+  if (
+    !IS_PROD &&
+    /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/.test(
+      origin
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function createRateLimiter(windowMs: number, maxRequests: number) {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip =
+      (typeof req.headers["x-forwarded-for"] === "string"
+        ? req.headers["x-forwarded-for"].split(",")[0].trim()
+        : req.ip) || "local";
+    const now = Date.now();
+    const bucket = hits.get(ip);
+    if (!bucket || now > bucket.resetAt) {
+      hits.set(ip, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    bucket.count += 1;
+    if (bucket.count > maxRequests) {
+      const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      res.setHeader("Retry-After", String(retryAfter));
+      res.status(429).json({
+        error: "Too many requests. Please wait a moment and try again.",
+      });
+      return;
+    }
+    next();
+  };
+}
+
 export function createApp(dbPath = DB_PATH) {
   const app = express();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+
+  // HTTP Security Headers
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (IS_PROD) {
+      res.setHeader(
+        "Strict-Transport-Security",
+        "max-age=63072000; includeSubDomains; preload"
+      );
+    }
+    next();
+  });
+
   app.use(
     cors({
       origin: (origin, cb) => {
-        if (
-          !origin ||
-          origin === CORS_ORIGIN ||
-          /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+)(:\d+)?$/.test(
-            origin
-          )
-        ) {
-          cb(null, true);
-        } else {
-          cb(null, false);
-        }
+        cb(null, isAllowedOrigin(origin));
       },
       credentials: true,
     })
   );
-  app.use(express.json({ limit: "2mb" }));
+
+  // CSRF Origin Guard for mutating requests
+  app.use((req, res, next) => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+      const origin = req.headers.origin;
+      if (origin && !isAllowedOrigin(origin)) {
+        res.status(403).json({ error: "Blocked by CSRF origin policy." });
+        return;
+      }
+    }
+    next();
+  });
+
+  // Rate limiting (stricter on auth & PIN endpoints)
+  app.use("/api/auth", createRateLimiter(60_000, 30));
+  app.use("/api", createRateLimiter(60_000, 200));
+
+  app.use(express.json({ limit: "512kb" }));
 
   const db = new PayFairDatabase(dbPath);
   const cardIssuer = createCardIssuerProvider();
@@ -54,19 +126,28 @@ export function createApp(dbPath = DB_PATH) {
   });
 
   const auth = new LocalSqliteAuthService(db, service);
-  app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth));
+  const multiWallet = new MultiWalletService(db, service);
+  const priceTriggers = new PriceTriggerService(db);
+  setInterval(() => {
+    void priceTriggers.evaluateActiveRules().catch(() => {});
+  }, 60_000).unref();
+  app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth, multiWallet, priceTriggers));
 
   app.use(
     (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
       if (err instanceof ZodError) {
         res.status(400).json({
           error: "Validation failed",
-          details: err.flatten(),
+          details: IS_PROD ? undefined : err.flatten(),
         });
         return;
       }
       const message =
-        err instanceof Error ? err.message : "Internal server error";
+        err instanceof Error && !IS_PROD
+          ? err.message
+          : err instanceof Error && err.message.length < 140 && !/sqlite|sql|syntax/i.test(err.message)
+            ? err.message
+            : "Request could not be completed.";
       res.status(400).json({ error: message });
     }
   );

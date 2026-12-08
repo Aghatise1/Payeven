@@ -31,7 +31,7 @@
 
   font-family: var(--p-font);
   color: var(--ink);
-  background: var(--white);
+  background: #070709;
   position: relative;
 }
 
@@ -48,13 +48,15 @@
 
 .pinWrap {
   position: relative;
+  background: #070709;
 }
 
 .main {
   position: relative;
-  height: 100svh;
+  height: 100dvh;
+  min-height: 100vh;
   overflow: hidden;
-  background: var(--white);
+  background: #070709;
 }
 
 /* ---------- Preloader ---------- */

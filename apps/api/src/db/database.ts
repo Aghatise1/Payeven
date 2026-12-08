@@ -150,6 +150,39 @@ export class PayFairDatabase {
         expires_at TEXT NOT NULL,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS wallet_chains (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        chain_id TEXT NOT NULL,
+        family TEXT NOT NULL,
+        network_name TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        address TEXT NOT NULL,
+        secret_key TEXT,
+        balance_native REAL NOT NULL DEFAULT 0,
+        usd_rate REAL NOT NULL DEFAULT 1,
+        balance_usd REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        UNIQUE(vault_id, chain_id),
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS price_trigger_rules (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        side TEXT NOT NULL,
+        asset_symbol TEXT NOT NULL,
+        direction TEXT NOT NULL,
+        target_price_usd REAL NOT NULL,
+        amount_usd REAL NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        last_checked_price_usd REAL,
+        last_checked_at TEXT,
+        triggered_at TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
     `);
 
     // Safe additive migrations for existing SQLite databases
@@ -158,6 +191,15 @@ export class PayFairDatabase {
       "ALTER TABLE sub_cards ADD COLUMN trial_days_total INTEGER",
       "ALTER TABLE sub_cards ADD COLUMN trial_days_remaining INTEGER",
       "ALTER TABLE sub_cards ADD COLUMN cancellation_memo TEXT",
+      "ALTER TABLE sub_cards ADD COLUMN allowed_merchants_json TEXT",
+      "ALTER TABLE users ADD COLUMN pin_hash TEXT",
+      "ALTER TABLE users ADD COLUMN pin_salt TEXT",
+      "ALTER TABLE users ADD COLUMN pin_timeout_minutes INTEGER NOT NULL DEFAULT 15",
+      "ALTER TABLE sessions ADD COLUMN pin_active_at INTEGER",
+      "ALTER TABLE users ADD COLUMN pin_failures INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE users ADD COLUMN pin_blocked_until INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE users ADD COLUMN supabase_user_id TEXT",
+      "CREATE UNIQUE INDEX IF NOT EXISTS users_supabase_identity ON users(supabase_user_id)",
     ];
     for (const sql of migrations) {
       try {

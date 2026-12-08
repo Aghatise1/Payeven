@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import express from "express";
+import { once } from "node:events";
+import { createPayFairRouter } from "../routes/payfairRoutes.js";
 import { MAX_SUB_CARDS } from "@payfair/shared";
 import { PayFairDatabase } from "../db/database.js";
 import { AIAgentProvider } from "../providers/aiAgent.js";
@@ -13,9 +16,18 @@ import {
 } from "../providers/stellar.js";
 import { LocalStorageProvider } from "../providers/storage.js";
 import { LocalSqliteAuthService } from "./authService.js";
+import { buildBobReply } from "./bobChat.js";
 import { PayFairService } from "./payfairService.js";
 
 class MockStellarProvider extends StellarTestnetProvider {
+  public override async fundWithFriendbot(): Promise<boolean> {
+    return true;
+  }
+
+  public override async getTestnetXlmBalance(): Promise<string | null> {
+    return null;
+  }
+
   public override async provisionDemoVault(): Promise<ProvisionedStellarVault> {
     return {
       mainPublicKey: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
@@ -85,6 +97,69 @@ function createTestService() {
 }
 
 describe("PayFairService core treasury engine", () => {
+  it("requires PIN enrolment, relocks idle and fresh sessions, and creates a wallet on the same vault", async () => {
+    const db = new PayFairDatabase(":memory:");
+    const receiptsDir = path.join(os.tmpdir(), "payfair-test-pin-wallet");
+    const service = new PayFairService({
+      db,
+      cardIssuer: new SandboxCardIssuerProvider(),
+      stellar: new MockStellarProvider(),
+      ai: new AIAgentProvider(),
+      storage: new LocalStorageProvider(receiptsDir),
+    });
+    const auth = new LocalSqliteAuthService(db, service);
+    const account = { name: "PIN Check", email: "pin@test.invalid", password: "test-password-987" };
+    const user = await auth.signUp(account);
+    const app = express().use(express.json()).use("/api", createPayFairRouter(service, receiptsDir, auth));
+    const server = app.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const base = `http://127.0.0.1:${address.port}/api`;
+    const request = (route: string, payload?: object, token = user.token) => fetch(base + route, {
+      method: payload ? "POST" : "GET",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    const vault = `/vault/${user.user.vaultId}`;
+    try {
+      assert.equal((await request("/vault")).status, 423);
+      assert.equal((await request(`${vault}/wallet`, {})).status, 423);
+      assert.equal((await request("/auth/pin/setup", { pin: "5829" })).status, 200);
+      assert.equal((await request("/auth/pin/setup", { pin: "9204" })).status, 409);
+
+      const walletResponse = await request(`${vault}/wallet`, {});
+      assert.equal(walletResponse.status, 200);
+      const created = (await walletResponse.json()).vault;
+      assert.equal(created.id, user.user.vaultId);
+      assert.match(created.stellarPublicKey, /^G[A-Z2-7]{55}$/);
+      assert.equal(created.mainBalanceNgn, 0);
+      assert.equal(created.stellarSecretKey, undefined);
+      const repeated = await request(`${vault}/wallet`, {}).then((r) => r.json());
+      assert.equal(repeated.vault.stellarPublicKey, created.stellarPublicKey);
+      assert.equal((await request(`${vault}/wallet/faucet`, {})).status, 200);
+      assert.equal((await request(`${vault}/wallet/faucet`, {})).status, 429);
+      assert.equal((await request("/vault/another-vault/wallet", {})).status, 403);
+      assert.equal((await request(`${vault}/wallet/recovery`, { pin: "9204" })).status, 403);
+      const recovery = await request(`${vault}/wallet/recovery`, { pin: "5829" });
+      assert.equal(recovery.headers.get("cache-control"), "no-store");
+      const recoveryKey = await recovery.json();
+      assert.equal(recoveryKey.publicKey, created.stellarPublicKey);
+      assert.match(recoveryKey.secretKey, /^S[A-Z2-7]{55}$/);
+
+      db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
+      assert.equal((await request("/vault")).status, 423);
+      assert.equal((await request("/auth/pin/unlock", { pin: "9204" })).status, 403);
+      assert.equal((await request("/auth/pin/unlock", { pin: "5829" })).status, 200);
+      assert.equal((await request("/auth/pin/settings", { timeoutMinutes: 0 })).status, 200);
+      db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
+      assert.equal((await request("/vault")).status, 200);
+      const fresh = await auth.login(account);
+      assert.equal((await request("/vault", undefined, fresh.token)).status, 423);
+    } finally {
+      server.close();
+    }
+  });
   it("enforces the 10 virtual sub-card cap per account", async () => {
     const service = createTestService();
     const initial = await service.createDemoVault("Test Builder");
@@ -262,6 +337,23 @@ describe("PayFairService core treasury engine", () => {
     assert.equal(created.user.email, "adaeze@payeven.ng");
     assert.ok(created.user.vaultId.startsWith("vault_"));
 
+    // New real users MUST start with a clean empty vault (no demo cards, ₦0 balance, no auto-wallet)
+    const freshSnap = service.getDashboardSnapshot(created.user.vaultId);
+    assert.equal(freshSnap.cards.length, 0);
+    assert.equal(freshSnap.tasks.length, 0);
+    assert.equal(freshSnap.proposals.length, 0);
+    assert.equal(freshSnap.vault.mainBalanceNgn, 0);
+    assert.equal(freshSnap.vault.stellarPublicKey, "");
+
+    // Second user gets a completely distinct isolated empty vault
+    const userB = await auth.signUp({
+      name: "Chinedu Test",
+      email: "chinedu@payeven.ng",
+      password: "secret-password-2",
+    });
+    assert.notEqual(userB.user.vaultId, created.user.vaultId);
+    assert.equal(service.getDashboardSnapshot(userB.user.vaultId).cards.length, 0);
+
     // Session resolves user
     const me = auth.getSessionUser(created.token);
     assert.equal(me?.id, created.user.id);
@@ -297,5 +389,46 @@ describe("PayFairService core treasury engine", () => {
     // Logout revokes token
     auth.logout(loggedIn.token);
     assert.equal(auth.getSessionUser(loggedIn.token), null);
+  });
+
+  it("supports multiple approved merchants per prepaid card and answers timezone-grounded Bob date queries", async () => {
+    const service = createTestService();
+    const initial = await service.createDemoVault("Test Builder");
+
+    const afterCreate = service.createSubCard(initial.vault.id, {
+      label: "Entertainment",
+      category: "SUBSCRIPTION",
+      linkedService: "Netflix",
+      allowedMerchants: ["Netflix", "Spotify"],
+      tag: "Entertainment",
+      monthlyBudgetNgn: 12_000,
+      initialAllocationNgn: 12_000,
+      inactivityThresholdDays: 14,
+      autoSweepEnabled: true,
+    });
+
+    const entCard = afterCreate.cards.find((c) => c.label === "Entertainment");
+    assert.ok(entCard);
+    assert.deepEqual(entCard.allowedMerchants, ["Netflix", "Spotify"]);
+
+    const afterUpdate = service.updateCardMerchants(
+      initial.vault.id,
+      entCard.id,
+      ["Netflix", "Spotify", "YouTube Premium"]
+    );
+    const updatedCard = afterUpdate.cards.find((c) => c.id === entCard.id);
+    assert.deepEqual(updatedCard?.allowedMerchants, [
+      "Netflix",
+      "Spotify",
+      "YouTube Premium",
+    ]);
+
+    const dateReply = buildBobReply(
+      "What is today's date?",
+      afterUpdate,
+      "Africa/Lagos"
+    );
+    assert.match(dateReply.text, /Today is /);
+    assert.match(dateReply.text, /Africa\/Lagos/);
   });
 });

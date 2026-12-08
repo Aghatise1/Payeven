@@ -1,22 +1,22 @@
 /* PayEven workspace: graphite content, silver controls, colourful Bobs. */
 .pe-workspace {
-  --pe-bg: #f2f2f4;
-  --pe-subtle: rgba(20,20,24,.05);
-  --pe-rail: rgba(250,250,252,.78);
-  --pe-card: #fafafa;
-  --pe-card-solid: #fff;
-  --pe-ink: #202024;
-  --pe-muted: #626269;
-  --pe-border: rgba(20,20,24,.09);
-  --pe-border-strong: rgba(20,20,24,.15);
-  --pe-accent: #44444c;
-  --pe-accent-bright: #55555e;
-  --pe-accent-soft: rgba(90,90,100,.1);
-  --pe-accent-ink: #17171a;
-  --pe-focal-emerald-ink: #202024;
-  --pe-invert-bg: #252529;
-  --pe-invert-ink: #fafafa;
-  --pe-shadow: 0 12px 36px rgba(0,0,0,.045);
+  --pe-bg: #f4f3f0;
+  --pe-subtle: #ecebe7;
+  --pe-rail: rgba(255,255,255,.92);
+  --pe-card: #ffffff;
+  --pe-card-solid: #ffffff;
+  --pe-ink: #141418;
+  --pe-muted: #5d5d66;
+  --pe-border: rgba(20,20,24,.10);
+  --pe-border-strong: rgba(20,20,24,.18);
+  --pe-accent: #18181b;
+  --pe-accent-bright: #27272a;
+  --pe-accent-soft: rgba(24,24,27,.08);
+  --pe-accent-ink: #ffffff;
+  --pe-focal-emerald-ink: #141418;
+  --pe-invert-bg: #18181b;
+  --pe-invert-ink: #ffffff;
+  --pe-shadow: 0 8px 28px rgba(15,15,20,.055);
   min-height: 100dvh;
 }
 .dark .pe-workspace {
@@ -32,8 +32,9 @@
   --pe-accent: #e0e0e5;
   --pe-accent-bright: #f4f4f6;
   --pe-accent-soft: rgba(220,220,230,.1);
+  --pe-accent-ink: #111114;
   --pe-invert-bg: #ececef;
-  --pe-invert-ink: #202024;
+  --pe-invert-ink: #111114;
   --pe-shadow: 0 16px 44px rgba(0,0,0,.16);
 }
 .pe-workspace .pe-glass-canvas {
@@ -66,31 +67,65 @@
 .pe-bob-composer {
   display: flex;
   align-items: flex-end;
-  gap: 12px;
-  padding: 10px 10px 10px 16px;
+  gap: 10px;
   border: 1px solid var(--pe-border-strong);
-  border-radius: 22px;
   background: color-mix(in srgb, var(--pe-card-solid), var(--pe-ink) 5%);
-  box-shadow: inset 0 1px 0 #ffffff12;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28), inset 0 1px 0 #ffffff18;
+  transition: max-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms ease;
 }
 .pe-bob-composer:focus-within {
-  box-shadow: 0 0 0 2px var(--pe-accent-soft), inset 0 1px 0 #ffffff22;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.36), 0 0 0 2px var(--pe-accent-soft), inset 0 1px 0 #ffffff22;
 }
 .pe-bob-composer textarea {
   flex: 1;
   min-width: 0;
-  min-height: 48px;
-  max-height: min(240px, 36dvh);
-  padding-block: 4px;
+  min-height: 36px;
+  max-height: min(220px, 34dvh);
+  padding-block: 6px;
   background: transparent;
   color: var(--pe-ink);
-  line-height: 1.5;
+  line-height: 1.45;
   resize: none;
   overflow-y: auto;
   overflow-wrap: anywhere;
   outline: none;
 }
 .pe-bob-composer textarea::placeholder { color: var(--pe-muted); }
+
+.pe-chat-history::backdrop { background: rgb(0 0 0 / .48); }
+@media (max-width: 1023px) {
+  .pe-workspace .pe-glass-canvas { background-attachment: scroll; }
+  .pe-workspace:has(.pe-chat-stage) .pe-glass-chrome {
+    background: var(--pe-card-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+.pe-pin-cell { transition: transform 230ms cubic-bezier(.22,1,.36,1), opacity 180ms, background 180ms; }
+.pe-pin-digits:focus-within .pe-pin-cell[data-current="true"],
+.pe-pin-digits:focus-within:not(:has([data-current="true"])) .pe-pin-cell:nth-child(4) {
+  outline: 2px solid var(--pe-accent);
+  outline-offset: 2px;
+}
+.pe-pin-dot { opacity: 0; transition: opacity 100ms; }
+.pe-pin-dot[data-filled="true"] { opacity: 1; }
+.pe-pin-digits[data-approved="true"] .pe-pin-cell {
+  transform: translateX(var(--merge-x)) scale(.82);
+  opacity: 0;
+}
+.pe-pin-cell:nth-child(1) { --merge-x: calc(150% + 12px); }
+.pe-pin-cell:nth-child(2) { --merge-x: calc(50% + 4px); }
+.pe-pin-cell:nth-child(3) { --merge-x: calc(-50% - 4px); }
+.pe-pin-cell:nth-child(4) { --merge-x: calc(-150% - 12px); }
+.pe-pin-check { opacity: 0; transform: translate(-50%, -50%) scale(.65); }
+.pe-pin-digits[data-approved="true"] .pe-pin-check {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+  transition: transform 200ms 110ms, opacity 150ms 110ms;
+}
 .pe-workspace button { touch-action: manipulation; }
 .pe-workspace input,.pe-workspace textarea { font-size: 16px; }
 .pe-workspace ::selection { background: #77778066; }

@@ -48,6 +48,7 @@ import { AgentsStudio } from "./AgentsStudio";
 import { AiChatWorkspace } from "./AiChatWorkspace";
 import { AiGlowPillButton } from "./AiGlowPillButton";
 import { AlertsInbox } from "./AlertsInbox";
+import { BudgetPrioritiesPanel } from "./BudgetPrioritiesPanel";
 import { CancellationMemoModal } from "./CancellationMemoModal";
 import {
   CardFlowerDeck,
@@ -55,20 +56,25 @@ import {
 } from "./CardFlowerDeck";
 import { ConfirmModal } from "./ConfirmModal";
 import { CreateCardModal } from "./CreateCardModal";
+import { PinGate } from "./PinGate";
 import { PayEvenMark } from "./Navbar";
 import { OgletFace, type OgletAgentId } from "./OgletAgentCrew";
 import { OgletMiniBuddy } from "./OgletMiniBuddy";
 import { OverviewDashboard } from "./OverviewDashboard";
+import { ProfileSettingsPanel } from "./ProfileSettingsPanel";
 import { ReceiptModal } from "./ReceiptModal";
 import { SearchModal, type SearchItem } from "./SiteUtilities";
 import { TaskStudio } from "./TaskStudio";
 import { useTheme } from "./ThemeProvider";
 import { TurboAgreementModal } from "./TurboAgreementModal";
+import { WalletHub } from "./WalletHub";
+import { WelcomeTutorialModal } from "./WelcomeTutorialModal";
 
 type TabId =
   | "dashboard"
   | "alerts"
   | "chat"
+  | "wallet"
   | "agents"
   | "cards"
   | "bills"
@@ -82,14 +88,17 @@ export function DashboardClient() {
   const { theme, toggleTheme } = useTheme();
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [pinGate, setPinGate] = useState<"setup" | "unlock" | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
   const [focusedAgent, setFocusedAgent] = useState<OgletAgentId>("cookie");
+  const [focusedBobId, setFocusedBobId] = useState<string>("bob_primary");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [createCardOpen, setCreateCardOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const [turboModalOpen, setTurboModalOpen] = useState(false);
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [txFilter, setTxFilter] = useState<TxFilter>("all");
@@ -143,6 +152,7 @@ export function DashboardClient() {
         tab === "dashboard" ||
         tab === "alerts" ||
         tab === "chat" ||
+        tab === "wallet" ||
         tab === "agents" ||
         tab === "cards" ||
         tab === "bills" ||
@@ -155,6 +165,22 @@ export function DashboardClient() {
       // Ignore storage errors
     }
   }, []);
+
+  useEffect(() => {
+    if (!authUser || !snapshot) return;
+    const isFreshEmptyVault =
+      snapshot.cards.length === 0 &&
+      snapshot.tasks.length === 0 &&
+      snapshot.vault.mainBalanceNgn === 0 &&
+      snapshot.vault.yieldBalanceNgn === 0;
+    if (!isFreshEmptyVault) return;
+    try {
+      const done = window.localStorage.getItem(`payeven_tutorial_done_${authUser.id}`);
+      if (!done) setTutorialOpen(true);
+    } catch {
+      setTutorialOpen(true);
+    }
+  }, [authUser, snapshot]);
 
   const updateCardStyle = useCallback(
     (cardId: string, next: Partial<CardStylePreference>) => {
@@ -184,8 +210,14 @@ export function DashboardClient() {
   const loadVault = useCallback(async () => {
     setLoading(true);
     try {
-      const { user } = await payfairApi.authMe();
+      const { user, pinAccess } = await payfairApi.authMe();
       setAuthUser(user);
+      if (pinAccess !== "ready") {
+        setSnapshot(null);
+        setPinGate(pinAccess === "setup" ? "setup" : "unlock");
+        return;
+      }
+      setPinGate(null);
       const data = await payfairApi.getVault(user.vaultId);
       setSnapshot(data);
     } catch {
@@ -203,6 +235,39 @@ export function DashboardClient() {
   useEffect(() => {
     loadVault();
   }, [loadVault]);
+
+  useEffect(() => {
+    if (!snapshot || pinGate || !authUser?.pinTimeoutMinutes) return;
+    let active = false;
+    const markActivity = () => { active = true; };
+    async function check() {
+      const recentActivity = active && document.visibilityState === "visible";
+      active = false;
+      try {
+        const { pinAccess } = await payfairApi.authMe(recentActivity);
+        if (pinAccess !== "ready") setPinGate(pinAccess);
+      } catch {
+        // The next API request also checks session validity.
+      }
+    }
+    const interval = window.setInterval(() => void check(), 10_000);
+    const visibility = () => { if (document.visibilityState === "visible") void check(); };
+    window.addEventListener("pointerdown", markActivity);
+    window.addEventListener("keydown", markActivity);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("pointerdown", markActivity);
+      window.removeEventListener("keydown", markActivity);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [Boolean(snapshot), pinGate, authUser?.pinTimeoutMinutes]);
+
+  useEffect(() => {
+    const lock = () => setPinGate("unlock");
+    window.addEventListener("payeven-pin-lock", lock);
+    return () => window.removeEventListener("payeven-pin-lock", lock);
+  }, []);
 
   async function withBusy(fn: () => Promise<void>) {
     setBusy(true);
@@ -244,7 +309,7 @@ export function DashboardClient() {
       const fresh = await payfairApi.createDemoVault("Adaeze Okonkwo");
       setSnapshot(fresh);
       window.localStorage.setItem("payeven_vault_id", fresh.vault.id);
-      notify("Created a fresh Stellar Testnet demo vault.");
+      notify("Created a fresh Multi-Chain Testnet vault.");
     });
   }
 
@@ -312,7 +377,7 @@ export function DashboardClient() {
       notify(
         cancellationMemo
           ? "Plan canceled with memo and idle balance swept to Yield."
-          : "Approved. Action settled on Stellar Testnet.",
+          : "Approved. Action settled on Testnet.",
         stellarExplorerTxUrl(resolved?.stellarTxHash ?? null),
         latestTx
       );
@@ -452,7 +517,7 @@ export function DashboardClient() {
     setConfirmState({
       title: "Activate Kill Switch?",
       description:
-        "Immediately disables Turbo Mode and revokes the signed agreement on Stellar Testnet.",
+        "Immediately disables Turbo Mode and revokes the signed agreement.",
       confirmLabel: "Revoke Turbo Mode",
       onConfirm: async () => {
         await withBusy(async () => {
@@ -468,7 +533,7 @@ export function DashboardClient() {
     setConfirmState({
       title: "Reset demo vault?",
       description:
-        "Provisions a fresh Stellar Testnet vault funded via Friendbot with starter cards and bills.",
+        "Provisions a fresh Multi-Chain Testnet vault with starter cards and bills.",
       confirmLabel: "Reset vault",
       onConfirm: handleNewDemoVault,
     });
@@ -485,6 +550,10 @@ export function DashboardClient() {
       return next;
     });
   }, []);
+
+  if (pinGate) {
+    return <PinGate mode={pinGate} onDone={loadVault} onSignOut={handleLogout} />;
+  }
 
   if (loading || !snapshot) {
     return (
@@ -532,7 +601,7 @@ export function DashboardClient() {
     icon: typeof CreditCard;
     badge?: number;
   }> = [
-    { id: "dashboard", label: "Review Desk", group: "workspace", icon: ChartLineUp },
+    { id: "dashboard", label: "Dashboard", group: "workspace", icon: ChartLineUp },
     {
       id: "alerts",
       label: "Approvals",
@@ -541,26 +610,42 @@ export function DashboardClient() {
       badge: pendingAlerts > 0 ? pendingAlerts : undefined,
     },
     { id: "chat", label: "AI Chat", group: "workspace", icon: ChatCircleDots },
+    { id: "wallet", label: "Wallet", group: "ops", icon: Wallet },
     { id: "agents", label: "Bobs", group: "ops", icon: Robot },
     { id: "cards", label: "Cards", group: "ops", icon: CreditCard },
     { id: "bills", label: "Bills", group: "ops", icon: Receipt },
-    { id: "yield", label: "Yield & Budgets", group: "ops", icon: Coins },
+    { id: "yield", label: "Budget & Yield", group: "ops", icon: Coins },
     { id: "settings", label: "Settings", group: "ops", icon: Gear },
   ];
 
   const pageTitles: Record<TabId, string> = {
-    dashboard: "Review Desk",
+    dashboard: "Dashboard",
     alerts: "Approval Queue",
     chat: "AI Chat",
+    wallet: "Multi-Chain Wallet",
     agents: "Your Bobs",
     cards: "Virtual Cards",
     bills: "Bills & Payouts",
-    yield: "Yield & Budgets",
+    yield: "Budget & Yield",
     settings: "Settings",
   };
 
-  function openAgentChat(agent: OgletAgentId) {
+  function dismissTutorial() {
+    setTutorialOpen(false);
+    if (authUser) {
+      try {
+        window.localStorage.setItem(`payeven_tutorial_done_${authUser.id}`, "1");
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+
+  function openAgentChat(agent: OgletAgentId, bobId?: string) {
     setFocusedAgent(agent);
+    if (bobId) {
+      setFocusedBobId(bobId);
+    }
     setActiveTab("chat");
   }
 
@@ -656,7 +741,13 @@ export function DashboardClient() {
                       )}
                     </span>
                     {item.badge !== undefined && !sidebarCollapsed && (
-                      <span className="rounded-md bg-[var(--pe-accent)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--pe-accent-ink)] tabular-nums">
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                          active
+                            ? "bg-[#141418] text-white"
+                            : "bg-[var(--pe-accent)] text-[var(--pe-accent-ink)]"
+                        }`}
+                      >
                         {item.badge}
                       </span>
                     )}
@@ -810,20 +901,6 @@ export function DashboardClient() {
                 <span className="hidden sm:inline">Search</span>
               </button>
 
-              {/* Agentix-style Live Oglet Status Dots */}
-              <button
-                type="button"
-                onClick={() => setActiveTab("agents")}
-                title="Your Bobs"
-                aria-label="Your Bobs"
-                className="hidden h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] px-2.5 hover:border-[var(--pe-border-strong)] md:inline-flex"
-              >
-                <span className="h-2 w-2 rounded-full bg-[#A6A2FF]" />
-                <span className="h-2 w-2 rounded-full bg-[#F0B90B]" />
-                <span className="h-2 w-2 rounded-full bg-[#4C7DFF]" />
-                <span className="h-2 w-2 rounded-full bg-[#F2542D]" />
-              </button>
-
               <button
                 type="button"
                 onClick={toggleTheme}
@@ -859,61 +936,182 @@ export function DashboardClient() {
             </div>
           </div>
 
+        </header>
+
+        {/* True Left Slide-In Side Panel Drawer for Tablet & Mobile (< 1024px) */}
+        <AnimatePresence>
           {mobileMenuOpen && (
-            <nav
-              aria-label="Mobile navigation"
-              className="border-t border-[var(--pe-border)] bg-[var(--pe-bg)] px-4 py-3 lg:hidden"
-            >
-              <div className="flex flex-col gap-1">
-                {navItems.map((item) => {
-                  const Icon = item.icon;
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        setActiveTab(item.id);
-                        setMobileMenuOpen(false);
-                      }}
-                      className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium ${
-                        active
-                          ? "bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
-                          : "text-[var(--pe-ink)] hover:bg-[var(--pe-subtle)]"
-                      }`}
+            <>
+              <motion.div
+                key="side-drawer-scrim"
+                initial={reduceMotion ? false : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={reduceMotion ? undefined : { opacity: 0 }}
+                transition={{ duration: 0.18 }}
+                onClick={() => setMobileMenuOpen(false)}
+                aria-hidden="true"
+                className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] lg:hidden"
+              />
+              <motion.aside
+                key="side-drawer-panel"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Navigation side panel"
+                initial={reduceMotion ? false : { x: "-100%" }}
+                animate={{ x: 0 }}
+                exit={reduceMotion ? undefined : { x: "-100%" }}
+                transition={
+                  reduceMotion
+                    ? { duration: 0 }
+                    : { type: "spring", duration: 0.3, bounce: 0 }
+                }
+                className="pe-glass-chrome fixed inset-y-0 left-0 z-50 flex w-[276px] max-w-[82vw] flex-col justify-between overflow-y-auto border-r border-[var(--pe-border-strong)] p-4 shadow-2xl lg:hidden"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <Link
+                      href="/"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="inline-flex items-center gap-2.5 text-[var(--pe-ink)]"
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Icon
-                          size={16}
-                          className={active ? "text-[var(--pe-accent)]" : ""}
-                        />
-                        <span>{item.label}</span>
+                      <PayEvenMark />
+                      <span className="text-[15px] font-semibold tracking-tight">
+                        PayEven
                       </span>
-                      {item.badge !== undefined && (
-                        <span className="rounded-full bg-[var(--pe-accent)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--pe-accent-ink)]">
-                          {item.badge}
-                        </span>
-                      )}
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={() => setMobileMenuOpen(false)}
+                      aria-label="Close side panel"
+                      className="pe-press flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-ink)]"
+                    >
+                      <X size={15} weight="bold" />
                     </button>
-                  );
-                })}
-                  <div className="mt-2 border-t border-[var(--pe-border)] pt-2">
+                  </div>
+
+                  <nav
+                    aria-label="Mobile side navigation"
+                    className="mt-6 flex flex-col gap-1"
+                  >
+                    <p className="px-3 pb-1 text-[10px] font-semibold tracking-wider text-[var(--pe-muted)] uppercase">
+                      Workspace
+                    </p>
+                    {navItems
+                      .filter((item) => item.group === "workspace")
+                      .map((item) => {
+                        const Icon = item.icon;
+                        const active = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(item.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`pe-press flex cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-[13px] font-medium ${
+                              active
+                                ? "pe-focal-white font-semibold"
+                                : "text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Icon
+                                size={16}
+                                weight={active ? "fill" : "regular"}
+                                className={active ? "text-[#202024]" : ""}
+                              />
+                              <span>{item.label}</span>
+                            </span>
+                            {item.badge !== undefined && (
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                                  active
+                                    ? "bg-[#141418] text-white"
+                                    : "bg-[var(--pe-accent)] text-[var(--pe-accent-ink)]"
+                                }`}
+                              >
+                                {item.badge}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+
+                    <p className="mt-4 px-3 pb-1 text-[10px] font-semibold tracking-wider text-[var(--pe-muted)] uppercase">
+                      Operations
+                    </p>
+                    {navItems
+                      .filter((item) => item.group === "ops")
+                      .map((item) => {
+                        const Icon = item.icon;
+                        const active = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(item.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`pe-press flex cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-[13px] font-medium ${
+                              active
+                                ? "pe-focal-white font-semibold"
+                                : "text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <Icon
+                                size={16}
+                                weight={active ? "fill" : "regular"}
+                                className={active ? "text-[#202024]" : ""}
+                              />
+                              <span>{item.label}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </nav>
+                </div>
+
+                <div className="mt-6 border-t border-[var(--pe-border)] pt-4 text-xs">
+                  <div className="mb-2 flex justify-start">
+                    <OgletMiniBuddy className="text-[var(--pe-ink)]" />
+                  </div>
+                  <p className="truncate font-semibold text-[var(--pe-ink)]">
+                    {authUser?.name || vault.displayName}
+                  </p>
+                  {authUser?.email && (
+                    <p className="mt-0.5 truncate text-[11px] text-[var(--pe-muted)]">
+                      {authUser.email}
+                    </p>
+                  )}
+                  <div className="mt-3 flex items-center justify-between border-t border-[var(--pe-border)] pt-3">
+                    <Link
+                      href="/"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="text-[11px] text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
+                    >
+                      Home
+                    </Link>
                     <button
                       type="button"
                       onClick={() => {
                         setMobileMenuOpen(false);
                         void handleLogout();
                       }}
-                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-[var(--pe-accent)] hover:bg-[var(--pe-subtle)]"
+                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium text-[var(--pe-ink)] hover:opacity-80"
                     >
-                      <SignOut size={16} />
+                      <SignOut size={13} />
                       <span>Sign out</span>
                     </button>
                   </div>
                 </div>
-            </nav>
+              </motion.aside>
+            </>
           )}
-        </header>
+        </AnimatePresence>
 
         {/* Action Toast */}
         {toast && (
@@ -984,6 +1182,7 @@ export function DashboardClient() {
             <AiChatWorkspace
               snapshot={snapshot}
               busy={busy}
+              activeBobId={focusedBobId}
               onScan={handleAgentScan}
               onTopUp={handleTopUp}
               onApproveProposal={handleRequestApproveProposal}
@@ -1006,10 +1205,22 @@ export function DashboardClient() {
           {activeTab === "cards" && (
             <CardFlowerDeck
               cards={cards}
+              transactions={transactions}
               ownerName={vault.displayName}
               busy={busy}
               cardStyles={cardStyles}
               onUpdateCardStyle={updateCardStyle}
+              onUpdateMerchants={async (cardId, allowedMerchants) => {
+                await withBusy(async () => {
+                  const updated = await payfairApi.updateCardMerchants(
+                    vault.id,
+                    cardId,
+                    allowedMerchants
+                  );
+                  setSnapshot(updated);
+                  notify("Updated approved merchants for card.");
+                });
+              }}
               onRequestCancelWithMemo={(card) =>
                 setMemoTarget({ card, mode: "card" })
               }
@@ -1046,7 +1257,7 @@ export function DashboardClient() {
                     notify("Queued under Alerts for confirmation.");
                   } else {
                     notify(
-                      "Paid atomically on Stellar Testnet.",
+                      "Paid atomically on Testnet.",
                       stellarExplorerTxUrl(res.stellarTxHash),
                       res.snapshot.transactions[0] ?? null
                     );
@@ -1068,26 +1279,27 @@ export function DashboardClient() {
           )}
 
           {activeTab === "yield" && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <div className="space-y-4 lg:col-span-4">
-                <div className="pe-focal-emerald rounded-[20px] p-6">
-                  <p className="text-xs font-semibold opacity-80">
-                    Stellar Yield Balance
-                  </p>
-                  <p className="mt-1 font-mono text-3xl font-bold tabular-nums">
-                    {formatNgn(vault.yieldBalanceNgn)}
-                  </p>
-                  <p className="mt-2 font-mono text-xs font-semibold opacity-85 tabular-nums">
-                    +{formatNgn(vault.estimatedAnnualYieldNgn)}/yr at{" "}
-                    {vault.yieldApy}% APY
-                  </p>
-                </div>
+            <div className="space-y-6">
+              <BudgetPrioritiesPanel
+                vault={vault}
+                cards={cards}
+                tasks={tasks}
+                stellarNetwork={systemMeta.stellarNetwork}
+              />
 
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <div className="space-y-4 lg:col-span-4">
                 <div className="pe-glass-panel rounded-[20px] p-5">
-                  <dl className="divide-y divide-[var(--pe-border)] text-xs">
+                  <h3 className="text-xs font-semibold text-[var(--pe-ink)]">
+                    Multi-Chain Yield
+                  </h3>
+                  <p className="mt-1 text-[11px] text-[var(--pe-muted)]">
+                    Displayed {vault.yieldApy}% APY yield is simulated across your idle balances on Testnet.
+                  </p>
+                  <dl className="mt-4 divide-y divide-[var(--pe-border)] text-xs">
                     <div className="flex justify-between gap-2 py-2.5 first:pt-0">
-                      <dt className="text-[var(--pe-muted)]">Network</dt>
-                      <dd className="font-mono text-[var(--pe-ink)]">{systemMeta.stellarNetwork}</dd>
+                      <dt className="text-[var(--pe-muted)]">Supported chains</dt>
+                      <dd className="font-mono text-[var(--pe-ink)]">7 Testnets</dd>
                     </div>
                     <div className="flex justify-between gap-2 py-2.5">
                       <dt className="text-[var(--pe-muted)]">Vault address</dt>
@@ -1097,8 +1309,8 @@ export function DashboardClient() {
                       </dd>
                     </div>
                     <div className="flex justify-between gap-2 py-2.5 last:pb-0">
-                      <dt className="text-[var(--pe-muted)]">Contract</dt>
-                      <dd className="font-mono text-[var(--pe-ink)]">payfair-vault</dd>
+                      <dt className="text-[var(--pe-muted)]">Vault contract</dt>
+                      <dd className="font-mono text-[var(--pe-ink)]">payeven-vault</dd>
                     </div>
                   </dl>
                 </div>
@@ -1234,178 +1446,39 @@ export function DashboardClient() {
                   )}
                 </div>
               </div>
+              </div>
             </div>
           )}
 
+          {activeTab === "wallet" && (
+            <WalletHub
+              snapshot={snapshot}
+              busy={busy}
+              onConnectFreighter={handleConnectFreighter}
+              onRefreshSnapshot={loadVault}
+              onNotify={(msg) => notify(msg)}
+            />
+          )}
+
           {activeTab === "settings" && (
-            <div className="mx-auto max-w-3xl divide-y divide-[var(--pe-border)]">
-              <section className="pb-7">
-                <h2 className="text-base font-semibold">Stellar wallet</h2>
-                <p className="mt-1 text-xs text-[var(--pe-muted)]">
-                  Yield sweeps, batch bills, and Turbo policies settle on
-                  Stellar Testnet.
-                </p>
-
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] p-4 text-xs">
-                  <div className="min-w-0">
-                    <p className="font-medium">{vault.displayName}</p>
-                    <p className="mt-1 break-all font-mono text-[11px] text-[var(--pe-muted)]">
-                      {vault.stellarPublicKey}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(vault.stellarPublicKey);
-                        setCopiedAddr(true);
-                        window.setTimeout(() => setCopiedAddr(false), 1400);
-                      }}
-                      className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--pe-border-strong)] px-3 py-1.5 font-medium hover:bg-[var(--pe-subtle)]"
-                    >
-                      {copiedAddr ? <Check size={13} /> : <Copy size={13} />}
-                      <span>{copiedAddr ? "Copied" : "Copy"}</span>
-                    </button>
-
-                    <a
-                      href={`https://stellar.expert/explorer/testnet/account/${vault.stellarPublicKey}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="pe-press inline-flex items-center gap-1.5 rounded-lg border border-[var(--pe-border-strong)] px-3 py-1.5 font-medium hover:bg-[var(--pe-subtle)]"
-                    >
-                      <span>Explorer</span>
-                      <ArrowSquareOut size={13} />
-                    </a>
-
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={handleConnectFreighter}
-                      className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--pe-accent)] px-3 py-1.5 font-semibold text-[var(--pe-accent-ink)] hover:opacity-90 disabled:opacity-50"
-                    >
-                      <Wallet size={13} />
-                      <span>Connect Freighter</span>
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              <section className="py-7">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <h2 className="text-base font-semibold">
-                      Automation &amp; safety
-                    </h2>
-                    <p className="mt-1 max-w-[52ch] text-xs leading-relaxed text-[var(--pe-muted)]">
-                      {isTurbo
-                        ? `Turbo Mode is active (signed by ${vault.turboPolicy?.signerName}, cap ${formatNgn(vault.turboPolicy?.maxPerTxNgn ?? 0)} per tx).`
-                        : "Ask-First is active. PayEven queues actions under Alerts until you approve."}
-                    </p>
-                  </div>
-
-                  {isTurbo ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={requestKillSwitch}
-                      className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90 disabled:opacity-50"
-                    >
-                      <Prohibit size={14} weight="bold" />
-                      <span>Kill Switch</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setTurboModalOpen(true)}
-                      className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--pe-accent)] px-4 py-2 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90 disabled:opacity-50"
-                    >
-                      <Lightning size={14} weight="bold" />
-                      <span>Sign Turbo Mode</span>
-                    </button>
-                  )}
-                </div>
-
-                {vault.turboPolicy && (
-                  <div className="mt-4 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-4 text-xs">
-                    <p className="break-all font-mono text-[11px] text-[var(--pe-muted)]">
-                      Policy hash: {vault.turboPolicy.agreementHash}
-                    </p>
-                    {vault.turboPolicy.stellarTxHash && (
-                      <a
-                        href={
-                          stellarExplorerTxUrl(
-                            vault.turboPolicy.stellarTxHash
-                          ) || "#"
-                        }
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-2 inline-flex items-center gap-1 font-mono text-xs text-[var(--pe-accent)] hover:underline"
-                      >
-                        <span>View agreement on Stellar Expert</span>
-                        <ArrowSquareOut size={12} />
-                      </a>
-                    )}
-                  </div>
-                )}
-              </section>
-
-              <section className="py-7">
-                <h2 className="text-base font-semibold">Plan</h2>
-                <p className="mt-1 text-xs text-[var(--pe-muted)]">
-                  Standard Plan (Highest tier for Beta) - up to{" "}
-                  {MAX_SUB_CARDS} customizable virtual cards across Verve,
-                  Mastercard, Visa, and Amex.
-                </p>
-              </section>
-
-              <section className="pt-7">
-                <h2 className="text-base font-semibold">Preferences</h2>
-                <div className="mt-4 flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={toggleTheme}
-                    className="pe-press inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium hover:bg-[var(--pe-subtle)]"
-                  >
-                    {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
-                    <span>
-                      Switch to {theme === "dark" ? "Light" : "Dark"} mode
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="pe-press inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium hover:bg-[var(--pe-subtle)]"
-                  >
-                    <Printer size={14} />
-                    <span>Print statement</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={requestResetDemo}
-                    className="pe-press inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium hover:bg-[var(--pe-subtle)] disabled:opacity-50"
-                  >
-                    <ArrowClockwise size={14} />
-                    <span>Reset demo vault</span>
-                  </button>
-                </div>
-
-                <p className="mt-6 text-xs text-[var(--pe-muted)]">
-                  Support:{" "}
-                  <a href="mailto:hello@payeven.app" className="underline">
-                    hello@payeven.app
-                  </a>{" "}
-                  /{" "}
-                  <a href="tel:+2348007293836" className="underline">
-                    +234 800 729 3836
-                  </a>{" "}
-                  · Last updated Dec 7, 2026
-                </p>
-              </section>
-            </div>
+            <ProfileSettingsPanel
+              authUser={authUser}
+              vault={vault}
+              stellarNetwork={systemMeta.stellarNetwork}
+              theme={theme}
+              busy={busy}
+              onToggleTheme={toggleTheme}
+              onConnectFreighter={handleConnectFreighter}
+              onCreateFreshWallet={async () => setSnapshot(await payfairApi.createTestnetWallet(vault.id))}
+              onPinTimeoutChange={async (minutes) => {
+                const { user } = await payfairApi.setPinTimeout(minutes);
+                setAuthUser(user);
+              }}
+              onOpenTurboModal={() => setTurboModalOpen(true)}
+              onRequestKillSwitch={requestKillSwitch}
+              onRequestResetDemo={requestResetDemo}
+              onNotify={(msg) => notify(msg)}
+            />
           )}
             </motion.div>
           </AnimatePresence>
@@ -1477,7 +1550,7 @@ export function DashboardClient() {
           );
           setSnapshot(updated);
           notify(
-            "Turbo Mode enabled and anchored on Stellar Testnet.",
+            "Turbo Mode enabled and anchored on Testnet.",
             stellarExplorerTxUrl(
               updated.vault.turboPolicy?.stellarTxHash ?? null
             )
@@ -1497,6 +1570,16 @@ export function DashboardClient() {
           const action = confirmState.onConfirm;
           setConfirmState(null);
           await action();
+        }}
+      />
+
+      <WelcomeTutorialModal
+        open={tutorialOpen}
+        userName={authUser?.name || vault.displayName}
+        onDismiss={dismissTutorial}
+        onJumpTo={(target) => {
+          setActiveTab(target);
+          if (target === "cards") setCreateCardOpen(true);
         }}
       />
     </div>

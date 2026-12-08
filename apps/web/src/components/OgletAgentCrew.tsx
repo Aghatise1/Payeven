@@ -6,47 +6,172 @@ import { ArrowUpRight } from "@phosphor-icons/react";
 import { MAX_SUB_CARDS, type DashboardSnapshot } from "@payfair/shared";
 
 export type OgletAgentId = "cookie" | "bean" | "pebble" | "sun" | "wobble";
+export type BobMood =
+  | "neutral"
+  | "happy"
+  | "listening"
+  | "thinking"
+  | "concerned";
 
 interface OgletFaceProps {
   agent: OgletAgentId;
   size?: number;
+  mood?: BobMood;
+  /** Optional viewport coordinate to look at (e.g., composer/keyboard while typing). */
+  lookAt?: { x: number; y: number } | null;
   className?: string;
+  trackPointer?: boolean;
+}
+
+function renderMouthAndBrows(mood: BobMood, isCyclops: boolean) {
+  if (mood === "happy") {
+    return (
+      <>
+        <path
+          d={isCyclops ? "M-6 9 Q0 16 6 9" : "M-7 6 Q0 14 7 6"}
+          fill="none"
+          stroke="#141218"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+        />
+        <ellipse cx="-12" cy="5" rx="3" ry="1.8" fill="#141218" opacity="0.14" />
+        <ellipse cx="12" cy="5" rx="3" ry="1.8" fill="#141218" opacity="0.14" />
+      </>
+    );
+  }
+  if (mood === "concerned") {
+    return (
+      <>
+        {!isCyclops ? (
+          <>
+            <path d="M-13 -12 L-5 -10" stroke="#141218" strokeWidth="2" strokeLinecap="round" />
+            <path d="M13 -12 L5 -10" stroke="#141218" strokeWidth="2" strokeLinecap="round" />
+          </>
+        ) : (
+          <path d="M-6 -14 Q0 -11 6 -14" fill="none" stroke="#141218" strokeWidth="2" strokeLinecap="round" />
+        )}
+        <path
+          d={isCyclops ? "M-5 13 Q0 9 5 13" : "M-6 11 Q0 6 6 11"}
+          fill="none"
+          stroke="#141218"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+      </>
+    );
+  }
+  if (mood === "thinking") {
+    return (
+      <>
+        {!isCyclops ? (
+          <>
+            <path d="M-12 -12 L-4 -12" stroke="#141218" strokeWidth="1.9" strokeLinecap="round" />
+            <path d="M4 -14 Q8 -16 13 -13" fill="none" stroke="#141218" strokeWidth="1.9" strokeLinecap="round" />
+          </>
+        ) : (
+          <path d="M-5 -14 Q0 -17 5 -14" fill="none" stroke="#141218" strokeWidth="1.9" strokeLinecap="round" />
+        )}
+        <circle
+          cx="1"
+          cy={isCyclops ? 12 : 9}
+          r="2.4"
+          fill="none"
+          stroke="#141218"
+          strokeWidth="2"
+        />
+      </>
+    );
+  }
+  if (mood === "listening") {
+    return (
+      <path
+        d={isCyclops ? "M-4 11 Q0 13 4 11" : "M-4 8 Q0 10.5 4 8"}
+        fill="none"
+        stroke="#141218"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+    );
+  }
+  return (
+    <path
+      d={isCyclops ? "M-4 11 Q0 14 4 11" : "M-5 7.5 Q0 11.5 6 7.5"}
+      fill="none"
+      stroke="#141218"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+    />
+  );
 }
 
 /**
- * Single Oglet SVG agent face. Eyes track the pointer on movement only —
- * zero idle looping animations.
+ * Expressive Bob SVG face.
+ * Tracks pointer movement across ALL 5 Bob kinds, looks toward `lookAt` (e.g.
+ * the composer/keyboard while typing), and adapts facial expression to `mood`.
  */
-export function OgletFace({ agent, size = 40, className = "" }: OgletFaceProps) {
+export function OgletFace({
+  agent,
+  size = 40,
+  mood = "neutral",
+  lookAt = null,
+  className = "",
+  trackPointer = true,
+}: OgletFaceProps) {
   const svgRef = useRef<SVGSVGElement>(null);
-
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-    const pupils = [...svg.querySelectorAll<SVGCircleElement>("[data-pupil]")];
-    const onMove = (e: PointerEvent) => {
+    const pupils = svg.querySelectorAll<SVGCircleElement>("[data-pupil]");
+    const movePupilsTo = (targetX: number, targetY: number) => {
+      if (pupils.length === 0) return;
       const rect = svg.getBoundingClientRect();
       if (!rect.width) return;
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
-      const dx = e.clientX - cx;
-      const dy = e.clientY - cy;
+      const dx = targetX - cx;
+      const dy = targetY - cy;
       const dist = Math.hypot(dx, dy) || 1;
-      const reach = 2.6;
-      const ox = (dx / dist) * Math.min(reach, dist / 55);
-      const oy = (dy / dist) * Math.min(reach, dist / 55);
-      for (const p of pupils) {
+      const reach = 3.0;
+      const ox = (dx / dist) * Math.min(reach, dist / 42);
+      const oy = (dy / dist) * Math.min(reach, dist / 42);
+      pupils.forEach((p) => {
         const bx = Number(p.dataset.bx || 0);
         const by = Number(p.dataset.by || 0);
         p.setAttribute("cx", (bx + ox).toFixed(2));
         p.setAttribute("cy", (by + oy).toFixed(2));
+      });
+    };
+
+    // If explicitly looking at a target (e.g. keyboard/composer) or thinking, position eyes immediately
+    if (lookAt) {
+      movePupilsTo(lookAt.x, lookAt.y);
+    } else if (mood === "thinking") {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width) {
+        movePupilsTo(rect.left + rect.width + 120, rect.top - 90);
       }
+    }
+
+    if (!trackPointer) return;
+    let frame = 0;
+    let point = { x: 0, y: 0 };
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      point = { x: event.clientX, y: event.clientY };
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        movePupilsTo(point.x, point.y);
+      });
     };
     window.addEventListener("pointermove", onMove, { passive: true });
-    return () => window.removeEventListener("pointermove", onMove);
-  }, []);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", onMove);
+    };
+  }, [agent, lookAt, mood, trackPointer]);
 
   return (
     <svg
@@ -54,6 +179,8 @@ export function OgletFace({ agent, size = 40, className = "" }: OgletFaceProps) 
       viewBox="0 0 64 64"
       width={size}
       height={size}
+      data-mood={mood}
+      data-bob={agent}
       aria-hidden="true"
       className={`shrink-0 ${className}`}
     >
@@ -67,7 +194,7 @@ export function OgletFace({ agent, size = 40, className = "" }: OgletFaceProps) 
           <circle cx="8" cy="-4" r="6.2" fill="#FFFFFF" />
           <circle data-pupil="" data-bx="-8" data-by="-4" cx="-8" cy="-4" r="3.2" fill="#141218" />
           <circle data-pupil="" data-bx="8" data-by="-4" cx="8" cy="-4" r="3" fill="#141218" />
-          <path d="M-5 8 Q0 12 6 8" fill="none" stroke="#141218" strokeWidth="2.2" strokeLinecap="round" />
+          {renderMouthAndBrows(mood, false)}
         </g>
       )}
 
@@ -78,7 +205,7 @@ export function OgletFace({ agent, size = 40, className = "" }: OgletFaceProps) 
           <circle cx="7" cy="-5" r="6.2" fill="#FFFFFF" />
           <circle data-pupil="" data-bx="-7" data-by="-5" cx="-7" cy="-5" r="3.1" fill="#141218" />
           <circle data-pupil="" data-bx="7" data-by="-5" cx="7" cy="-5" r="3.1" fill="#141218" />
-          <path d="M-5 7 Q0 11 5 7" fill="none" stroke="#141218" strokeWidth="2.1" strokeLinecap="round" />
+          {renderMouthAndBrows(mood, false)}
         </g>
       )}
 
@@ -89,7 +216,7 @@ export function OgletFace({ agent, size = 40, className = "" }: OgletFaceProps) 
           <circle cx="9" cy="-4" r="6.8" fill="#FFFFFF" />
           <circle data-pupil="" data-bx="-8" data-by="-4" cx="-8" cy="-4" r="3.4" fill="#141218" />
           <circle data-pupil="" data-bx="9" data-by="-4" cx="9" cy="-4" r="3.4" fill="#141218" />
-          <path d="M-5 7 Q0 12 6 7" fill="none" stroke="#141218" strokeWidth="2.2" strokeLinecap="round" />
+          {renderMouthAndBrows(mood, false)}
         </g>
       )}
 
@@ -102,7 +229,7 @@ export function OgletFace({ agent, size = 40, className = "" }: OgletFaceProps) 
           />
           <circle cx="0" cy="-2" r="9" fill="#FFFFFF" />
           <circle data-pupil="" data-bx="0" data-by="-2" cx="0" cy="-2" r="4.5" fill="#141218" />
-          <path d="M-4 11 Q0 14 4 11" fill="none" stroke="#141218" strokeWidth="2" strokeLinecap="round" />
+          {renderMouthAndBrows(mood, true)}
         </g>
       )}
 
@@ -116,7 +243,7 @@ export function OgletFace({ agent, size = 40, className = "" }: OgletFaceProps) 
           <circle cx="8" cy="-3" r="6.5" fill="#FFFFFF" />
           <circle data-pupil="" data-bx="-7" data-by="-3" cx="-7" cy="-3" r="3.2" fill="#141218" />
           <circle data-pupil="" data-bx="8" data-by="-3" cx="8" cy="-3" r="3.2" fill="#141218" />
-          <path d="M-4 8 Q0 11 4 8" fill="none" stroke="#141218" strokeWidth="2.1" strokeLinecap="round" />
+          {renderMouthAndBrows(mood, false)}
         </g>
       )}
     </svg>
@@ -130,11 +257,6 @@ interface OgletAgentCrewProps {
   onRunScan: () => Promise<void>;
 }
 
-/**
- * Playful Oglet AI payment agents strip.
- * Flat single-level modular tiles, concentric radius (16px outer, 16px padding -> 8px inner),
- * purposeful Framer Motion hover/tap response only (no looping idle animations).
- */
 export function OgletAgentCrew({
   snapshot,
   busy,
@@ -211,14 +333,14 @@ export function OgletAgentCrew({
   ];
 
   return (
-    <section aria-label="Oglet AI payment agents">
+    <section aria-label="PayEven Bobs">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-semibold tracking-tight text-[var(--pe-ink)]">
-            Oglet Agents
+            Your Bobs
           </h2>
           <span className="text-xs text-[var(--pe-muted)]">
-            Your payment crew watching cards, trials, bills, and Stellar yield
+            Your payment crew watching cards, trials, bills, and Multi-Chain Yield
           </span>
         </div>
       </div>

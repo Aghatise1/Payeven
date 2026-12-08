@@ -197,26 +197,33 @@ export function CardNetworkLogo({
   if (network === "verve") {
     return (
       <span
-        className={`inline-flex items-center gap-1.5 select-none ${className}`}
+        className={`inline-flex items-center select-none ${className}`}
         aria-label="Verve"
       >
         <svg
-          width="20"
-          height="16"
-          viewBox="0 0 24 20"
+          width="66"
+          height="22"
+          viewBox="0 0 112 36"
           fill="none"
           aria-hidden="true"
         >
-          <path d="M2 3L9.5 17H13.2L5.8 3H2Z" fill="#E11D48" />
-          <path d="M10.8 17L18.2 3H22L14.5 17H10.8Z" fill="#0EA5E9" />
-          <circle cx="19.5" cy="14.5" r="2.2" fill="#E11D48" />
+          <circle cx="18" cy="18" r="16" fill="#E60000" />
+          <path
+            d="M8.8 10.5H13.8L18 22.4L22.2 10.5H27.2L20.4 26.8H15.6L8.8 10.5Z"
+            fill="#FFFFFF"
+          />
+          <text
+            x="33.5"
+            y="26.2"
+            fill={lightText ? "#FFFFFF" : "#0A4256"}
+            fontSize="24"
+            fontWeight="800"
+            fontFamily="system-ui, -apple-system, sans-serif"
+            letterSpacing="-0.8"
+          >
+            erve
+          </text>
         </svg>
-        <span
-          className="text-[13px] font-bold tracking-tight"
-          style={{ color: lightText ? "#FFFFFF" : "#111113" }}
-        >
-          Verve
-        </span>
       </span>
     );
   }
@@ -224,12 +231,12 @@ export function CardNetworkLogo({
   if (network === "mastercard") {
     return (
       <span
-        className={`inline-flex items-center select-none ${className}`}
+        className={`inline-flex flex-col items-center select-none ${className}`}
         aria-label="Mastercard"
       >
         <svg
-          width="32"
-          height="20"
+          width="36"
+          height="22"
           viewBox="0 0 36 22"
           fill="none"
           aria-hidden="true"
@@ -241,6 +248,12 @@ export function CardNetworkLogo({
             fill="#FF5F00"
           />
         </svg>
+        <span
+          className="-mt-0.5 text-[7.5px] font-semibold lowercase tracking-tight"
+          style={{ color: lightText ? "rgba(255,255,255,0.92)" : "#141416" }}
+        >
+          mastercard
+        </span>
       </span>
     );
   }

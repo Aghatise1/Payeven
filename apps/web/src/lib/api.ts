@@ -4,9 +4,11 @@ import type {
   BobChatReply,
   CardCategory,
   DashboardSnapshot,
+  MultiWalletPortfolio,
   TaskRecipient,
   TaskSchedule,
   TaskType,
+  WalletChainId,
 } from "@payfair/shared";
 
 function resolveApiBase(): string {
@@ -57,6 +59,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 423 && typeof window !== 'undefined') window.dispatchEvent(new Event('payeven-pin-lock'));
     const message =
       typeof data?.error === "string"
         ? data.error
@@ -69,10 +72,20 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 export const payfairApi = {
   baseUrl: API_BASE,
 
-  chatWithBob(vaultId: string, message: string, signal?: AbortSignal) {
+  chatWithBob(
+    vaultId: string,
+    message: string,
+    signal?: AbortSignal,
+    timezone?: string
+  ) {
+    const resolvedTz =
+      timezone ||
+      (typeof Intl !== "undefined"
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone
+        : "UTC");
     return apiFetch<BobChatReply>(`/api/vault/${encodeURIComponent(vaultId)}/chat`, {
       method: "POST",
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, timezone: resolvedTz }),
       signal,
     });
   },
@@ -101,8 +114,48 @@ export const payfairApi = {
     return res;
   },
 
-  authMe() {
-    return apiFetch<{ user: AuthUser }>("/api/auth/me");
+  authMe(active = false) {
+    return apiFetch<{ user: AuthUser; pinAccess: "setup" | "unlock" | "ready" }>(`/api/auth/me${active ? "?active=1" : ""}`);
+  },
+
+  submitPin(operation: "setup" | "unlock", pin: string) {
+    return apiFetch<{ user: AuthUser }>(`/api/auth/pin/${operation}`, {
+      method: "POST", body: JSON.stringify({ pin }),
+    });
+  },
+
+  async exchangeGoogle(code: string, verifier: string) {
+    const session = await apiFetch<AuthSessionResponse>("/api/auth/google", {
+      method: "POST", body: JSON.stringify({ code, verifier }),
+    });
+    saveAuthToken(session.token);
+    return session;
+  },
+
+  setPinTimeout(timeoutMinutes: number) {
+    return apiFetch<{ user: AuthUser }>("/api/auth/pin/settings", {
+      method: "POST", body: JSON.stringify({ timeoutMinutes }),
+    });
+  },
+
+  createTestnetWallet(vaultId: string) {
+    return apiFetch<DashboardSnapshot>(`/api/vault/${vaultId}/wallet`, { method: "POST" });
+  },
+
+  requestTestnetFunds(vaultId: string) {
+    return apiFetch<{ status: "funded" | "already-funded" | "pending"; balance: string | null }>(
+      `/api/vault/${vaultId}/wallet/faucet`, { method: "POST" }
+    );
+  },
+
+  getTestnetWalletBalance(vaultId: string, signal?: AbortSignal) {
+    return apiFetch<{ balance: string | null }>(`/api/vault/${vaultId}/wallet/balance`, { signal });
+  },
+
+  getTestnetWalletRecovery(vaultId: string, pin: string, signal: AbortSignal) {
+    return apiFetch<{ publicKey: string; secretKey: string; network: "TESTNET" }>(
+      `/api/vault/${vaultId}/wallet/recovery`, { method: "POST", body: JSON.stringify({ pin }), signal }
+    );
   },
 
   async authLogout() {
@@ -151,6 +204,7 @@ export const payfairApi = {
       label: string;
       category: CardCategory;
       linkedService: string;
+      allowedMerchants?: string[];
       tag: string;
       monthlyBudgetNgn: number;
       initialAllocationNgn: number;
@@ -165,6 +219,20 @@ export const payfairApi = {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  },
+
+  updateCardMerchants(
+    vaultId: string,
+    cardId: string,
+    allowedMerchants: string[]
+  ) {
+    return apiFetch<DashboardSnapshot>(
+      `/api/vault/${vaultId}/cards/${cardId}/merchants`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ allowedMerchants }),
+      }
+    );
   },
 
   updateActivity(vaultId: string, cardId: string, daysInactive: number) {
@@ -322,5 +390,67 @@ export const payfairApi = {
       `/api/vault/${vaultId}/turbo/kill-switch`,
       { method: "POST" }
     );
+  },
+
+  getMultiWallet(vaultId: string) {
+    return apiFetch<MultiWalletPortfolio>(`/api/vault/${vaultId}/wallets`);
+  },
+
+  createMultiWallet(vaultId: string) {
+    return apiFetch<MultiWalletPortfolio>(`/api/vault/${vaultId}/wallets/create`, {
+      method: "POST",
+    });
+  },
+
+  syncMultiWallet(vaultId: string) {
+    return apiFetch<{ portfolio: MultiWalletPortfolio; syncedChains: WalletChainId[] }>(
+      `/api/vault/${vaultId}/wallets/sync`,
+      { method: "POST" }
+    );
+  },
+
+  requestChainFaucet(vaultId: string, chainId: WalletChainId) {
+    return apiFetch<{
+      portfolio: MultiWalletPortfolio;
+      note: string;
+      mode?: "ON_CHAIN" | "SANDBOX_FALLBACK";
+      txHash?: string | null;
+    }>(
+      `/api/vault/${vaultId}/wallets/${chainId}/faucet`,
+      { method: "POST" }
+    );
+  },
+
+  sendChainTransfer(
+    vaultId: string,
+    chainId: WalletChainId,
+    payload: { destination: string; amountUsd: number; memo?: string }
+  ) {
+    return apiFetch<{ portfolio: MultiWalletPortfolio; txRef: string }>(
+      `/api/vault/${vaultId}/wallets/${chainId}/send`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    );
+  },
+
+  lookupCoinGeckoToken(query: string) {
+    return apiFetch<{
+      query: string;
+      id: string;
+      symbol: string;
+      name: string;
+      network: string;
+      priceUsd: number | null;
+      change24hPct: number | null;
+      marketCapUsd: number | null;
+      volume24hUsd: number | null;
+      summary: string;
+      source: "coingecko_pro" | "coingecko_public" | "fallback";
+      attribution: string;
+      attributionUrl: string;
+      fetchedAt: string;
+    }>(`/api/market/coingecko/lookup?q=${encodeURIComponent(query)}`);
   },
 };

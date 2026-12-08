@@ -352,7 +352,7 @@ export function PortalePayEven() {
           );
       }
 
-      // Scroll-pinned portal dive from Screen 1 -> Screen 2
+      // Scroll-pinned portal dive from Screen 1 -> Screen 2 (immediate transition on scroll, zero bottom gap)
       const proxy = { p: 0 };
       let playedReady = false;
       gsap.to(proxy, {
@@ -361,32 +361,33 @@ export function PortalePayEven() {
         scrollTrigger: {
           trigger: main,
           start: "top top",
-          end: () => `+=${Math.round(window.innerHeight * 1.35)}`,
+          end: () => `+=${Math.round(window.innerHeight * 0.85)}`,
           pin: true,
-          scrub: reduced ? true : 0.5,
+          anticipatePin: 1,
+          scrub: reduced ? true : 0.35,
           invalidateOnRefresh: true,
           onUpdate: () => {
             const p = proxy.p;
             state.p = p;
 
             if (reduced) {
-              const rf = segment(p, 0.3, 0.6);
+              const rf = segment(p, 0.25, 0.55);
               ready.style.opacity = String(rf);
               ready.style.visibility = rf > 0 ? "visible" : "hidden";
-              if (p >= 0.6 && !playedReady) {
+              if (p >= 0.55 && !playedReady) {
                 playedReady = true;
                 readyTl.timeScale(1).play();
                 setNavTheme("dark");
                 setReadyShown(true);
-              } else if (p < 0.3 && playedReady) {
+              } else if (p < 0.25 && playedReady) {
                 playedReady = false;
                 readyTl.timeScale(2).reverse();
                 setNavTheme("light");
                 setReadyShown(false);
               }
             } else {
-              heroCopy.style.transform = `translateY(calc(-120 * ${segment(p, 0.2, 0.8)} * var(--u)))`;
-              const rf = segment(p, 0.78, 0.82);
+              heroCopy.style.transform = `translateY(calc(-120 * ${segment(p, 0.05, 0.6)} * var(--u)))`;
+              const rf = segment(p, 0.52, 0.68);
               ready.style.opacity = String(rf);
               ready.style.visibility = rf > 0 ? "visible" : "hidden";
 

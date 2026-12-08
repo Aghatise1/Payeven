@@ -17,10 +17,17 @@ export function PayEvenMark() {
   return (
     <span
       aria-hidden="true"
-      className="pe-wordmark flex h-7 w-7 shrink-0 flex-col items-start justify-center gap-[3.5px] rounded-md bg-[var(--pe-invert-bg)] px-[6px]"
+      className="pe-wordmark flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
     >
-      <span className="h-[2.5px] w-full rounded-full bg-[var(--pe-invert-ink)]" />
-      <span className="h-[2.5px] w-[68%] rounded-full bg-[var(--pe-invert-ink)] opacity-55" />
+      <svg
+        viewBox="0 0 256 256"
+        width="18"
+        height="18"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <path fill="currentColor" d="M36 82a20 20 0 0 1 20-20h132l-40 40H56a20 20 0 0 1-20-20Zm184 92a20 20 0 0 1-20 20H68l40-40h92a20 20 0 0 1 20 20Z" />
+      </svg>
     </span>
   );
 }

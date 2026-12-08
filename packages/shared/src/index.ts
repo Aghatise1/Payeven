@@ -108,6 +108,7 @@ export interface VirtualSubCard {
   label: string;
   category: CardCategory;
   linkedService: string;
+  allowedMerchants: string[];
   tag: string;
   maskedPan: string;
   fullPseudoPan: string;
@@ -241,6 +242,10 @@ export const CreateSubCardSchema = z.object({
   label: z.string().min(2).max(40),
   category: CardCategorySchema,
   linkedService: z.string().min(2).max(40),
+  allowedMerchants: z
+    .array(z.string().trim().min(1).max(40))
+    .max(12)
+    .optional(),
   tag: z.string().min(2).max(30),
   monthlyBudgetNgn: z.number().min(500).max(50_000_000),
   initialAllocationNgn: z.number().min(0).max(50_000_000),
@@ -249,6 +254,10 @@ export const CreateSubCardSchema = z.object({
   isFreeTrial: z.boolean().default(false),
   trialDaysTotal: z.number().int().min(1).max(60).nullable().optional(),
   trialDaysRemaining: z.number().int().min(0).max(60).nullable().optional(),
+});
+
+export const UpdateCardMerchantsSchema = z.object({
+  allowedMerchants: z.array(z.string().trim().min(1).max(40)).min(1).max(12),
 });
 
 export const UpdateActivitySchema = z.object({
@@ -300,6 +309,8 @@ export interface AuthUser {
   name: string;
   email: string;
   vaultId: string;
+  hasPin: boolean;
+  pinTimeoutMinutes: number;
   createdAt: string;
 }
 
@@ -307,6 +318,64 @@ export interface AuthSessionResponse {
   token: string;
   user: AuthUser;
 }
+
+export const PinCodeSchema = z
+  .string()
+  .regex(/^\d{4}$/, "PIN must be exactly 4 digits");
+
+export const PinSetupSchema = z.object({
+  pin: PinCodeSchema,
+  timeoutMinutes: z.number().int().min(-1).max(1440).optional(),
+});
+
+export const PinVerifySchema = z.object({
+  pin: PinCodeSchema,
+});
+
+export const PinSettingsSchema = z.object({
+  timeoutMinutes: z.number().int().min(-1).max(1440),
+});
+
+export const WalletChainIdSchema = z.enum([
+  "stellar",
+  "ethereum",
+  "base",
+  "polygon",
+  "solana",
+  "ton",
+  "sui",
+]);
+export type WalletChainId = z.infer<typeof WalletChainIdSchema>;
+
+export interface ChainWalletAccount {
+  chainId: WalletChainId;
+  name: string;
+  network: string;
+  family: "STELLAR" | "EVM" | "SVM" | "TON" | "MOVE";
+  symbol: string;
+  address: string;
+  balanceNative: number;
+  usdRate: number;
+  balanceUsd: number;
+  faucetUrl: string;
+  explorerUrl: string;
+  isPrimary: boolean;
+}
+
+export interface MultiWalletPortfolio {
+  hasWallet: boolean;
+  primaryStellarAddress: string;
+  primaryEvmAddress: string;
+  totalUsd: number;
+  totalNgn: number;
+  chains: ChainWalletAccount[];
+}
+
+export const ChainSendSchema = z.object({
+  destination: z.string().trim().min(8, "Enter a valid destination address").max(128),
+  amountUsd: z.number().positive("Amount must be greater than 0").max(100_000),
+  memo: z.string().trim().max(120).optional(),
+});
 
 export const SignUpSchema = z.object({
   name: z.string().trim().min(2, "Enter your name").max(80),

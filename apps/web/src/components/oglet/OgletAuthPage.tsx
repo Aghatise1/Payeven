@@ -172,11 +172,17 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [shakeTick, setShakeTick] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [doneName, setDoneName] = useState<string | null>(null);
+  const [passkeyStep, setPasskeyStep] = useState(false);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyNote, setPasskeyNote] = useState<string | null>(null);
 
   const moodRef = useRef({
     lookX: 640,
@@ -446,6 +452,10 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
       triggerError("Password must be at least 6 characters");
       return;
     }
+    if (mode === "signup" && confirmPassword !== password) {
+      triggerError("Passwords do not match");
+      return;
+    }
 
     setErrorMsg(null);
     moodRef.current.worry = 0;
@@ -471,15 +481,101 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
       window.setTimeout(() => {
         moodRef.current.hopKick += 1;
       }, 420);
-      window.setTimeout(() => {
-        router.push("/dashboard");
-      }, 1050);
+
+      if (mode === "signup") {
+        // Recommend passkey enrollment with explicit "Skip for now"
+        window.setTimeout(() => {
+          setPasskeyStep(true);
+        }, 650);
+      } else {
+        window.setTimeout(() => {
+          router.push("/dashboard");
+        }, 1050);
+      }
     } catch (err) {
       triggerError(err instanceof Error ? err.message : "Could not sign in.");
     } finally {
       setSubmitting(false);
     }
   }
+
+  async function handleSignupPasskey() {
+    setPasskeyNote(null);
+    setPasskeyBusy(true);
+    try {
+      if (
+        typeof window !== "undefined" &&
+        typeof window.PublicKeyCredential !== "undefined" &&
+        (await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())
+      ) {
+        const challenge = new Uint8Array(32);
+        window.crypto.getRandomValues(challenge);
+        await navigator.credentials.create({
+          publicKey: {
+            challenge,
+            rp: { name: "PayEven" },
+            user: {
+              id: new TextEncoder().encode(email.trim()),
+              name: email.trim(),
+              displayName: name.trim() || "PayEven Member",
+            },
+            pubKeyCredParams: [{ alg: -7, type: "public-key" }],
+            authenticatorSelection: {
+              authenticatorAttachment: "platform",
+              userVerification: "required",
+            },
+            timeout: 45_000,
+          },
+        });
+        window.localStorage.setItem("payeven_passkey_enrolled", "1");
+        router.push("/dashboard");
+      } else {
+        setPasskeyNote(
+          "No device biometric authenticator detected here. Click Skip for now to continue and set up a passkey later in Security Settings."
+        );
+      }
+    } catch {
+      setPasskeyNote(
+        "Passkey prompt was dismissed. You can retry or click Skip for now."
+      );
+    } finally {
+      setPasskeyBusy(false);
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setErrorMsg(null);
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+    if (!supabaseUrl) {
+      triggerError(
+        "To enable Google sign-in, paste NEXT_PUBLIC_SUPABASE_URL in apps/web/.env.local and enable Google in Supabase → Authentication → Providers."
+      );
+      return;
+    }
+    setGoogleBusy(true);
+    try {
+      const verifier = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
+        byte.toString(16).padStart(2, "0")).join("");
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+      const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
+        .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      sessionStorage.setItem("payeven_google_verifier", verifier);
+      const url = new URL("/auth/v1/authorize", supabaseUrl);
+      url.search = new URLSearchParams({
+        provider: "google",
+        redirect_to: `${window.location.origin}/auth/callback`,
+        code_challenge: challenge,
+        code_challenge_method: "s256",
+      }).toString();
+      window.location.assign(url);
+    } catch {
+      setGoogleBusy(false);
+      triggerError("Could not start Google sign-in. Use HTTPS or localhost and try again.");
+    }
+  }
+
+  const passwordsMatch = password.length >= 6 && confirmPassword === password;
+  const passwordMismatch = confirmPassword.length > 0 && confirmPassword !== password;
 
   const strengthPct = Math.min(100, Math.round((password.length / 8) * 100));
   const strengthColor = password.length < 6 ? "var(--weak)" : "var(--ok)";
@@ -660,34 +756,157 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
             )}
           </div>
 
+          {mode === "signup" && (
+            <div className={s.fieldGroup}>
+              <label htmlFor="auth-confirm-password" className={s.label}>
+                Confirm password
+              </label>
+              <div
+                key={`cpw-${shakeTick}`}
+                className={`${s.inputBox} ${errorMsg === "Passwords do not match" ? s.shake : ""}`}
+                data-state={
+                  passwordMismatch || errorMsg === "Passwords do not match" ? "error" : ""
+                }
+              >
+                <input
+                  id="auth-confirm-password"
+                  type={showConfirmPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onFocus={(e) => focusInputTarget(e.currentTarget, true)}
+                  onBlur={() => {
+                    moodRef.current.shy = 0;
+                  }}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    setErrorMsg(null);
+                    moodRef.current.worry = 0;
+                  }}
+                  placeholder="Re-enter password"
+                  className={s.input}
+                />
+                {passwordsMatch && (
+                  <span className={s.check} aria-label="Passwords match">
+                    ✓
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((v) => !v)}
+                  aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                  className={s.eyeBtn}
+                >
+                  {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
+            </div>
+          )}
+
           {errorMsg && (
             <p role="alert" className={s.errorMsg}>
               {errorMsg}
             </p>
           )}
 
-          <button
-            type="submit"
-            disabled={submitting || Boolean(doneName)}
-            data-done={doneName ? "true" : "false"}
-            className={s.submitBtn}
-          >
-            {submitting && <span className={s.spinner} aria-hidden="true" />}
-            <span>
-              {doneName
-                ? mode === "signup"
-                  ? "Welcome aboard"
-                  : "Welcome back"
-                : submitting
+          {passkeyStep ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 8 }}>
+              <p style={{ fontSize: 13, lineHeight: 1.5, color: "#4f4b46", textAlign: "center" }}>
+                <strong>Recommended:</strong> Protect your vault with a device passkey (fingerprint, Face ID, or Windows Hello). You can always set this up later in Security Settings.
+              </p>
+              {passkeyNote && (
+                <p role="status" className={s.errorMsg}>
+                  {passkeyNote}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={passkeyBusy}
+                onClick={() => void handleSignupPasskey()}
+                className={s.submitBtn}
+              >
+                <span>{passkeyBusy ? "Checking device..." : "Set up passkey"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push("/dashboard")}
+                style={{
+                  background: "transparent",
+                  border: "1px solid rgba(20,18,24,0.18)",
+                  borderRadius: 14,
+                  padding: "11px 16px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  color: "#141218",
+                }}
+              >
+                Skip for now
+              </button>
+            </div>
+          ) : (
+            <button
+              type="submit"
+              disabled={submitting || Boolean(doneName)}
+              data-done={doneName ? "true" : "false"}
+              className={s.submitBtn}
+            >
+              {submitting && <span className={s.spinner} aria-hidden="true" />}
+              <span>
+                {doneName
                   ? mode === "signup"
-                    ? "Creating..."
-                    : "Signing in..."
-                  : mode === "signup"
-                    ? "Create account"
-                    : "Sign in"}
-            </span>
-          </button>
+                    ? "Welcome aboard"
+                    : "Welcome back"
+                  : submitting
+                    ? mode === "signup"
+                      ? "Creating..."
+                      : "Signing in..."
+                    : mode === "signup"
+                      ? "Create account"
+                      : "Sign in"}
+              </span>
+            </button>
+          )}
         </form>
+
+        {!passkeyStep && (
+          <>
+            <div className={s.divider} role="separator">
+              <span>or</span>
+            </div>
+            <button
+              type="button"
+              disabled={submitting || googleBusy || Boolean(doneName)}
+              onClick={handleGoogleSignIn}
+              className={s.googleBtn}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="#4285F4"
+                  d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.39 3.62v3h3.87c2.26-2.08 3.56-5.15 3.56-8.65Z"
+                />
+                <path
+                  fill="#34A853"
+                  d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.87-3c-1.07.72-2.45 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.25v3.1A12 12 0 0 0 12 24Z"
+                />
+                <path
+                  fill="#FBBC05"
+                  d="M5.25 14.27a7.21 7.21 0 0 1 0-4.54v-3.1H1.25a12 12 0 0 0 0 10.74l4-3.1Z"
+                />
+                <path
+                  fill="#EA4335"
+                  d="M12 4.76c1.76 0 3.35.61 4.6 1.8l3.45-3.45C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.25 6.63l4 3.1c.95-2.85 3.61-4.97 6.75-4.97Z"
+                />
+              </svg>
+              <span>
+                {googleBusy
+                  ? "Redirecting to Google..."
+                  : mode === "signup"
+                    ? "Sign up with Google"
+                    : "Continue with Google"}
+              </span>
+            </button>
+          </>
+        )}
 
         <p className={s.switchRow}>
           {mode === "login" ? (

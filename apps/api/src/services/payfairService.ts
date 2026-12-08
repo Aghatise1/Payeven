@@ -1,3 +1,4 @@
+import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import {
   MAX_SUB_CARDS,
   ngnToXlm,
@@ -388,6 +389,43 @@ export class PayFairService {
     return this.getDashboardSnapshot(vaultId);
   }
 
+  /**
+   * Creates a clean, empty, strictly isolated vault for real user signups:
+   * ₦0 balance, 0 pre-created cards, 0 bills, 0 proposals, and NO auto-provisioned wallet.
+   */
+  public createEmptyVault(displayName: string): DashboardSnapshot {
+    const vaultId = this.db.generateId("vault");
+    const now = new Date().toISOString();
+
+    this.db.db
+      .prepare(
+        `INSERT INTO vaults (
+          id, display_name, wallet_mode, stellar_public_key, stellar_secret_key,
+          yield_vault_public_key, yield_vault_secret_key, main_balance_ngn,
+          yield_balance_ngn, yield_apy, total_saved_ngn, autonomy_mode,
+          turbo_policy_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        vaultId,
+        displayName,
+        "DEMO_FRIENDBOT",
+        "",
+        null,
+        "",
+        null,
+        0,
+        0,
+        14.5,
+        0,
+        "ASK_FIRST",
+        null,
+        now
+      );
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
   public getDashboardSnapshot(vaultId: string): DashboardSnapshot {
     const vaultRow = this.getVaultRowOrThrow(vaultId);
     const cards = this.listCards(vaultId);
@@ -436,11 +474,63 @@ export class PayFairService {
     };
   }
 
+  public createTestnetWallet(vaultId: string): DashboardSnapshot {
+    const vault = this.getVaultRowOrThrow(vaultId);
+    if (!vault.stellar_public_key) {
+      const main = Keypair.random();
+      const yieldWallet = Keypair.random();
+      this.db.db.prepare(`UPDATE vaults SET wallet_mode = 'DEMO_FRIENDBOT',
+        stellar_public_key = ?, stellar_secret_key = ?, yield_vault_public_key = ?,
+        yield_vault_secret_key = ? WHERE id = ? AND stellar_public_key = ''`)
+        .run(main.publicKey(), main.secret(), yieldWallet.publicKey(), yieldWallet.secret(), vaultId);
+    }
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public getTestnetWalletRecovery(vaultId: string) {
+    const vault = this.getVaultRowOrThrow(vaultId);
+    if (vault.wallet_mode !== "DEMO_FRIENDBOT" || !vault.stellar_secret_key ||
+        !StrKey.isValidEd25519SecretSeed(vault.stellar_secret_key) ||
+        Keypair.fromSecret(vault.stellar_secret_key).publicKey() !== vault.stellar_public_key) {
+      throw new Error("Recovery keys for linked wallets are managed by their wallet provider.");
+    }
+    return { publicKey: vault.stellar_public_key, secretKey: vault.stellar_secret_key, network: "TESTNET" as const };
+  }
+
+  public async getTestnetWalletBalance(vaultId: string): Promise<string | null> {
+    const { stellar_public_key: address } = this.getVaultRowOrThrow(vaultId);
+    return StrKey.isValidEd25519PublicKey(address) ? this.stellar.getTestnetXlmBalance(address) : null;
+  }
+
+  public async requestTestnetFunds(vaultId: string): Promise<{ status: "funded" | "already-funded" | "pending"; balance: string | null }> {
+    const vault = this.getVaultRowOrThrow(vaultId);
+    if (!StrKey.isValidEd25519PublicKey(vault.stellar_public_key)) {
+      throw new Error("Create or link a Stellar Testnet wallet first.");
+    }
+    const current = await this.getTestnetWalletBalance(vaultId);
+    if (current !== null) return { status: "already-funded", balance: current };
+    if (!await this.stellar.fundWithFriendbot(vault.stellar_public_key)) {
+      const balance = await this.getTestnetWalletBalance(vaultId);
+      if (balance !== null) return { status: "already-funded", balance };
+      throw new Error("Friendbot could not fund this address. Try again in a minute.");
+    }
+    if (vault.yield_vault_public_key) {
+      void this.stellar.fundWithFriendbot(vault.yield_vault_public_key);
+    }
+    const balance = await this.getTestnetWalletBalance(vaultId).catch(() => null);
+    return { status: balance === null ? "pending" : "funded", balance };
+  }
+
   public async connectFreighterWallet(
     vaultId: string,
     publicKey: string
   ): Promise<DashboardSnapshot> {
-    this.getVaultRowOrThrow(vaultId);
+    const vault = this.getVaultRowOrThrow(vaultId);
+    if (!StrKey.isValidEd25519PublicKey(publicKey)) throw new Error("Invalid Stellar address.");
+    if (vault.stellar_public_key && vault.stellar_public_key !== publicKey) {
+      throw new Error("This vault already has a wallet. Replacing it could detach its funds.");
+    }
+    if (vault.stellar_secret_key) return this.getDashboardSnapshot(vaultId);
     this.db.db
       .prepare(
         "UPDATE vaults SET wallet_mode = 'FREIGHTER', stellar_public_key = ? WHERE id = ?"
@@ -480,6 +570,7 @@ export class PayFairService {
       label: string;
       category: CardCategory;
       linkedService: string;
+      allowedMerchants?: string[];
       tag: string;
       monthlyBudgetNgn: number;
       initialAllocationNgn: number;
@@ -547,6 +638,15 @@ export class PayFairService {
     const initialStatus: CardStatus =
       isFreeTrial && (trialDaysRemaining ?? 9) <= 2 ? "AT_RISK" : "ACTIVE";
 
+    const normalizedMerchants = Array.from(
+      new Set(
+        [
+          input.linkedService.trim(),
+          ...(input.allowedMerchants ?? []).map((m) => m.trim()),
+        ].filter(Boolean)
+      )
+    );
+
     this.db.db
       .prepare(
         `INSERT INTO sub_cards (
@@ -555,8 +655,8 @@ export class PayFairService {
           monthly_budget_ngn, allocated_balance_ngn, spent_this_month_ngn,
           status, inactivity_threshold_days, next_billing_date,
           auto_sweep_enabled, is_free_trial, trial_days_total,
-          trial_days_remaining, cancellation_memo, activity_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          trial_days_remaining, cancellation_memo, allowed_merchants_json, activity_json, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         cardId,
@@ -583,6 +683,7 @@ export class PayFairService {
         trialDaysTotal,
         trialDaysRemaining,
         null,
+        JSON.stringify(normalizedMerchants),
         JSON.stringify(activity),
         now
       );
@@ -590,12 +691,49 @@ export class PayFairService {
     this.recordLedger({
       vaultId,
       kind: "CARD_ALLOCATE",
-      title: `Issued Sub-Card #${slotIndex}: ${input.label} (•••• ${issued.last4})`,
+      title: `Issued Prepaid Card #${slotIndex}: ${input.label} (•••• ${issued.last4})`,
       amountNgn: input.initialAllocationNgn,
       tag: input.tag,
       status: "SETTLED",
       stellarTxHash: null,
-      metadata: { cardId, slotIndex, provider: issued.provider },
+      metadata: {
+        cardId,
+        slotIndex,
+        provider: issued.provider,
+        allowedMerchants: normalizedMerchants,
+      },
+    });
+
+    return this.getDashboardSnapshot(vaultId);
+  }
+
+  public updateCardMerchants(
+    vaultId: string,
+    cardId: string,
+    allowedMerchants: string[]
+  ): DashboardSnapshot {
+    const card = this.getCardOrThrow(vaultId, cardId);
+    const cleaned = Array.from(
+      new Set(allowedMerchants.map((m) => m.trim()).filter(Boolean))
+    );
+    if (cleaned.length === 0) {
+      throw new Error("Assign at least one approved merchant or service.");
+    }
+    this.db.db
+      .prepare(
+        "UPDATE sub_cards SET allowed_merchants_json = ?, linked_service = ? WHERE id = ? AND vault_id = ?"
+      )
+      .run(JSON.stringify(cleaned), cleaned[0], cardId, vaultId);
+
+    this.recordLedger({
+      vaultId,
+      kind: "CARD_ALLOCATE",
+      title: `Updated approved merchants on ${card.label} (${cleaned.join(", ")})`,
+      amountNgn: 0,
+      tag: card.tag,
+      status: "SETTLED",
+      stellarTxHash: null,
+      metadata: { cardId, allowedMerchants: cleaned },
     });
 
     return this.getDashboardSnapshot(vaultId);
@@ -1354,13 +1492,33 @@ export class PayFairService {
       )
       .all(vaultId) as Array<Record<string, unknown>>;
 
-    return rows.map((r) => ({
+    return rows.map((r) => {
+      const linkedService = String(r.linked_service);
+      let allowedMerchants: string[] = [linkedService];
+      if (r.allowed_merchants_json) {
+        try {
+          const parsed = JSON.parse(String(r.allowed_merchants_json));
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            allowedMerchants = parsed.map(String);
+          }
+        } catch {
+          allowedMerchants = [linkedService];
+        }
+      } else {
+        const lower = linkedService.toLowerCase();
+        if (lower.includes("spotify")) allowedMerchants = ["Spotify", "Netflix"];
+        else if (lower.includes("adobe")) allowedMerchants = ["Adobe CC", "CapCut"];
+        else if (lower.includes("instagram")) allowedMerchants = ["Instagram", "X"];
+        else if (lower.includes("airtel")) allowedMerchants = ["Airtel Home Wi-Fi"];
+      }
+      return {
       id: String(r.id),
       vaultId: String(r.vault_id),
       slotIndex: Number(r.slot_index),
       label: String(r.label),
       category: String(r.category) as CardCategory,
-      linkedService: String(r.linked_service),
+      linkedService,
+      allowedMerchants,
       tag: String(r.tag),
       maskedPan: String(r.masked_pan),
       fullPseudoPan: String(r.full_pseudo_pan),
@@ -1386,12 +1544,13 @@ export class PayFairService {
           : null,
       cancellationMemo: r.cancellation_memo ? String(r.cancellation_memo) : null,
       cheaperAlternative: suggestCheaperAlternative(
-        String(r.linked_service),
+        linkedService,
         Number(r.monthly_budget_ngn)
       ),
       activity: JSON.parse(String(r.activity_json)) as ActivitySignal,
       createdAt: String(r.created_at),
-    }));
+      };
+    });
   }
 
   private listTasks(vaultId: string): AgentTask[] {

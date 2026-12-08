@@ -1,70 +1,78 @@
-# PayEven - Smart Virtual Cards, Automated Bills & Yield Treasury on Stellar
+# PayEven — Autonomous Payouts, Prepaid Virtual Cards & Multi-Chain Testnet Wallet
 
-Built for **Zura Hack: Beta Edition** (Dec 7–20, 2026) and architected for **Stellar Blockchain** hackathons.
-
-## What PayFair Does
-
-Most people lose money quietly in three ways: forgotten subscriptions keep draining their main card, budgeted cash sits idle earning nothing, and repetitive bills/payroll/group batches (like JAMB candidate lists) eat up hours of manual work.
-
-**PayFair** fixes all three in one cohesive product:
-1. **Main Vault + Up to 10 Purpose-Isolated Virtual Sub-Cards:** Isolate Spotify, X, Instagram, TikTok, Airtel WiFi, or Monthly Payroll on separate sub-cards so your main vault is never exposed.
-2. **Activity-Aware AI Subscription Guard:** Monitors connected app activity. When you stop using an app (e.g., 24 days of zero Spotify logins before renewal), PayFair alerts you, freezes that specific sub-card, and blocks upcoming charges.
-3. **Idle-Money Auto-Sweep to Stellar Yield Vault:** Whenever a sub-card is frozen or idle, PayFair sweeps that unused budget into your **Stellar Yield Vault (+14.5% APY)** and settles the sweep on **Stellar Testnet**.
-4. **Tagged Recurring & Batch Payouts (`Airtel WiFi`, `Monthly Salary`, `JAMB Batch`):** Paste a messy candidate or payroll list → PayFair's AI cleans duplicates, computes totals, executes an **atomic multi-operation Stellar batch payout**, and archives structured batch receipts.
-5. **Ask-First Mode vs. Signed Turbo Autonomous Mode + Kill Switch:** Defaults to asking permission before moving a kobo. Opting into **Turbo Mode** requires signing an explicit Autonomy Agreement whose SHA-256 hash is anchored on Stellar Testnet — revocable anytime with one tap via the **Emergency Kill Switch**.
+> **Built starting December 7, 2026.** Local repo folder: `payfair` · Public product brand: **PayEven**.
+> Installable PWA (desktop & mobile) backed by Next.js 15, TypeScript Express, SQLite + Supabase Postgres migrations, Stellar Testnet / Soroban, and CoinGecko market intelligence.
 
 ---
 
-## Monorepo Architecture
+## The Problem
+Managing recurring bills, team/crew payouts, subscriptions, and crypto test wallets across multiple platforms creates silent money leaks:
+1. **Forgotten free trials & idle subscriptions** auto-renew because everything sits on one primary card.
+2. **Manual crew payouts & bills** are error-prone and lack auditable single-approval receipts.
+3. **Sending crypto blindly** without checking live mainnet liquidity or token identity leads to costly mistakes.
 
-```text
-payfair/
-├── apps/
-│   ├── web/                    # Next.js 15 (App Router) + TypeScript + Tailwind CSS v4 + Motion + Phosphor Icons
-│   └── api/                    # Express + TypeScript + Node SQLite + Zod + Stellar SDK + AI/Storage/Issuer Providers
-├── contracts/
-│   └── payfair-vault/          # Soroban Rust smart contract (10-card cap, freeze, yield sweep, Turbo delegation & Kill Switch)
-├── packages/
-│   └── shared/                 # Shared TypeScript types, Zod schemas, currency & Stellar helpers
-└── docs/                       # Design documentation
-```
+## What PayEven Does
+- **Approval-First Crew Payouts & Bills (Stellar Testnet / Soroban):** Preview a recurring bill or multi-recipient crew payout, approve it once (or enable signed Turbo Guardrails with an instant Kill Switch), and settle on **Stellar Testnet** with verifiable **Stellar Expert** transaction links and printable/JSON receipts.
+- **Prepaid Virtual Debit Cards (Sandbox):** Up to 10 merchant-locked prepaid cards (`Entertainment`, `Editing`, `Rent & Utilities`, `Food`, `Social`) with monthly caps, 14-day idle detection, and one-tap freeze + sweep.
+- **Bob AI Treasury Assistant:** One conversational assistant (OpenAI / Gemini adapter + deterministic local fallback) that drafts bills, audits idle plans, checks coverage, and respects per-account isolation.
+- **Multi-Chain Testnet Wallet + CoinGecko Pre-Send Intelligence *(Dedicated module built Dec 8, 2026)*:**
+  - Generates isolated on-device/vault Testnet addresses for **Stellar Testnet**, **Solana Devnet** (real Ed25519 Base58), **Ethereum Sepolia**, **Base Sepolia**, **Polygon Amoy**, **TON Testnet**, and **Sui Testnet**.
+  - Live public Testnet RPC balance sync (`POST /api/vault/:vaultId/wallets/sync`) + on-chain Testnet faucets (Stellar Friendbot, Solana Devnet `requestAirdrop`, Sui Testnet gas faucet).
+  - **Pre-Send Token Check powered by [CoinGecko](https://www.coingecko.com):** Before sending any token (including long-tail Solana SPL mint addresses, `SOL`, `JUP`, `BONK`, `WIF`, `XLM`), PayEven queries CoinGecko for live mainnet USD price, 24h change, and liquidity — strictly separated from valueless Testnet balances.
+- **Account Security & Privacy:** Per-user vault ownership isolation (`401`/`403`), mandatory 4-digit App PIN (`423 Locked` server enforcement + auto-verify on 4th digit + configurable idle lock), WebAuthn Passkey enrollment, PBKDF2 + AES-256-GCM encrypted wallet backup, and PKCE Google OAuth via Supabase.
 
 ---
 
-## Live Working Systems vs. Pseudo / Sandbox Layers (Transparency)
+## Honest Disclosure: Live On-Chain vs Simulated Features
 
-| Layer | Status | Details |
+| Feature | Status | Details |
 |---|---|---|
-| **Stellar Testnet Vault & Friendbot** | **100% Live** | Real Testnet keypairs funded via official Friendbot + Freighter wallet connect |
-| **Atomic Batch Payouts & Yield Sweeps** | **100% Live** | Real `@stellar/stellar-sdk` Testnet transactions verifiable on Stellar Expert |
-| **Signed Turbo Agreement & Kill Switch** | **100% Live** | SHA-256 agreement hash anchored/revoked via Stellar `ManageData` operations |
-| **Soroban Policy Vault Contract** | **Included (Rust/WASM)** | Complete contract + unit tests in `contracts/payfair-vault/` ready for `stellar contract deploy` |
-| **10-Card Policy Engine & AI Scanner** | **100% Live** | Hard 10-card limit, freeze/decline charge simulator, AI reasoning & batch list parser |
-| **Virtual Visa/Mastercard Issuing** | **Pseudo / Sandbox Adapter** | Luhn-valid pseudo cards behind `CardIssuerProvider` — structured to swap in Sudo Africa / Maplerad / Stripe Issuing post-KYB |
-| **Mobile App Screen-Time Telemetry** | **Interactive Simulator** | Interactive Connected App Activity sliders + webhook-ready API so judges can trigger inactivity live |
-| **Media & Receipt Storage** | **Pluggable Adapter** | Supports **Cloudinary**, **Cloudflare R2**, and zero-config local storage |
+| **Stellar Testnet Wallet & Friendbot** | **Live On-Chain** | Real `@stellar/stellar-sdk` Ed25519 keypairs, Horizon Testnet RPC, and `friendbot.stellar.org` funding. |
+| **Stellar Testnet Payouts & Receipts** | **Live On-Chain** | Submits real Testnet transactions and generates matching receipts with Stellar Expert links. |
+| **Solana Devnet / Sui Testnet Faucets & 7-Chain RPC Sync** | **Live On-Chain (with fallback)** | Calls `api.devnet.solana.com` (`requestAirdrop` / `getBalance`), `faucet.testnet.sui.io`, and public EVM/TON Testnet RPCs; falls back cleanly to clearly labeled sandbox credits when public faucets rate-limit. |
+| **CoinGecko Pre-Send Token Intelligence** | **Live Mainnet Market Data** | Queries CoinGecko v3 API (`simple/price`, `simple/token_price/solana`, `search`). Kept strictly separate from valueless Testnet balances. Market data by [CoinGecko](https://www.coingecko.com). |
+| **Prepaid Virtual Cards & 14.5% APY Yield** | **Simulated / Sandbox** | Card issuance, merchant charges, and 14.5% APY yield projections are sandbox simulations; **not** live bank payouts or real mainnet yield. |
+| **Smart Contracts (`contracts/`)** | **Testnet Vaults** | Rust/Soroban (`contracts/payfair-vault`), Solidity EVM (`contracts/evm/PayEvenVault.sol`), Sui Move (`contracts/sui`), Solana Anchor (`contracts/solana`), TON Tact (`contracts/ton`). |
 
 ---
 
-## Quick Start (Zero External Keys Required)
+## Quick Start (Local Development)
 
+### Prerequisites
+- Node.js 20+ and npm 10+
+
+### 1. Install & Configure
 ```bash
 npm install
+cp .env.example apps/api/.env
+```
+Optional keys in `apps/api/.env` (the app runs locally even without them):
+- `OPENAI_API_KEY` or `GEMINI_API_KEY` — live conversational Bob
+- `COINGECKO_API_KEY` or `COINGECKO_PRO_API_KEY` — higher-rate CoinGecko market data
+- `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` — Postgres migrations (`supabase/migrations/0001_payeven_core.sql`) & Google OAuth
+
+### 2. Build & Run
+```bash
 npm run build -w @payfair/shared
-npm run dev
+npm run build -w @payfair/api
+npm run build -w @payfair/web
+
+# Terminal 1 — API (http://localhost:4000)
+npm run start -w @payfair/api
+
+# Terminal 2 — Web PWA (http://localhost:3000)
+npm run start -w @payfair/web
 ```
 
-- **Frontend:** `http://localhost:3000`
-- **Backend API:** `http://localhost:4000/api/health`
-- **Tests:** `npm test`
-
-Copy `.env.example` to `.env` if you want to plug in `GEMINI_API_KEY`, `CLOUDINARY_*`, or Cloudflare `R2_*` credentials.
+### 3. Typecheck & Tests
+```bash
+npm run typecheck
+npm test
+```
 
 ---
 
-## Open-Source Libraries, APIs & Tools Credited (Zura Hack Rule 03)
-
-- **Frontend:** Next.js 15, React 19, Tailwind CSS v4, Motion (`motion/react`), Phosphor Icons (`@phosphor-icons/react`), `@stellar/freighter-api`
-- **Backend:** Express, TypeScript, Zod, Node.js built-in SQLite (`node:sqlite`), `@stellar/stellar-sdk`
-- **Blockchain:** Stellar Testnet Horizon API, Stellar Friendbot, Stellar Soroban SDK (`soroban-sdk`)
-- **AI Assistance:** Built with AI-assisted development and Gemini API integration support
+## Attribution
+- **Market Data:** Live mainnet token prices, 24h changes, and liquidity metrics are powered by **[CoinGecko](https://www.coingecko.com)**.
+- **Blockchain Tooling:** Built with `@stellar/stellar-sdk`, Stellar Horizon Testnet, Soroban, and public Testnet RPCs.
+- **AI Assistance:** Built with AI-assisted engineering and reviewed/tested end-to-end locally.
