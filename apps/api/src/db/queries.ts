@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { readFileSync } from "node:fs";
 import type { SQLInputValue } from "node:sqlite";
 import pg from "pg";
 import type { DatabaseSync } from "node:sqlite";
@@ -64,9 +65,12 @@ export async function connectPostgres(connectionString: string, schemaSql: strin
   for (const name of ["sslmode", "sslcert", "sslkey", "sslrootcert", "uselibpqcompat", "ssl"]) {
     if (url.searchParams.has(name)) throw new Error("Remove SSL overrides from the PayEven database URL.");
   }
+  const supabase = url.hostname.endsWith(".pooler.supabase.com") || url.hostname.endsWith(".supabase.co");
+  // Trust Supabase's published database CA and retain hostname verification.
+  const ca = supabase ? readFileSync(new URL("../../certs/supabase-prod-ca-2021.crt", import.meta.url), "utf8") : undefined;
   const pool = new pg.Pool({
     connectionString,
-    ...(local ? {} : { ssl: { rejectUnauthorized: true } }),
+    ...(local ? {} : { ssl: { rejectUnauthorized: true, ca } }),
     max: 4,
     connectionTimeoutMillis: 10_000,
     types: {
