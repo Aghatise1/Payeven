@@ -18,6 +18,11 @@ import { z } from "zod";
 import { MAX_BOB_MESSAGE_LENGTH } from "@payfair/shared";
 import { buildBobReplyAsync } from "../services/bobChat.js";
 import { lookupCoinGeckoToken } from "../services/coingeckoService.js";
+import {
+  getEmailProviderStatus,
+  sendSecurityAlertEmail,
+  sendWelcomeEmail,
+} from "../services/emailService.js";
 import type { AuthRepository } from "../services/authService.js";
 import type { MultiWalletService } from "../services/multiWalletService.js";
 import type { PayFairService } from "../services/payfairService.js";
@@ -108,7 +113,31 @@ export function createPayFairRouter(
       asyncHandler(async (req, res) => {
         const input = SignUpSchema.parse(req.body);
         const session = await auth.signUp(input);
+        void sendWelcomeEmail(input.email, input.name).catch(() => {});
         res.status(201).json(session);
+      })
+    );
+
+    router.get("/email/status", (_req, res) => {
+      res.json(getEmailProviderStatus());
+    });
+
+    router.post(
+      "/email/test",
+      asyncHandler(async (req, res) => {
+        const token = extractBearerToken(req);
+        const user = auth.getSessionUser(token);
+        if (!user) {
+          res.status(401).json({ error: "Sign in first." });
+          return;
+        }
+        const result = await sendSecurityAlertEmail(
+          user.email,
+          user.name,
+          "PayEven Email Verification",
+          "Your PayEven transactional email notifications (welcome emails, price trigger alerts, and security alerts) are active."
+        );
+        res.json(result);
       })
     );
 
