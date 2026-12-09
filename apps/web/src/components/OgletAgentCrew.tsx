@@ -39,66 +39,25 @@ function renderMouthAndBrows(mood: BobMood, isCyclops: boolean) {
       </>
     );
   }
-  if (mood === "concerned") {
-    return (
-      <>
-        {!isCyclops ? (
-          <>
-            <path d="M-13 -12 L-5 -10" stroke="#141218" strokeWidth="2" strokeLinecap="round" />
-            <path d="M13 -12 L5 -10" stroke="#141218" strokeWidth="2" strokeLinecap="round" />
-          </>
-        ) : (
-          <path d="M-6 -14 Q0 -11 6 -14" fill="none" stroke="#141218" strokeWidth="2" strokeLinecap="round" />
-        )}
-        <path
-          d={isCyclops ? "M-5 13 Q0 9 5 13" : "M-6 11 Q0 6 6 11"}
-          fill="none"
-          stroke="#141218"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-        />
-      </>
-    );
-  }
   if (mood === "thinking") {
     return (
-      <>
-        {!isCyclops ? (
-          <>
-            <path d="M-12 -12 L-4 -12" stroke="#141218" strokeWidth="1.9" strokeLinecap="round" />
-            <path d="M4 -14 Q8 -16 13 -13" fill="none" stroke="#141218" strokeWidth="1.9" strokeLinecap="round" />
-          </>
-        ) : (
-          <path d="M-5 -14 Q0 -17 5 -14" fill="none" stroke="#141218" strokeWidth="1.9" strokeLinecap="round" />
-        )}
-        <circle
-          cx="1"
-          cy={isCyclops ? 12 : 9}
-          r="2.4"
-          fill="none"
-          stroke="#141218"
-          strokeWidth="2"
-        />
-      </>
-    );
-  }
-  if (mood === "listening") {
-    return (
-      <path
-        d={isCyclops ? "M-4 11 Q0 13 4 11" : "M-4 8 Q0 10.5 4 8"}
+      <circle
+        cx="0"
+        cy={isCyclops ? 12 : 9.5}
+        r="2.4"
         fill="none"
         stroke="#141218"
         strokeWidth="2.1"
-        strokeLinecap="round"
       />
     );
   }
+  // Neutral, listening, or any other state: always a warm, friendly smile (never frowning/angry)
   return (
     <path
-      d={isCyclops ? "M-4 11 Q0 14 4 11" : "M-5 7.5 Q0 11.5 6 7.5"}
+      d={isCyclops ? "M-5.5 9.5 Q0 15 5.5 9.5" : "M-6.5 6.5 Q0 13 6.5 6.5"}
       fill="none"
       stroke="#141218"
-      strokeWidth="2.2"
+      strokeWidth="2.3"
       strokeLinecap="round"
     />
   );

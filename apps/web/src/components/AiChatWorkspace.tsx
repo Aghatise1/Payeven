@@ -370,13 +370,10 @@ export function AiChatWorkspace({
 
 
   function inferMoodFromText(text: string): BobMood {
-    if (/shortfall|risk|idle|expiring|frozen|unavailable|error|warning|insufficient|overdue|missing|cancel/i.test(text)) {
-      return "concerned";
-    }
-    if (/saved|covered|today is|settled|healthy|welcome|draft|created|approved|earned|active|ready/i.test(text)) {
+    if (/saved|covered|today is|settled|healthy|welcome|draft|created|approved|earned|active|ready|hi|hello/i.test(text)) {
       return "happy";
     }
-    return "neutral";
+    return "happy";
   }
 
   function updateLookAtComposer(charCount: number) {
@@ -393,15 +390,9 @@ export function AiChatWorkspace({
   const latestAgentMessage = [...messages].reverse().find((m) => m.role === "agent");
   const bobMood: BobMood = thinking
     ? "thinking"
-    : chatError
-      ? "concerned"
-      : composerFocused
-        ? input.trim().length > 0
-          ? "happy"
-          : "listening"
-        : latestAgentMessage
-          ? inferMoodFromText(latestAgentMessage.text)
-          : "neutral";
+    : latestAgentMessage
+      ? inferMoodFromText(latestAgentMessage.text)
+      : "happy";
 
   const activeKindMeta =
     BOB_KINDS.find((k) => k.id === selectedAgent) ?? BOB_KINDS[0];
