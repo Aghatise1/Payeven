@@ -1,26 +1,25 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Outfit } from "next/font/google";
-import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
-import { CookieBanner, FloatingUtilities } from "@/components/SiteUtilities";
+import { RouteUtilities } from "@/components/RouteUtilities";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
   subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700"],
+  preload: false,
 });
 
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
-  weight: ["400", "500", "600"],
+  preload: false,
 });
 
 const outfitFont = Outfit({
   variable: "--font-outfit",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  preload: false,
 });
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://payeven.app").replace(/\/+$/, "");
@@ -104,7 +103,7 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} ${outfitFont.variable}`}
       suppressHydrationWarning
     >
-      <body className="min-h-screen bg-[var(--pe-bg)] font-sans text-[var(--pe-ink)] antialiased">
+      <body className="min-h-screen bg-[var(--pe-bg)] text-[var(--pe-ink)] antialiased">
         <ThemeProvider>
           <a
             href="#main-content"
@@ -114,9 +113,7 @@ export default function RootLayout({
           </a>
           <div id="scroll-sentinel" aria-hidden="true" className="h-px w-full" />
           {children}
-          <CookieBanner />
-          <FloatingUtilities />
-          <PwaInstallPrompt />
+          <RouteUtilities />
         </ThemeProvider>
       </body>
     </html>

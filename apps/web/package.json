@@ -12,7 +12,6 @@
     "@payfair/shared": "*",
     "@phosphor-icons/react": "^2.1.7",
     "@stellar/freighter-api": "^3.0.0",
-    "gsap": "^3.15.1",
     "lucide-react": "^1.88.0",
     "motion": "^12.4.7",
     "next": "^15.2.0",

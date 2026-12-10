@@ -1,5 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -45,11 +47,7 @@ import {
 } from "@payfair/shared";
 import { payfairApi } from "@/lib/api";
 import { connectFreighterExtension } from "@/lib/freighter";
-import { AgentsStudio } from "./AgentsStudio";
-import { AiChatWorkspace } from "./AiChatWorkspace";
 import { AiGlowPillButton } from "./AiGlowPillButton";
-import { AlertsInbox } from "./AlertsInbox";
-import { BudgetPrioritiesPanel } from "./BudgetPrioritiesPanel";
 import { CancellationMemoModal } from "./CancellationMemoModal";
 import {
   CardFlowerDeck,
@@ -62,14 +60,20 @@ import { PayEvenMark } from "./Navbar";
 import { OgletFace, type OgletAgentId } from "./OgletAgentCrew";
 import { OgletMiniBuddy } from "./OgletMiniBuddy";
 import { OverviewDashboard } from "./OverviewDashboard";
-import { ProfileSettingsPanel } from "./ProfileSettingsPanel";
 import { ReceiptModal } from "./ReceiptModal";
 import { SearchModal, type SearchItem } from "./SiteUtilities";
-import { TaskStudio } from "./TaskStudio";
 import { useTheme } from "./ThemeProvider";
 import { TurboAgreementModal } from "./TurboAgreementModal";
-import { WalletHub } from "./WalletHub";
 import { WelcomeTutorialModal } from "./WelcomeTutorialModal";
+
+const renderTabLoading = () => <p className="py-8 text-sm text-[var(--pe-muted)]" role="status">Loading…</p>;
+const AgentsStudio = dynamic(() => import("./AgentsStudio").then(module => module.AgentsStudio), { loading: renderTabLoading });
+const AiChatWorkspace = dynamic(() => import("./AiChatWorkspace").then(module => module.AiChatWorkspace), { loading: renderTabLoading });
+const AlertsInbox = dynamic(() => import("./AlertsInbox").then(module => module.AlertsInbox), { loading: renderTabLoading });
+const BudgetPrioritiesPanel = dynamic(() => import("./BudgetPrioritiesPanel").then(module => module.BudgetPrioritiesPanel), { loading: renderTabLoading });
+const ProfileSettingsPanel = dynamic(() => import("./ProfileSettingsPanel").then(module => module.ProfileSettingsPanel), { loading: renderTabLoading });
+const TaskStudio = dynamic(() => import("./TaskStudio").then(module => module.TaskStudio), { loading: renderTabLoading });
+const WalletHub = dynamic(() => import("./WalletHub").then(module => module.WalletHub), { loading: renderTabLoading });
 
 type TabId =
   | "dashboard"
