@@ -37,13 +37,15 @@ function review(vaultId: string, draft: BobWalletDraft): BobChatReply {
 export async function bobWalletReply(vaultId: string, message: string, selection?: string): Promise<BobChatReply | null> {
   const reply = (text: string): BobChatReply => ({ text, actions: [] });
   if (selection) {
-    const pending = readWalletApproval<{ type: string; contract: string; coinId: string }>(vaultId, selection);
+    const pending = readWalletApproval<{ type: string; contract: string; coinId?: string; coinName?: string }>(vaultId, selection);
     if (pending?.details.type !== "selection") return reply("That quote expired. Paste the contract again to refresh it.");
     const amount = message.trim().match(/^\$?(\d+(?:\.\d{1,2})?)\s*(?:USD|dollars?)?$/i);
     const amountUsd = Number(amount?.[1]);
     if (!(amountUsd >= 0.01 && amountUsd <= 10_000)) return reply("Enter an amount in USD between $0.01 and $10,000, such as 10.");
     const intel = await lookupCoinGeckoToken(pending.details.contract);
-    if (!intel.priceUsd || intel.id !== pending.details.coinId) return reply("CoinGecko couldn’t refresh this quote. Try again shortly.");
+    if (!intel.priceUsd || (pending.details.coinId && intel.id !== pending.details.coinId)) {
+      return reply("CoinGecko couldn’t load the price" + (pending.details.coinName ? " for " + pending.details.coinName : "") + ". Try again shortly.");
+    }
     return review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network,
       contract: /^[a-z0-9-]{2,24}$/i.test(pending.details.contract) ? "" : pending.details.contract, amountUsd, units: amountUsd / intel.priceUsd });
   }
@@ -66,19 +68,33 @@ export async function bobWalletReply(vaultId: string, message: string, selection
     return review(vaultId, { kind: "send", network: chainMatches[0], recipients: addresses, amountUsd });
   }
 
-  const namedBuy = message.trim().match(/^(?:(?:can|could|would) you (?:help me )?|(?:help me|please) )?buy (?:(?:\$(\d+(?:\.\d{1,2})?)\s+(?:worth\s+)?(?:of\s+)?)?)(bitcoin|btc|ethereum|eth|solana|sol|stellar|xlm|polygon|pol|usdc|bonk)[?.! ]*$/i);
-  if (namedBuy) {
-    const intel = await lookupCoinGeckoToken(namedBuy[2]);
-    if (!intel.priceUsd) return reply("CoinGecko couldn’t load a price for " + intel.name + " right now. Try again shortly.");
-    const amountUsd = Number(namedBuy[1]);
-    if (amountUsd >= 0.01 && amountUsd <= 10_000) {
+  const named = parseCoinIntent(message);
+  if (named) {
+    const { asset, intent, amountUsd } = named;
+    if (intent === "clarify") return reply("Are you looking to buy " + asset.name + ", sell it, or check its market price?");
+    if (intent === "sell") return reply("You’re asking about selling " + asset.name + ". I can look up its market price. Sell orders aren’t available in this chat.");
+    if (intent === "research") {
+      const intel = await lookupCoinGeckoToken(asset.symbol);
+      if (!intel.priceUsd) {
+        return reply("You’re asking about the timing for " + asset.name + ". CoinGecko pricing is unavailable right now, so I can’t assess the current trend.");
+      }
+      const price = intel.priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 });
+      const change = intel.change24hPct;
+      const context = change === null ? "CoinGecko didn’t return a 24-hour change."
+        : "It’s " + (change > 0 ? "up " : change < 0 ? "down " : "unchanged at ") + Math.abs(change).toFixed(2) + "% over 24 hours.";
+      return reply(asset.name + " is at USD $" + price + ". " + context +
+        "\nA one-day move alone is too short to judge an entry. Consider the longer-term trend, fees, and how much downside you can tolerate.\nMarket data by CoinGecko.");
+    }
+    if (amountUsd !== null) {
+      const intel = await lookupCoinGeckoToken(asset.symbol);
+      if (!intel.priceUsd) return reply("I understood that you want to buy " + asset.name + " for $" + amountUsd.toFixed(2) + ". CoinGecko pricing is unavailable, so I couldn’t prepare a quote. Try again shortly.");
       return review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network,
         contract: "", amountUsd, units: amountUsd / intel.priceUsd });
     }
     return {
-      text: intel.name + " (" + intel.symbol + ") · Market data by CoinGecko\nWould you like to buy it?",
-      actions: [{ kind: "buy_coin", label: "Buy " + intel.symbol, contract: "",
-        token: seal(vaultId, { type: "selection", contract: namedBuy[2], coinId: intel.id }) }],
+      text: "Would you like to buy " + asset.name + " (" + asset.symbol + ")?",
+      actions: [{ kind: "buy_coin", label: "Buy " + asset.symbol, contract: "",
+        token: seal(vaultId, { type: "selection", contract: asset.symbol, coinName: asset.name }) }],
     };
   }
 
@@ -99,4 +115,36 @@ export async function bobWalletReply(vaultId: string, message: string, selection
     actions: [{ kind: "buy_coin", label: "Buy " + intel.symbol, contract,
       token: seal(vaultId, { type: "selection", contract, coinId: intel.id }) }],
   };
+}
+
+const coinAliases = [
+  ["bitcoin|btc", "Bitcoin", "BTC"], ["ethereum|eth", "Ethereum", "ETH"],
+  ["solana|sol", "Solana", "SOL"], ["stellar|xlm", "Stellar", "XLM"],
+  ["polygon|pol", "Polygon", "POL"], ["usdc", "USD Coin", "USDC"],
+  ["bonk", "Bonk", "BONK"], ["toncoin|ton", "Toncoin", "TON"], ["sui", "Sui", "SUI"],
+] as const;
+
+function parseCoinIntent(message: string) {
+  const clauses = message.split(/[!?;\n]+|\.(?=\s|$)/);
+  for (const clause of clauses) {
+    const buy = /\b(?:buy(?:ing)?|purchase(?:d|s)?|purchasing)\b/i.test(clause);
+    const sell = /\b(?:sell(?:ing)?|sold)\b/i.test(clause);
+    if (!buy && !sell) continue;
+    const coins = coinAliases.filter(([aliases]) => new RegExp("\\b(?:" + aliases + ")\\b", "i").test(clause));
+    if (coins.length !== 1) continue;
+    const [, name, symbol] = coins[0];
+    const asset = { name, symbol };
+    const research = /\b(?:should|worth|good time|bad time|wise|opinion|advise|recommend|right time|when (?:can|to|would)|what (?:do you think|if|happens|is)|why|how (?:can|to|do|does)|pros and cons|thinking about|considering)\b/i.test(clause);
+    if (research) return { asset, intent: "research", amountUsd: null } as const;
+    if (/\b(?:when|once|if)\b.+\b(?:hits|reaches|drops|rises|falls|goes)\b/i.test(clause)) continue;
+    if (/\b(?:don['’]t|do not|not|never|avoid|without|cancel|stop|did|yesterday|purchased|sold)\b/i.test(clause) ||
+        /\b(?:you said|they said|article|example|he wants|she wants|they want)\b/i.test(clause)) continue;
+    if (buy && sell) return { asset, intent: "clarify", amountUsd: null } as const;
+    if (sell) return { asset, intent: "sell", amountUsd: null } as const;
+    const amounts = clause.match(new RegExp(USD_AMOUNT.source, "gi")) ?? [];
+    const amount = amounts.length === 1 ? amounts[0].match(USD_AMOUNT) : null;
+    const dollars = Number(amount?.[1] || amount?.[2]);
+    return { asset, intent: "buy", amountUsd: dollars >= 0.01 && dollars <= 10_000 ? dollars : null } as const;
+  }
+  return null;
 }
