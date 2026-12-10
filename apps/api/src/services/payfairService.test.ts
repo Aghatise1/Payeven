@@ -447,6 +447,30 @@ describe("PayFairService core treasury engine", () => {
     assert.match(buildBobReply("What is my vault balance?", snapshot).text, /your vault holds/i);
   });
 
+  it("offers an introduction, an airtime preview and an editable bill review", async () => {
+    const service = createTestService();
+    const snapshot = await service.createDemoVault("Bob Action Test");
+    const intro = await buildBobReplyAsync("What’s your name and what can you help me with?", snapshot);
+    assert.match(intro.text, /I’m Bob/);
+    assert.ok(intro.actions.some((action) => action.kind === "cards"));
+    const airtime = await buildBobReplyAsync("Can you pay for airtime?", snapshot);
+    assert.match(airtime.text, /won’t send real airtime/);
+    assert.deepEqual(airtime.actions, [{ label: "Preview airtime", kind: "airtime" }]);
+    assert.equal(airtime.draft, undefined);
+    const before = snapshot.tasks.length;
+    const draft = await buildBobReplyAsync("Schedule a monthly bill of ₦25,000 for Airtel Home Wi-Fi", snapshot);
+    assert.deepEqual(draft.actions, [{
+      label: "Review bill draft", kind: "review_bill",
+      bill: { title: "Airtel Home Wi-Fi", amountNgn: "25000", schedule: null },
+    }]);
+    const dated = await buildBobReplyAsync("Schedule a monthly bill of ₦25,000 for Airtel Home Wi-Fi on the 28th", snapshot);
+    assert.deepEqual(dated.actions, [{
+      label: "Review bill draft", kind: "review_bill",
+      bill: { title: "Airtel Home Wi-Fi", amountNgn: "25000", schedule: "MONTHLY_28TH" },
+    }]);
+    assert.equal((await service.getDashboardSnapshot(snapshot.vault.id)).tasks.length, before);
+  });
+
   it("routes ordinary questions to the model without attaching account data", async (t) => {
     const service = createTestService();
     const snapshot = await service.createDemoVault("Private Test Name");

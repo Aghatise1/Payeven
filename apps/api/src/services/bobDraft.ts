@@ -1,5 +1,5 @@
 import { StrKey } from "@stellar/stellar-sdk";
-import type { BobChatReply } from "@payfair/shared";
+import { formatNgn, type BobChatReply, type TaskSchedule } from "@payfair/shared";
 
 // Only recognise explicit amounts. Keep decimal strings intact for later review.
 function explicitAmount(line: string, asset: "NGN" | "XLM" | "USDC"): string | null {
@@ -16,6 +16,41 @@ function explicitAmount(line: string, asset: "NGN" | "XLM" | "USDC"): string | n
 }
 
 export function draftBobRequest(prompt: string): BobChatReply | null {
+  const message = prompt.trim().replace(/’/g, "'");
+  const introduction = /\b(?:what(?:'s| is) your name|who are you|introduce yourself|what can (?:you|u) (?:do|help me with))\b/i;
+  if (introduction.test(message)) {
+    return {
+      text: "I’m Bob, your PayEven assistant. I help you review subscriptions, draft dedicated prepaid cards, and prepare bills and payouts for your review. I can also open the airtime preview and look up crypto prices.",
+      actions: [{ label: "Open Cards", kind: "cards" }, { label: "Open Bills", kind: "bills" }, { label: "Preview airtime", kind: "airtime" }],
+    };
+  }
+
+  const billRequest = /\b(?:schedule|add|set up|draft|create|save|remind)\b/i.test(message)
+    && /\b(?:bills?|monthly|recurring|weekly|every month|each month|every week)\b/i.test(message);
+  if (billRequest && /\b(?:bills?|wi[ -]?fi|rent|internet|electricity)\b/i.test(message)) {
+    const name = message.match(/\b(?:for|named|called)\s+(.+)$/i)?.[1] ?? "";
+    const title = name.split(/\s+(?:on (?:the )?(?:1st|28th|first|twenty-eighth|\d)|every (?:month|week)|each (?:month|week)|with (?:an? |a )?(?:amount|budget)|(?:of |at )?₦)/i)[0]
+      .replace(/^["“]|["”?.!]+$/g, "").trim().slice(0, 80);
+    const amountNgn = explicitAmount(message, "NGN");
+    const first = /\b(?:1st|first|on (?:the )?1)\b/i.test(message);
+    const last = /\b(?:28th|twenty-eighth|on (?:the )?28)\b/i.test(message);
+    const weekly = /\b(?:weekly|every week|each week)\b/i.test(message);
+    const schedule: TaskSchedule | null = weekly ? "WEEKLY" : first === last ? null : first ? "MONTHLY_1ST" : "MONTHLY_28TH";
+    const due = schedule === "WEEKLY" ? "weekly" : schedule === "MONTHLY_1ST" ? "on the 1st of each month" : schedule === "MONTHLY_28TH" ? "on the 28th of each month" : null;
+    const frequency = due ? " Due " + due + "." : " Choose a due schedule when you review it.";
+    return {
+      text: "I’ve prepared a bill draft" + (title ? " for " + title : "") + (amountNgn ? " at " + formatNgn(Number(amountNgn)) : "") + "." + frequency + " Add the recipient details and save it in Bills. No payment has been sent.",
+      actions: [{ label: "Review bill draft", kind: "review_bill", bill: { title, amountNgn, schedule } }],
+    };
+  }
+
+  if (/\bairtime\b/i.test(message)) {
+    return {
+      text: "You can preview an airtime top-up in PayEven. Enter the phone number, network, and amount to see how it works. This preview won’t send real airtime or charge you.",
+      actions: [{ label: "Preview airtime", kind: "airtime" }],
+    };
+  }
+
   if (/\b(?:create|issue|make|open|set up)\b[^\n]{0,80}\b(?:virtual |credit |dedicated )?card\b/i.test(prompt)) {
     const label = prompt.match(/\bcard\s+(?:for|named|called)\s+["“]([^"”\n]{1,60})["”]/i)?.[1] ?? null;
     const budgetNgn = explicitAmount(prompt, "NGN");
