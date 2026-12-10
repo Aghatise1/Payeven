@@ -100,6 +100,26 @@ function createTestService() {
 }
 
 describe("PayFairService core treasury engine", () => {
+  it("recognizes conversational buy requests, market research, and conflicting trade verbs", async (t) => {
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ bitcoin: { usd: 47000, usd_24h_change: -4.25 } }));
+    for (const message of ["I want to buy BTC", "I would like to buy some Bitcoin", "Can I buy some Bitcoin?",
+      "Bitcoin is the coin I'd like to buy today"]) {
+      const result = await bobWalletReply("demo", message);
+      assert.match(result?.text ?? "", /buy Bitcoin/i);
+      assert.equal(result?.actions[0]?.kind, "buy_coin");
+    }
+    const research = await bobWalletReply("demo", "Is it a good time to buy Bitcoin?");
+    assert.match(research?.text ?? "", /down 4.25%/);
+    assert.deepEqual(research?.actions, []);
+    const ambiguous = await bobWalletReply("demo", "I might buy or sell Bitcoin");
+    assert.match(ambiguous?.text ?? "", /buy Bitcoin, sell it/);
+    assert.deepEqual(ambiguous?.actions, []);
+    const decline = await bobWalletReply("demo", "I don't want to buy Bitcoin");
+    assert.match(decline?.text ?? "", /leave Bitcoin alone/);
+    assert.deepEqual(decline?.actions, []);
+  });
+
   it("fetches CoinGecko market data and requires a vault-bound approval for a wallet debit", async (t) => {
     t.mock.method(globalThis, "fetch", async (url: string) => {
       if (url.includes("/simple/price?ids=bitcoin")) {

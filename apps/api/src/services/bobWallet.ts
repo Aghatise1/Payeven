@@ -71,6 +71,7 @@ export async function bobWalletReply(vaultId: string, message: string, selection
   const named = parseCoinIntent(message);
   if (named) {
     const { asset, intent, amountUsd } = named;
+    if (intent === "declined") return reply("Understood. I’ll leave " + asset.name + " alone.");
     if (intent === "clarify") return reply("Are you looking to buy " + asset.name + ", sell it, or check its market price?");
     if (intent === "sell") return reply("You’re asking about selling " + asset.name + ". I can look up its market price. Sell orders aren’t available in this chat.");
     if (intent === "research") {
@@ -137,8 +138,8 @@ function parseCoinIntent(message: string) {
     const research = /\b(?:should|worth|good time|bad time|wise|opinion|advise|recommend|right time|when (?:can|to|would)|what (?:do you think|if|happens|is)|why|how (?:can|to|do|does)|pros and cons|thinking about|considering)\b/i.test(clause);
     if (research) return { asset, intent: "research", amountUsd: null } as const;
     if (/\b(?:when|once|if)\b.+\b(?:hits|reaches|drops|rises|falls|goes)\b/i.test(clause)) continue;
-    if (/\b(?:don['’]t|do not|not|never|avoid|without|cancel|stop|did|yesterday|purchased|sold)\b/i.test(clause) ||
-        /\b(?:you said|they said|article|example|he wants|she wants|they want)\b/i.test(clause)) continue;
+    if (/\b(?:don['’]t|do not|not|never|avoid|without|cancel|stop)\b/i.test(clause)) return { asset, intent: "declined", amountUsd: null } as const;
+    if (/\b(?:did|yesterday|purchased|sold|you said|they said|article|example|he wants|she wants|they want)\b/i.test(clause)) continue;
     if (buy && sell) return { asset, intent: "clarify", amountUsd: null } as const;
     if (sell) return { asset, intent: "sell", amountUsd: null } as const;
     const amounts = clause.match(new RegExp(USD_AMOUNT.source, "gi")) ?? [];
