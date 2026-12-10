@@ -21,7 +21,36 @@ function resolveApiBase(): string {
   return "http://localhost:4000";
 }
 
-const API_BASE = "http://localhost:4000";
+const WAKE_TIMEOUT_MS = 75_000;
+const HEALTH_FRESH_MS = 2 * 60_000;
+let healthyUntil = 0;
+let pendingHealth: Promise<void> | undefined;
+
+async function awaitHostedApi(base: string): Promise<void> {
+  if (typeof window === "undefined" || !new URL(base, window.location.href).hostname.endsWith(".onrender.com")) return;
+  if (Date.now() < healthyUntil) return;
+  pendingHealth ??= (async () => {
+    const deadline = Date.now() + WAKE_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      try {
+        const health = await fetch(`${base}/api/health`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(Math.min(12_000, Math.max(1, deadline - Date.now()))),
+        });
+        if (health.ok && (await health.json())?.ok === true) {
+          healthyUntil = Date.now() + HEALTH_FRESH_MS;
+          return;
+        }
+      } catch {
+        // Render's startup page and responses during spin-up may not have CORS headers.
+      }
+      const pause = Math.min(2_000, deadline - Date.now());
+      if (pause > 0) await new Promise<void>((resolve) => setTimeout(resolve, pause));
+    }
+    throw new Error("PayEven’s server is taking longer than expected to start. Please try again shortly.");
+  })().finally(() => { pendingHealth = undefined; });
+  await pendingHealth;
+}
 
 const TOKEN_KEY = "payeven_session_token";
 
@@ -47,6 +76,9 @@ export function saveAuthToken(token: string | null): void {
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getSavedAuthToken();
   const base = resolveApiBase();
+  init?.signal?.throwIfAborted();
+  await awaitHostedApi(base);
+  init?.signal?.throwIfAborted();
   const res = await fetch(`${base}${path}`, {
     ...init,
     headers: {
@@ -70,7 +102,13 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const payfairApi = {
-  baseUrl: API_BASE,
+  get baseUrl() { return resolveApiBase(); },
+
+  verifyUtility(serviceId: string, billersCode: string, signal?: AbortSignal) {
+    return apiFetch<{ customerName?: string; currentPlan?: string; source?: string }>("/api/utilities/verify", {
+      method: "POST", body: JSON.stringify({ serviceId, billersCode }), signal,
+    });
+  },
 
   chatWithBob(
     vaultId: string,

@@ -13,9 +13,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { formatNgn } from "@payfair/shared";
-
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:4000";
+import { payfairApi } from "@/lib/api";
 
 type CategoryId = "airtime" | "data" | "tv" | "electricity" | "education";
 type TelcoId = "mtn" | "airtel" | "glo" | "9mobile";
@@ -252,21 +250,12 @@ export function UtilitiesPanel() {
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     setVerifying(true);
     const serviceId = category === "tv" ? tvProvider : disco.toLowerCase();
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/utilities/verify`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ serviceId, billersCode: digits }),
-        });
-        if (!res.ok) throw new Error("Verify failed");
-        const data = (await res.json()) as {
-          customerName?: string;
-          currentPlan?: string;
-          source?: string;
-        };
+        const data = await payfairApi.verifyUtility(serviceId, digits, controller.signal);
         if (!cancelled && data.customerName) {
           setVerifiedInfo({
             customerName: data.customerName,
@@ -283,6 +272,7 @@ export function UtilitiesPanel() {
 
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [category, tvProvider, disco, accountRef]);
