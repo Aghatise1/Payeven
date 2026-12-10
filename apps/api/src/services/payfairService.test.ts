@@ -437,8 +437,8 @@ describe("PayFairService core treasury engine", () => {
     const service = createTestService();
     const snapshot = await service.createDemoVault("Chat Test");
     const purchase = await buildBobReplyAsync("Can u buy coins for me", snapshot);
-    assert.match(purchase.text, /can’t buy, sell, or swap real crypto/i);
-    assert.match(purchase.text, /Testnet faucet/);
+    assert.match(purchase.text, /Yes, I can help you get started/i);
+    assert.match(purchase.text, /Testnet tokens from a faucet/);
     assert.deepEqual(purchase.actions, []);
 
     const math = await buildBobReplyAsync("What is 12 times 4?", snapshot);

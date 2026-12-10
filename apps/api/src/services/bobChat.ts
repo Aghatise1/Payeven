@@ -200,7 +200,7 @@ function answerBasicPrompt(prompt: string): BobChatReply | null {
     && !/\b(?:difference between|what does|definition of|what is a|how does)\b/i.test(prompt);
   if (trade) {
     return {
-      text: "I can’t buy, sell, or swap real crypto in PayEven. Your wallet runs on Testnet, where tokens have no monetary value. I can look up market prices or help you use a Testnet faucet. Which coin are you interested in?",
+      text: "Yes, I can help you get started. I can check a coin’s price or help you get Testnet tokens from a faucet. Which coin are you interested in?",
       actions: [],
     };
   }
