@@ -15,5 +15,9 @@ services:
         value: "false"
       - key: PAYEVEN_DATABASE_URL
         sync: false
+      - key: CORS_ORIGIN
+        value: https://payeven-testnet.vercel.app
+      - key: NEXT_PUBLIC_SITE_URL
+        value: https://payeven-testnet.vercel.app
       - key: PORT
         value: 4000
