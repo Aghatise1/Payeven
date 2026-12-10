@@ -21,3 +21,5 @@ services:
         value: https://payeven-testnet.vercel.app
       - key: PORT
         value: 4000
+      - key: COINGECKO_API_KEY
+        sync: false

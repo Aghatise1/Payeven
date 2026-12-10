@@ -183,6 +183,7 @@ export interface LedgerTransaction {
     | "CARD_CHARGE"
     | "CARD_CHARGE_BLOCKED"
     | "YIELD_SWEEP"
+    | "BOB_WALLET_SIMULATION"
     | "TASK_BATCH_PAYOUT"
     | "TURBO_AGREEMENT_ANCHOR"
     | "KILL_SWITCH_REVOKE";
@@ -203,9 +204,15 @@ export type BobBillsAction =
   | { label: string; kind: "airtime" }
   | { label: string; kind: "review_bill"; bill: { title: string; amountNgn: string | null; schedule: TaskSchedule | null } };
 
+export type BobWalletDraft =
+  | { kind: "buy"; coin: string; symbol: string; network: string; contract: string; amountUsd: number; units: number }
+  | { kind: "send"; network: string; recipients: string[]; amountUsd: number };
+
 export type BobChatAction =
   | { label: string; kind: "scan" | "topup" | "cards" | "bills" | "yield" | "alerts" | "approve_first" }
-  | BobBillsAction;
+  | BobBillsAction
+  | { label: string; kind: "buy_coin"; contract: string; token: string }
+  | { label: string; kind: "review_wallet"; draft: BobWalletDraft; token: string; amountNgn: number };
 
 export interface BobChatReply {
   text: string;

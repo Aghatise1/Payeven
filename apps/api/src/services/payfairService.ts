@@ -1,3 +1,4 @@
+import type { BobWalletDraft } from "@payfair/shared";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import {
   MAX_SUB_CARDS,
@@ -562,6 +563,26 @@ export class PayFairService {
     });
 
     return await this.getDashboardSnapshot(vaultId);
+  }
+
+  public async recordBobWalletSimulation(
+    vaultId: string, approvalId: string, draft: BobWalletDraft, amountNgn: number
+  ): Promise<boolean> {
+    return this.db.db.transaction(async () => {
+      await this.db.db.lockRow("vaults", vaultId);
+      const id = "bob_" + approvalId;
+      const existing = await this.db.db.prepare("SELECT id FROM ledger_transactions WHERE id = ? AND vault_id = ?").get(id, vaultId);
+      if (existing) return true;
+      const balance = await this.getVaultRowOrThrow(vaultId);
+      if (Number(balance.main_balance_ngn) < amountNgn) return false;
+      await this.db.db.prepare("UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?").run(amountNgn, vaultId);
+      await this.recordLedger({
+        id, vaultId, amountNgn, kind: "BOB_WALLET_SIMULATION", tag: "Bob", status: "SIMULATED",
+        title: draft.kind === "buy" ? "Bought " + draft.symbol : "Sent to " + draft.recipients.length + " wallet(s)",
+        stellarTxHash: null, metadata: { ...draft },
+      });
+      return true;
+    });
   }
 
   public async createSubCard(
@@ -1643,6 +1664,7 @@ export class PayFairService {
   }
 
   private async recordLedger(entry: {
+    id?: string;
     vaultId: string;
     kind: LedgerTransaction["kind"];
     title: string;
@@ -1660,7 +1682,7 @@ export class PayFairService {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
-        this.db.generateId("tx"),
+        entry.id ?? this.db.generateId("tx"),
         entry.vaultId,
         entry.kind,
         entry.title,

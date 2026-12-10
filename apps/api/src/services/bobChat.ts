@@ -532,6 +532,8 @@ function extractCoinGeckoQuery(prompt: string): string | null {
   if (shorthand) return shorthand[1];
   const priceQuestion = trimmed.match(new RegExp("\\bhow much is\\s+\\$?" + knownCoin + "\\b", "i"));
   if (priceQuestion) return priceQuestion[1];
+  const namedPrice = trimmed.match(new RegExp("\\b" + knownCoin + "\\s+(?:price|market cap)\\b", "i"));
+  if (namedPrice) return namedPrice[1];
   return null;
 }
 
@@ -673,27 +675,20 @@ export async function buildBobReplyAsync(
     }
   }
 
-  const direct = answerBasicPrompt(prompt);
-  if (direct) return direct;
-
   // Live CoinGecko token intelligence directly inside Bob chat
   const coinQuery = extractCoinGeckoQuery(prompt);
   if (coinQuery) {
     const intel = await lookupCoinGeckoToken(coinQuery);
-    const priceStr =
-      intel.priceUsd === null
-        ? "Unavailable"
-        : `$${intel.priceUsd < 0.01 ? intel.priceUsd.toPrecision(4) : intel.priceUsd.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
-    const changeStr =
-      intel.change24hPct === null
-        ? "N/A"
-        : `${intel.change24hPct >= 0 ? "+" : ""}${intel.change24hPct.toFixed(2)}%`;
-
+    if (intel.priceUsd === null) return { text: "CoinGecko couldn�t load a price for " + intel.name + " right now. Try again shortly.", actions: [] };
+    const priceStr = `$${intel.priceUsd < 0.01 ? intel.priceUsd.toPrecision(4) : intel.priceUsd.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
     return {
-      text: `${intel.name} (${intel.symbol}) · ${priceStr}\nMarket cap: ${formatCompactUsd(intel.marketCapUsd)}`,
+      text: `${intel.name} (${intel.symbol}) · ${priceStr}\nMarket cap: ${formatCompactUsd(intel.marketCapUsd)}\nMarket data by CoinGecko`,
       actions: [],
     };
   }
+
+  const direct = answerBasicPrompt(prompt);
+  if (direct) return direct;
 
   const q = prompt.toLowerCase();
   if (

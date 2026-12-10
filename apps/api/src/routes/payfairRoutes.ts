@@ -17,6 +17,8 @@ import {
 import { z } from "zod";
 import { MAX_BOB_MESSAGE_LENGTH } from "@payfair/shared";
 import { buildBobReplyAsync } from "../services/bobChat.js";
+import { bobWalletReply, readWalletApproval } from "../services/bobWallet.js";
+import type { BobWalletDraft } from "@payfair/shared";
 import { lookupCoinGeckoToken } from "../services/coingeckoService.js";
 import {
   getEmailProviderStatus,
@@ -488,10 +490,16 @@ export function createPayFairRouter(
       res.status(403).json({ error: "Bob can only read your own vault." });
       return;
     }
-    const { message, timezone } = z.object({
+    const { message, timezone, selection } = z.object({
       message: z.string().trim().min(1).max(MAX_BOB_MESSAGE_LENGTH),
       timezone: z.string().trim().max(80).optional(),
+      selection: z.string().max(4096).optional(),
     }).parse(req.body);
+    const walletReply = await bobWalletReply(user.vaultId, message, selection);
+    if (walletReply) {
+      res.json(walletReply);
+      return;
+    }
     const reply = await buildBobReplyAsync(
       message,
       await service.getDashboardSnapshot(user.vaultId),
@@ -500,6 +508,27 @@ export function createPayFairRouter(
       priceTriggers
     );
     res.json(reply);
+  }));
+
+  router.post("/vault/:vaultId/chat/approve", asyncHandler(async (req, res) => {
+    const user = await auth?.getSessionUser(extractBearerToken(req));
+    if (!user || user.vaultId !== req.params.vaultId) {
+      res.status(user ? 403 : 401).json({ error: "Sign in to approve your own wallet operation." });
+      return;
+    }
+    const { token } = z.object({ token: z.string().min(1).max(8192) }).parse(req.body);
+    const approval = readWalletApproval<{ type: string; draft: BobWalletDraft; amountNgn: number }>(user.vaultId, token);
+    if (approval?.details.type !== "approval") {
+      res.status(409).json({ error: "This review expired. Ask Bob to prepare it again." });
+      return;
+    }
+    const { draft, amountNgn } = approval.details;
+    const saved = await service.recordBobWalletSimulation(user.vaultId, approval.id, draft, amountNgn);
+    if (!saved) {
+      res.status(409).json({ error: "There is not enough available balance to approve this operation." });
+      return;
+    }
+    res.json({ snapshot: await service.getDashboardSnapshot(user.vaultId) });
   }));
 
   // --- Bob Autonomous Cloud Price-Trigger Rules (CoinGecko-Powered) ---

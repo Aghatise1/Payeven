@@ -18,6 +18,8 @@ import { LocalStorageProvider } from "../providers/storage.js";
 import { LocalAuthService } from "./authService.js";
 import { AuthEmailCodes } from "./authEmailCodes.js";
 import { buildBobReply, buildBobReplyAsync } from "./bobChat.js";
+import { bobWalletReply, readWalletApproval } from "./bobWallet.js";
+import { lookupCoinGeckoToken } from "./coingeckoService.js";
 import { PayFairService } from "./payfairService.js";
 
 class MockStellarProvider extends StellarTestnetProvider {
@@ -98,6 +100,48 @@ function createTestService() {
 }
 
 describe("PayFairService core treasury engine", () => {
+  it("fetches CoinGecko market data and requires a vault-bound approval for a wallet debit", async (t) => {
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      if (url.includes("/simple/price?ids=bitcoin")) {
+        return Response.json({ bitcoin: { usd: 47000 } });
+      }
+      if (url.includes("/coins/base/contract/")) {
+        return Response.json({ id: "usd-coin", name: "USD Coin", symbol: "usdc", market_data: { current_price: { usd: 1 } } });
+      }
+      return new Response(null, { status: 404 });
+    });
+    assert.equal((await lookupCoinGeckoToken("BTC")).priceUsd, 47000);
+    const wallet = "0x" + "a".repeat(40);
+    const other = "0x" + "b".repeat(40);
+    const lookup = await bobWalletReply("alice", "Base " + wallet);
+    const buy = lookup?.actions[0];
+    assert.equal(buy?.kind, "buy_coin");
+    if (buy?.kind !== "buy_coin") assert.fail("Expected a purchase button");
+    const purchase = (await bobWalletReply("alice", "10", buy.token))?.actions[0];
+    assert.equal(purchase?.kind, "review_wallet");
+    if (purchase?.kind !== "review_wallet") assert.fail("Expected a review card");
+    assert.equal(purchase.draft.kind, "buy");
+    assert.equal(purchase.amountNgn, 15500);
+    assert.equal(readWalletApproval("bob", purchase.token), null);
+    assert.equal(readWalletApproval("alice", purchase.token.replace(/^./, "X")), null);
+
+    const service = createTestService();
+    const start = await service.createEmptyVault("Demo");
+    const snapshot = await service.fundMainVault(start.vault.id, 50000);
+    const ask = "Send $10 each on Base to " + wallet + " " + other;
+    const action = (await bobWalletReply(start.vault.id, ask))?.actions[0];
+    if (action?.kind !== "review_wallet") assert.fail("Expected a batch review");
+    const approval = readWalletApproval(start.vault.id, action.token);
+    assert.ok(approval);
+    assert.equal((await service.getDashboardSnapshot(start.vault.id)).vault.mainBalanceNgn, snapshot.vault.mainBalanceNgn);
+    assert.equal(await service.recordBobWalletSimulation(start.vault.id, approval.id, action.draft, action.amountNgn), true);
+    assert.equal(await service.recordBobWalletSimulation(start.vault.id, approval.id, action.draft, action.amountNgn), true);
+    assert.equal(await service.recordBobWalletSimulation(start.vault.id, "different-id", action.draft, action.amountNgn), false);
+    const updated = await service.getDashboardSnapshot(start.vault.id);
+    assert.equal(updated.vault.mainBalanceNgn, snapshot.vault.mainBalanceNgn - 31000);
+    assert.equal(updated.transactions.filter(row => row.kind === "BOB_WALLET_SIMULATION").length, 1);
+  });
+
   it("requires a valid signup code and revokes old sessions after a single-use password reset", async () => {
     const db = new PayFairDatabase(":memory:");
     const service = new PayFairService({

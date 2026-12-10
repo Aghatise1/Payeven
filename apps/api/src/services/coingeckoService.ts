@@ -36,29 +36,42 @@ const KNOWN_IDS: Record<string, { id: string; symbol: string; name: string; netw
   pyth: { id: "pyth-network", symbol: "PYTH", name: "Pyth Network", network: "Solana Mainnet" },
 };
 
-function buildHeaders(): { baseUrl: string; headers: Record<string, string>; source: "coingecko_pro" | "coingecko_public" } {
-  const proKey = process.env.COINGECKO_PRO_API_KEY?.trim();
-  const demoKey = process.env.COINGECKO_API_KEY?.trim();
-  if (proKey) {
-    return {
-      baseUrl: "https://pro-api.coingecko.com/api/v3",
-      headers: { accept: "application/json", "x-cg-pro-api-key": proKey },
-      source: "coingecko_pro",
-    };
+const publicApi = "https://api.coingecko.com/api/v3";
+type CoinGeckoSource = "coingecko_pro" | "coingecko_public";
+
+async function requestCoinGecko<T>(endpoint: string): Promise<{ data: T; source: CoinGeckoSource } | null> {
+  const pro = process.env.COINGECKO_PRO_API_KEY?.trim();
+  const demo = (process.env.COINGECKO_DEMO_API_KEY || process.env.COINGECKO_API_KEY)?.trim();
+  const providers = [
+    ...(pro ? [{ url: "https://pro-api.coingecko.com/api/v3", key: ["x-cg-pro-api-key", pro], source: "coingecko_pro" as const }] : []),
+    ...(demo ? [{ url: publicApi, key: ["x-cg-demo-api-key", demo], source: "coingecko_public" as const }] : []),
+    { url: publicApi, key: null, source: "coingecko_public" as const },
+  ];
+  for (const provider of providers) {
+    const headers = new Headers({ accept: "application/json" });
+    if (provider.key) headers.set(provider.key[0], provider.key[1]);
+    try {
+      const response = await fetch(provider.url + endpoint, { headers, signal: AbortSignal.timeout(4_000) });
+      if (response.ok) return { data: await response.json() as T, source: provider.source };
+      if (response.status === 404) return null;
+      console.warn("[CoinGecko] Request failed", provider.key?.[0] ?? "public", response.status);
+    } catch (error) {
+      console.warn("[CoinGecko] Connection failed", provider.key?.[0] ?? "public", error instanceof Error ? error.name : "UnknownError");
+    }
   }
-  if (demoKey) {
-    return {
-      baseUrl: "https://api.coingecko.com/api/v3",
-      headers: { accept: "application/json", "x-cg-demo-api-key": demoKey },
-      source: "coingecko_public",
-    };
-  }
-  return {
-    baseUrl: "https://api.coingecko.com/api/v3",
-    headers: { accept: "application/json" },
-    source: "coingecko_public",
-  };
+  return null;
 }
+
+const marketFields = "vs_currencies=usd&include_market_cap=true&include_24hr_vol=true&include_24hr_change=true";
+const networks = { ethereum: "Ethereum", base: "Base", "polygon-pos": "Polygon", solana: "Solana" };
+
+type MarketPrice = { usd?: number; usd_market_cap?: number; usd_24h_vol?: number; usd_24h_change?: number };
+type ContractCoin = { id: string; symbol: string; name: string; market_data?: {
+  current_price?: { usd?: number }; market_cap?: { usd?: number }; total_volume?: { usd?: number };
+  price_change_percentage_24h?: number;
+} };
+
+const recent = new Map<string, { expires: number; promise: Promise<CoinGeckoTokenIntel> }>();
 
 function summarizeMarket(
   name: string,
@@ -87,139 +100,60 @@ function summarizeMarket(
   return `${name} (${symbol}) trades at $${priceUsd < 0.01 ? priceUsd.toPrecision(4) : priceUsd.toLocaleString("en-US", { maximumFractionDigits: 4 })} on mainnet (${dir}). ${liq}`;
 }
 
-/**
- * Looks up live mainnet token pricing, 24h change, market cap & liquidity via CoinGecko.
- * Supports common symbols (SOL, XLM, ETH, POL, BONK, JUP, WIF, USDC, SUI, TON)
- * as well as Solana SPL mint addresses (32-44 base58 chars).
- */
-export async function lookupCoinGeckoToken(rawQuery: string): Promise<CoinGeckoTokenIntel> {
+export function lookupCoinGeckoToken(rawQuery: string): Promise<CoinGeckoTokenIntel> {
   const query = rawQuery.trim();
+  const key = /^[a-z0-9-]+$/i.test(query) && query.length < 32 ? query.toLowerCase() : query;
+  const cached = recent.get(key);
+  if (cached && cached.expires > Date.now()) return cached.promise;
+  if (recent.size >= 256) recent.delete(recent.keys().next().value!);
+  const promise = resolveToken(query);
+  recent.set(key, { expires: Date.now() + 45_000, promise });
+  void promise.then(result => {
+    if (result.source === "fallback" && recent.get(key)?.promise === promise) recent.delete(key);
+  });
+  return promise;
+}
+
+async function resolveToken(query: string): Promise<CoinGeckoTokenIntel> {
   const key = query.toLowerCase();
-  const { baseUrl, headers, source } = buildHeaders();
   const fetchedAt = new Date().toISOString();
-
-  // Check if query looks like a Solana SPL mint address (32-44 base58 chars)
-  const isSolanaMint = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(query);
-
-  try {
-    if (isSolanaMint) {
-      const url = `${baseUrl}/simple/token_price/solana?contract_addresses=${encodeURIComponent(query)}&vs_currencies=usd&include_market_cap=true&include_24hr_vol=true&include_24hr_change=true`;
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(8_000) });
-      if (res.ok) {
-        const json = (await res.json()) as Record<
-          string,
-          { usd?: number; usd_24h_change?: number; usd_market_cap?: number; usd_24h_vol?: number }
-        >;
-        const entry = json[query] || json[key];
-        if (entry && typeof entry.usd === "number") {
-          return {
-            query,
-            id: query,
-            symbol: "SPL",
-            name: `Solana Token (${query.slice(0, 6)}…${query.slice(-4)})`,
-            network: "Solana Mainnet",
-            priceUsd: entry.usd,
-            change24hPct: entry.usd_24h_change ?? null,
-            marketCapUsd: entry.usd_market_cap ?? null,
-            volume24hUsd: entry.usd_24h_vol ?? null,
-            summary: summarizeMarket(
-              `Solana SPL (${query.slice(0, 6)}…)`,
-              "SPL",
-              entry.usd,
-              entry.usd_24h_change ?? null,
-              entry.usd_24h_vol ?? null
-            ),
-            source,
-            attribution: "Market data by CoinGecko",
-            attributionUrl: "https://www.coingecko.com",
-            fetchedAt,
-          };
-        }
-      }
+  const attribution = "Market data by CoinGecko";
+  const attributionUrl = "https://www.coingecko.com";
+  let identity = KNOWN_IDS[key] || { id: key, symbol: query.toUpperCase().slice(0, 8), name: query, network: "" };
+  let price: MarketPrice | undefined;
+  let source: CoinGeckoTokenIntel["source"] = "fallback";
+  const contract = query.match(/^(?:(ethereum|base|polygon-pos|solana):)?(0x[a-f0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$/i);
+  if (contract) {
+    const [, chain, address] = contract;
+    const chains = chain ? [chain.toLowerCase()] : address.toLowerCase().startsWith("0x") ? ["ethereum", "base", "polygon-pos"] : ["solana"];
+    const results = await Promise.all(chains.map(async network => ({
+      network,
+      result: await requestCoinGecko<ContractCoin>(`/coins/${network}/contract/${encodeURIComponent(network === "solana" ? address : address.toLowerCase())}`),
+    })));
+    const matches = results.filter(({ result }) => result?.data?.id && result.data.symbol && result.data.name);
+    if (matches.length === 1) {
+      const { network, result } = matches[0];
+      const coin = result!.data;
+      identity = { id: coin.id, name: coin.name, symbol: coin.symbol.toUpperCase(), network: networks[network as keyof typeof networks] };
+      price = { usd: coin.market_data?.current_price?.usd, usd_market_cap: coin.market_data?.market_cap?.usd,
+        usd_24h_change: coin.market_data?.price_change_percentage_24h, usd_24h_vol: coin.market_data?.total_volume?.usd };
+      source = result!.source;
     }
-
-    let resolved = KNOWN_IDS[key];
-    if (!resolved) {
-      // Search CoinGecko coins index for any long-tail token name or ticker
-      const searchRes = await fetch(
-        `${baseUrl}/search?query=${encodeURIComponent(query)}`,
-        { headers, signal: AbortSignal.timeout(8_000) }
-      );
-      if (searchRes.ok) {
-        const searchJson = (await searchRes.json()) as {
-          coins?: Array<{ id: string; name: string; symbol: string }>;
-        };
-        const top = searchJson.coins?.[0];
-        if (top) {
-          resolved = {
-            id: top.id,
-            symbol: top.symbol.toUpperCase(),
-            name: top.name,
-            network: "Mainnet",
-          };
-        }
-      }
+    if (matches.length > 1) identity.name = "This address matches multiple networks";
+  } else {
+    if (!KNOWN_IDS[key]) {
+      const result = await requestCoinGecko<{ coins?: Array<{ id: string; name: string; symbol: string }> }>(`/search?query=${encodeURIComponent(query)}`);
+      const coin = result?.data.coins?.find(c => [c.id, c.name, c.symbol].some(value => value.toLowerCase() === key));
+      if (coin) identity = { ...coin, symbol: coin.symbol.toUpperCase(), network: "" };
     }
-
-    if (resolved) {
-      const priceUrl = `${baseUrl}/simple/price?ids=${encodeURIComponent(resolved.id)}&vs_currencies=usd&include_market_cap=true&include_24hr_vol=true&include_24hr_change=true`;
-      const res = await fetch(priceUrl, { headers, signal: AbortSignal.timeout(8_000) });
-      if (res.ok) {
-        const data = (await res.json()) as Record<
-          string,
-          { usd?: number; usd_24h_change?: number; usd_market_cap?: number; usd_24h_vol?: number }
-        >;
-        const entry = data[resolved.id];
-        if (entry && typeof entry.usd === "number") {
-          return {
-            query,
-            id: resolved.id,
-            symbol: resolved.symbol,
-            name: resolved.name,
-            network: resolved.network,
-            priceUsd: entry.usd,
-            change24hPct: entry.usd_24h_change ?? null,
-            marketCapUsd: entry.usd_market_cap ?? null,
-            volume24hUsd: entry.usd_24h_vol ?? null,
-            summary: summarizeMarket(
-              resolved.name,
-              resolved.symbol,
-              entry.usd,
-              entry.usd_24h_change ?? null,
-              entry.usd_24h_vol ?? null
-            ),
-            source,
-            attribution: "Market data by CoinGecko",
-            attributionUrl: "https://www.coingecko.com",
-            fetchedAt,
-          };
-        }
-      }
-    }
-  } catch {
-    // Graceful fallback below
+    const result = await requestCoinGecko<Record<string, MarketPrice>>(`/simple/price?ids=${encodeURIComponent(identity.id)}&${marketFields}`);
+    price = result?.data[identity.id];
+    if (result && price) source = result.source;
   }
-
-  const fallbackMeta = KNOWN_IDS[key] || {
-    id: key,
-    symbol: query.toUpperCase().slice(0, 8),
-    name: query,
-    network: "Mainnet",
-  };
-  return {
-    query,
-    id: fallbackMeta.id,
-    symbol: fallbackMeta.symbol,
-    name: fallbackMeta.name,
-    network: fallbackMeta.network,
-    priceUsd: null,
-    change24hPct: null,
-    marketCapUsd: null,
-    volume24hUsd: null,
-    summary: summarizeMarket(fallbackMeta.name, fallbackMeta.symbol, null, null, null),
-    source: "fallback",
-    attribution: "Market data by CoinGecko",
-    attributionUrl: "https://www.coingecko.com",
-    fetchedAt,
-  };
+  const priceUsd = typeof price?.usd === "number" && Number.isFinite(price.usd) && price.usd > 0 ? price.usd : null;
+  const change24hPct = price?.usd_24h_change ?? null;
+  const volume24hUsd = price?.usd_24h_vol ?? null;
+  return { ...identity, query, source, fetchedAt, priceUsd, change24hPct, volume24hUsd,
+    marketCapUsd: price?.usd_market_cap ?? null, attribution, attributionUrl,
+    summary: summarizeMarket(identity.name, identity.symbol, priceUsd, change24hPct, volume24hUsd) };
 }
