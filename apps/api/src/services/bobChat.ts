@@ -679,7 +679,7 @@ export async function buildBobReplyAsync(
   const coinQuery = extractCoinGeckoQuery(prompt);
   if (coinQuery) {
     const intel = await lookupCoinGeckoToken(coinQuery);
-    if (intel.priceUsd === null) return { text: "CoinGecko couldn�t load a price for " + intel.name + " right now. Try again shortly.", actions: [] };
+    if (intel.priceUsd === null) return { text: "CoinGecko couldn’t load a price for " + intel.name + " right now. Try again shortly.", actions: [] };
     const priceStr = `$${intel.priceUsd < 0.01 ? intel.priceUsd.toPrecision(4) : intel.priceUsd.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
     return {
       text: `${intel.name} (${intel.symbol}) · ${priceStr}\nMarket cap: ${formatCompactUsd(intel.marketCapUsd)}\nMarket data by CoinGecko`,

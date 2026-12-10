@@ -43,7 +43,7 @@ export async function bobWalletReply(vaultId: string, message: string, selection
     const amountUsd = Number(amount?.[1]);
     if (!(amountUsd >= 0.01 && amountUsd <= 10_000)) return reply("Enter an amount in USD between $0.01 and $10,000, such as 10.");
     const intel = await lookupCoinGeckoToken(pending.details.contract);
-    if (!intel.priceUsd || intel.id !== pending.details.coinId) return reply("CoinGecko couldn’t refresh this quote. Try again shortly.");
+    if (!intel.priceUsd || intel.id !== pending.details.coinId) return reply("CoinGecko couldnâ€™t refresh this quote. Try again shortly.");
     return review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network,
       contract: /^[a-z0-9-]{2,24}$/i.test(pending.details.contract) ? "" : pending.details.contract, amountUsd, units: amountUsd / intel.priceUsd });
   }
@@ -69,20 +69,20 @@ export async function bobWalletReply(vaultId: string, message: string, selection
   const namedBuy = message.trim().match(/^(?:(?:can|could|would) you (?:help me )?|(?:help me|please) )?buy (?:(?:\$(\d+(?:\.\d{1,2})?)\s+(?:worth\s+)?(?:of\s+)?)?)(bitcoin|btc|ethereum|eth|solana|sol|stellar|xlm|polygon|pol|usdc|bonk)[?.! ]*$/i);
   if (namedBuy) {
     const intel = await lookupCoinGeckoToken(namedBuy[2]);
-    if (!intel.priceUsd) return reply("CoinGecko couldn’t load a price for " + intel.name + " right now. Try again shortly.");
+    if (!intel.priceUsd) return reply("CoinGecko couldnâ€™t load a price for " + intel.name + " right now. Try again shortly.");
     const amountUsd = Number(namedBuy[1]);
     if (amountUsd >= 0.01 && amountUsd <= 10_000) {
       return review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network,
         contract: "", amountUsd, units: amountUsd / intel.priceUsd });
     }
     return {
-      text: intel.name + " (" + intel.symbol + ") · Market data by CoinGecko\nWould you like to buy it?",
+      text: intel.name + " (" + intel.symbol + ") Â· Market data by CoinGecko\nWould you like to buy it?",
       actions: [{ kind: "buy_coin", label: "Buy " + intel.symbol, contract: "",
         token: seal(vaultId, { type: "selection", contract: namedBuy[2], coinId: intel.id }) }],
     };
   }
 
-  if (addresses.length !== 1 || /\b(?:don.t|never|do not|not buy|don’t)\b/i.test(message)) return null;
+  if (addresses.length !== 1 || /\b(?:don.t|never|do not|not buy|donâ€™t)\b/i.test(message)) return null;
   const address = addresses[0];
   if (/^0x/i.test(address) && !/^0x[a-f0-9]{40}$/i.test(address)) return reply("That contract address is incomplete or invalid.");
   if (message.trim() !== address && !/\b(?:coin|token|contract|mint|buy|price|base|ethereum|polygon|solana)\b/i.test(message)) return null;
@@ -90,11 +90,11 @@ export async function bobWalletReply(vaultId: string, message: string, selection
   const contract = chain ? (chain === "polygon" ? "polygon-pos" : chain) + ":" + address : address;
   const intel = await lookupCoinGeckoToken(contract);
   if (!intel.priceUsd) {
-    return reply("I couldn’t verify a priced token for that address on CoinGecko. Check the address and include its network.");
+    return reply("I couldnâ€™t verify a priced token for that address on CoinGecko. Check the address and include its network.");
   }
   return {
-    text: [intel.name + " (" + intel.symbol + ") · " + intel.network,
-      "USD $" + intel.priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 }) + " · Market data by CoinGecko",
+    text: [intel.name + " (" + intel.symbol + ") Â· " + intel.network,
+      "USD $" + intel.priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 }) + " Â· Market data by CoinGecko",
       "Would you like to buy it?"].join("\n"),
     actions: [{ kind: "buy_coin", label: "Buy " + intel.symbol, contract,
       token: seal(vaultId, { type: "selection", contract, coinId: intel.id }) }],
