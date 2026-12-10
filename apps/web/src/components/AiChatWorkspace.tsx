@@ -878,8 +878,8 @@ export function AiChatWorkspace({
                                 <div key={act.token} className="w-full space-y-2 rounded-xl border border-[var(--pe-border)] p-3">
                                   <p className="font-semibold">
                                     {act.draft.kind === "buy"
-                                      ? "Buy " + act.draft.coin + " · $" + act.draft.amountUsd.toFixed(2)
-                                      : "Send $" + act.draft.amountUsd.toFixed(2) + " each · $" +
+                                      ? "Buy " + act.draft.coin + " Â· $" + act.draft.amountUsd.toFixed(2)
+                                      : "Send $" + act.draft.amountUsd.toFixed(2) + " each Â· $" +
                                         (act.draft.amountUsd * act.draft.recipients.length).toFixed(2) + " total"}
                                   </p>
                                   <p className="capitalize text-[var(--pe-muted)]">{act.draft.network}</p>
@@ -893,7 +893,7 @@ export function AiChatWorkspace({
                                       {act.draft.recipients.map(recipient => <li key={recipient}>{recipient}</li>)}
                                     </ol>
                                   )}
-                                  <p>Balance debit · {act.amountNgn.toLocaleString("en-NG", { style: "currency", currency: "NGN" })}</p>
+                                  <p>Balance debit Â· {act.amountNgn.toLocaleString("en-NG", { style: "currency", currency: "NGN" })}</p>
                                   {walletReviews[act.token]?.status === "saved" ? (
                                     <p role="status" className="font-semibold">Approved. Saved to your activity.</p>
                                   ) : walletReviews[act.token]?.status === "dismissed" ? (
@@ -903,7 +903,7 @@ export function AiChatWorkspace({
                                       <button type="button" className="pe-press rounded-lg bg-[var(--pe-accent)] px-3 py-1.5 font-semibold text-[var(--pe-accent-ink)]"
                                         disabled={walletReviews[act.token]?.status === "sending"}
                                         onClick={() => void approveWallet(act)}>
-                                        {walletReviews[act.token]?.status === "sending" ? "Approving…" : "Approve"}
+                                        {walletReviews[act.token]?.status === "sending" ? "Approvingâ€¦" : "Approve"}
                                       </button>
                                       <button type="button" className="rounded-lg border border-[var(--pe-border)] px-3 py-1.5"
                                         disabled={walletReviews[act.token]?.status === "sending"}
