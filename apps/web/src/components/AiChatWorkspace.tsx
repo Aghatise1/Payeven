@@ -128,6 +128,7 @@ interface AiChatWorkspaceProps {
 
   onScan: () => Promise<void>;
   onTopUp: () => Promise<void>;
+  onWalletApproved: (updated: DashboardSnapshot) => void;
   onApproveProposal: (proposal: AgentProposal) => void;
   onOpenBills: (action: BobBillsAction) => void;
   onNavigateTab: (tab: "cards" | "alerts" | "bills" | "yield" | "settings") => void;
@@ -205,6 +206,7 @@ export function AiChatWorkspace({
   activeBobId,
   onScan,
   onTopUp,
+  onWalletApproved,
   onApproveProposal,
   onNavigateTab,
   onOpenBills,
@@ -226,6 +228,10 @@ export function AiChatWorkspace({
   const threadRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<HTMLDialogElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const [walletSelection, setWalletSelection] = useState<string>();
+  const [walletReviews, setWalletReviews] = useState<Record<string, { status: "sending" | "saved" | "dismissed" | "error"; error?: string }>>({});
+  const approvingWallet = useRef(new Set<string>());
+
   const requestRef = useRef<AbortController | null>(null);
   const [chatError, setChatError] = useState("");
   useEffect(() => () => requestRef.current?.abort(), []);
@@ -273,6 +279,7 @@ export function AiChatWorkspace({
     setSelectedAgent(bob.kind);
     setBobName(bob.name);
     setNameDraft(bob.name);
+    setWalletSelection(undefined);
     setMessages([]);
     setChatError("");
     try {
@@ -432,6 +439,7 @@ export function AiChatWorkspace({
       ]);
     }
     setChatError("");
+    setWalletSelection(undefined);
     setMessages([]);
     setInput("");
   }
@@ -494,8 +502,9 @@ export function AiChatWorkspace({
     setThinking(true);
 
     try {
-      const reply = await payfairApi.chatWithBob(snapshot.vault.id, text, request.signal);
+      const reply = await payfairApi.chatWithBob(snapshot.vault.id, text, request.signal, undefined, walletSelection);
       if (request.signal.aborted) return;
+      if (reply.actions.some(action => action.kind === "review_wallet") || /quote expired/i.test(reply.text)) setWalletSelection(undefined);
       const agentMsg: ChatMessage = {
         id: `a_${Date.now() + 1}`,
         role: "agent",
@@ -519,7 +528,33 @@ export function AiChatWorkspace({
     }
   }
 
+  async function approveWallet(action: Extract<ChatAction, { kind: "review_wallet" }>) {
+    if (approvingWallet.current.has(action.token)) return;
+    approvingWallet.current.add(action.token);
+    setWalletReviews(previous => ({ ...previous, [action.token]: { status: "sending" } }));
+    try {
+      const result = await payfairApi.approveBobWallet(snapshot.vault.id, action.token);
+      onWalletApproved(result.snapshot);
+      setWalletReviews(previous => ({ ...previous, [action.token]: { status: "saved" } }));
+    } catch (error) {
+      setWalletReviews(previous => ({ ...previous, [action.token]: {
+        status: "error", error: error instanceof Error ? error.message : "Could not approve this operation.",
+      } }));
+    } finally {
+      approvingWallet.current.delete(action.token);
+    }
+  }
+
   async function executeAction(action: ChatAction) {
+    if (action.kind === "buy_coin") {
+      setWalletSelection(action.token);
+      setMessages(previous => [...previous, {
+        id: "wallet-amount-" + Date.now(), role: "agent", agentId: selectedAgent,
+        text: "How much would you like to spend in USD?",
+        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      }]);
+      return;
+    }
     if (action.kind === "airtime" || action.kind === "review_bill") {
       onOpenBills(action);
       return;
@@ -839,7 +874,48 @@ export function AiChatWorkspace({
 
                           {msg.actions && msg.actions.length > 0 && (
                             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--pe-border)] pt-2.5">
-                              {msg.actions.map((act) => (
+                              {msg.actions.map((act) => act.kind === "review_wallet" ? (
+                                <div key={act.token} className="w-full space-y-2 rounded-xl border border-[var(--pe-border)] p-3">
+                                  <p className="font-semibold">
+                                    {act.draft.kind === "buy"
+                                      ? "Buy " + act.draft.coin + " · $" + act.draft.amountUsd.toFixed(2)
+                                      : "Send $" + act.draft.amountUsd.toFixed(2) + " each · $" +
+                                        (act.draft.amountUsd * act.draft.recipients.length).toFixed(2) + " total"}
+                                  </p>
+                                  <p className="capitalize text-[var(--pe-muted)]">{act.draft.network}</p>
+                                  {act.draft.kind === "buy" ? (
+                                    <p className="break-all">
+                                      About {act.draft.units.toPrecision(5)} {act.draft.symbol}<br />
+                                      {act.draft.contract}
+                                    </p>
+                                  ) : (
+                                    <ol className="list-decimal space-y-1 pl-5 font-mono [overflow-wrap:anywhere]">
+                                      {act.draft.recipients.map(recipient => <li key={recipient}>{recipient}</li>)}
+                                    </ol>
+                                  )}
+                                  <p>Balance debit · {act.amountNgn.toLocaleString("en-NG", { style: "currency", currency: "NGN" })}</p>
+                                  {walletReviews[act.token]?.status === "saved" ? (
+                                    <p role="status" className="font-semibold">Approved. Saved to your activity.</p>
+                                  ) : walletReviews[act.token]?.status === "dismissed" ? (
+                                    <p role="status">Dismissed</p>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-2">
+                                      <button type="button" className="pe-press rounded-lg bg-[var(--pe-accent)] px-3 py-1.5 font-semibold text-[var(--pe-accent-ink)]"
+                                        disabled={walletReviews[act.token]?.status === "sending"}
+                                        onClick={() => void approveWallet(act)}>
+                                        {walletReviews[act.token]?.status === "sending" ? "Approving…" : "Approve"}
+                                      </button>
+                                      <button type="button" className="rounded-lg border border-[var(--pe-border)] px-3 py-1.5"
+                                        disabled={walletReviews[act.token]?.status === "sending"}
+                                        onClick={() => setWalletReviews(previous => ({ ...previous, [act.token]: { status: "dismissed" } }))}>
+                                        Dismiss
+                                      </button>
+                                    </div>
+                                  )}
+                                  <p className="text-[var(--pe-muted)]">Simulation only. Approval uses demo funds and moves no real assets.</p>
+                                  {walletReviews[act.token]?.error && <p role="alert">{walletReviews[act.token].error}</p>}
+                                </div>
+                              ) : (
                                 <button
                                   key={act.label}
                                   type="button"
@@ -868,6 +944,10 @@ export function AiChatWorkspace({
                   })}
                 </AnimatePresence>
 
+                {walletSelection && !thinking && (
+                  <button type="button" className="self-start rounded-lg border border-[var(--pe-border)] px-3 py-1.5 text-xs"
+                    onClick={() => setWalletSelection(undefined)}>Cancel purchase draft</button>
+                )}
                 {thinking && (
                   <div className="flex items-center gap-3 text-xs text-[var(--pe-muted)]">
                     <AgentOrbCanvas accentHex="#c7c7cd" thinking size={34} />
@@ -970,6 +1050,7 @@ export function AiChatWorkspace({
                     onClick={() => {
                       setChatError("");
                       if (messages !== s.messages) startNewChat();
+                      setWalletSelection(undefined);
                       setMessages(s.messages);
                       historyRef.current?.close();
                     }}

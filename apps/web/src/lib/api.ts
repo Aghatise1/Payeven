@@ -114,7 +114,8 @@ export const payfairApi = {
     vaultId: string,
     message: string,
     signal?: AbortSignal,
-    timezone?: string
+    timezone?: string,
+    selection?: string
   ) {
     const resolvedTz =
       timezone ||
@@ -123,8 +124,14 @@ export const payfairApi = {
         : "UTC");
     return apiFetch<BobChatReply>(`/api/vault/${encodeURIComponent(vaultId)}/chat`, {
       method: "POST",
-      body: JSON.stringify({ message, timezone: resolvedTz }),
+      body: JSON.stringify({ message, timezone: resolvedTz, selection }),
       signal,
+    });
+  },
+
+  approveBobWallet(vaultId: string, token: string) {
+    return apiFetch<{ snapshot: DashboardSnapshot }>("/api/vault/" + encodeURIComponent(vaultId) + "/chat/approve", {
+      method: "POST", body: JSON.stringify({ token }),
     });
   },
 

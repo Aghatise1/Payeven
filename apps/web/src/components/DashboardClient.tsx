@@ -589,7 +589,7 @@ export function DashboardClient() {
       return tx.kind === "YIELD_SWEEP" || tx.kind === "VAULT_FUND";
     }
     if (txFilter === "bills") {
-      return tx.kind === "TASK_BATCH_PAYOUT" || tx.kind === "CARD_CHARGE";
+      return tx.kind === "TASK_BATCH_PAYOUT" || tx.kind === "CARD_CHARGE" || tx.kind === "BOB_WALLET_SIMULATION";
     }
     if (txFilter === "blocked") {
       return tx.status === "BLOCKED" || tx.kind === "CARD_CHARGE_BLOCKED";
@@ -1186,6 +1186,7 @@ export function DashboardClient() {
               snapshot={snapshot}
               busy={busy}
               activeBobId={focusedBobId}
+              onWalletApproved={setSnapshot}
               onScan={handleAgentScan}
               onTopUp={handleTopUp}
               onApproveProposal={handleRequestApproveProposal}
