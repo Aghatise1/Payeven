@@ -51,7 +51,7 @@ function Words({ text }: { text: string }) {
   );
 }
 
-export function PortalePayEven() {
+export function PortalePayEven({ demoUrl }: { demoUrl?: string }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const mediaRef = useRef<HTMLDivElement>(null);
@@ -500,20 +500,6 @@ export function PortalePayEven() {
           ))}
         </nav>
 
-        <div className={s.navRight}>
-          <Link href="/login" className={s.accountPill}>
-            <img
-              src="/assets/icon-account.svg"
-              alt=""
-              aria-hidden="true"
-              className={s.accountIcon}
-            />
-            <span>{PORTALE_CONTENT.nav.account}</span>
-          </Link>
-          <Link href="/signup" className={s.navCta}>
-            {PORTALE_CONTENT.nav.cta}
-          </Link>
-        </div>
       </header>
 
       <div className={s.pinWrap}>
@@ -568,14 +554,11 @@ export function PortalePayEven() {
               </h1>
             </div>
 
-            <div className={s.heroButtons} data-intro="buttons">
-              <Link href="/signup" className={s.btnPrimary}>
-                {PORTALE_CONTENT.hero.primary}
-              </Link>
-              <Link href="/login" className={s.btnSecondary}>
-                {PORTALE_CONTENT.hero.secondary}
-              </Link>
-            </div>
+            {demoUrl && (
+              <div className={s.heroButtons} data-intro="buttons">
+                <a href={demoUrl} className={s.btnSecondary}>Watch demo</a>
+              </div>
+            )}
 
             <p className={s.heroLead} data-intro="lead">
               {PORTALE_CONTENT.hero.lead}

@@ -221,11 +221,7 @@ export function TaskStudio({
             {tasks.length} scheduled ·{" "}
             <span className="font-mono text-[var(--pe-ink)] tabular-nums">
               {formatNgn(totalScheduled)}
-            </span>{" "}
-            total ·{" "}
-            {autonomyMode === "TURBO"
-              ? "Turbo active for eligible bills"
-              : "Ask-First approval before each payout"}
+            </span>{" "} total
           </p>
         </div>
 

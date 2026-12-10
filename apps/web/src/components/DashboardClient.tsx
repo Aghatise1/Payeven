@@ -312,7 +312,7 @@ export function DashboardClient() {
       const fresh = await payfairApi.createDemoVault("Adaeze Okonkwo");
       setSnapshot(fresh);
       window.localStorage.setItem("payeven_vault_id", fresh.vault.id);
-      notify("Created a fresh Multi-Chain Testnet vault.");
+      notify("Wallet created.");
     });
   }
 
@@ -536,7 +536,7 @@ export function DashboardClient() {
     setConfirmState({
       title: "Reset demo vault?",
       description:
-        "Provisions a fresh Multi-Chain Testnet vault with starter cards and bills.",
+        "Creates a wallet with starter cards and bills.",
       confirmLabel: "Reset vault",
       onConfirm: handleNewDemoVault,
     });
@@ -625,7 +625,7 @@ export function DashboardClient() {
     dashboard: "Dashboard",
     alerts: "Approval Queue",
     chat: "AI Chat",
-    wallet: "Multi-Chain Wallet",
+    wallet: "Wallet",
     agents: "Your Bobs",
     cards: "Virtual Cards",
     bills: "Bills & Payouts",
@@ -1295,36 +1295,8 @@ export function DashboardClient() {
                 stellarNetwork={systemMeta.stellarNetwork}
               />
 
-              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <div className="space-y-4 lg:col-span-4">
-                <div className="pe-glass-panel rounded-[20px] p-5">
-                  <h3 className="text-xs font-semibold text-[var(--pe-ink)]">
-                    Multi-Chain Yield
-                  </h3>
-                  <p className="mt-1 text-[11px] text-[var(--pe-muted)]">
-                    Displayed {vault.yieldApy}% APY yield is simulated across your idle balances on Testnet.
-                  </p>
-                  <dl className="mt-4 divide-y divide-[var(--pe-border)] text-xs">
-                    <div className="flex justify-between gap-2 py-2.5 first:pt-0">
-                      <dt className="text-[var(--pe-muted)]">Supported chains</dt>
-                      <dd className="font-mono text-[var(--pe-ink)]">7 Testnets</dd>
-                    </div>
-                    <div className="flex justify-between gap-2 py-2.5">
-                      <dt className="text-[var(--pe-muted)]">Vault address</dt>
-                      <dd className="font-mono text-[var(--pe-ink)]">
-                        {vault.yieldVaultPublicKey.slice(0, 6)}...
-                        {vault.yieldVaultPublicKey.slice(-5)}
-                      </dd>
-                    </div>
-                    <div className="flex justify-between gap-2 py-2.5 last:pb-0">
-                      <dt className="text-[var(--pe-muted)]">Vault contract</dt>
-                      <dd className="font-mono text-[var(--pe-ink)]">payeven-vault</dd>
-                    </div>
-                  </dl>
-                </div>
-              </div>
-
-              <div className="min-w-0 lg:col-span-8">
+              <div>
+              <div className="min-w-0">
                 <div className="pe-glass-panel overflow-hidden rounded-[20px]">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--pe-border)] px-5 py-4">
                     <h2 className="text-sm font-semibold">

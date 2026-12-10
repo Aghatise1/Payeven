@@ -404,7 +404,7 @@ export function AiChatWorkspace({
     id: selectedAgent,
     name: bobName,
     role: `${activeKindMeta.label} · PayEven assistant`,
-    tagline: "One place to manage your cards, payments, and multi-chain vault.",
+    tagline: "",
     prompts: ["Review my subscriptions", "Summarize my active virtual cards", "What bills are scheduled right now?", "How much am I earning on Multi-Chain Yield?"],
   };
 
@@ -559,7 +559,7 @@ export function AiChatWorkspace({
           <p className="mt-0.5 text-xs text-[var(--pe-muted)]">
             {activeCustomBob && !activeCustomBob.isPrimary
               ? `Dedicated to: ${activeCustomBob.tasks.length > 0 ? activeCustomBob.tasks.join(", ") : "No tasks assigned yet"} · ${activeCustomBob.tone}`
-              : "Main financial Bob — cards, bills, 7-chain wallets & live CoinGecko prices."}
+              : null}
           </p>
         </div>
 
@@ -605,7 +605,7 @@ export function AiChatWorkspace({
             ) : (
               <>
                 <ShieldCheck size={13} weight="fill" className="text-[var(--pe-accent)]" />
-                <span className="font-medium text-[var(--pe-ink)]">Ask-First Guard</span>
+                <span className="font-medium text-[var(--pe-ink)]">Ask first</span>
               </>
             )}
           </span>
@@ -689,7 +689,7 @@ export function AiChatWorkspace({
                   </div>
                 )}
                 <p className="text-[11px] text-[var(--pe-muted)]">
-                  Connected to live Multi-Chain Testnet vault
+                  Connected to wallet
                 </p>
               </div>
             </div>

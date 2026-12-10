@@ -178,7 +178,7 @@ export function BudgetPrioritiesPanel({
         <div className="pe-focal-emerald rounded-2xl p-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] font-semibold opacity-80">
-              Yield · {vault.yieldApy}%
+              Yield
             </p>
             <button
               type="button"
@@ -199,11 +199,7 @@ export function BudgetPrioritiesPanel({
       {/* Expandable (i) Info Drawer — Only shown when user taps (i) */}
       {infoOpen && (
         <div className="pe-glass-panel rounded-2xl p-4 text-xs text-[var(--pe-muted)]">
-          <ul className="space-y-1.5">
-            <li>• Multi-chain yield ({vault.yieldApy}% APY simulated) works across Stellar, Ethereum, Base, Polygon, Solana, TON &amp; Sui.</li>
-            <li>• Idle wallet balances or unused card/subscription budgets can be swept into yield (+{formatNgn(vault.estimatedAnnualYieldNgn)}/yr projected).</li>
-            <li>• Rank budget priorities below — Bob never moves funds without your approval.</li>
-          </ul>
+          <p>When Bob spots unused subscription funds, they can be moved to simulated yield after approval. The Testnet rate is {vault.yieldApy}% APY.</p>
         </div>
       )}
 

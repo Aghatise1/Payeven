@@ -336,7 +336,7 @@ export const PORTALE_CONTENT: PortaleContent = {
     second: "Before You Pay",
     more: "Sign in",
     text: "Up to 10 isolated cards, free-trial protection, and Stellar yield.",
-    cta: "Create account",
+    cta: "Get Started",
     scroll: "",
   },
   card: { name: "PAYEVEN VAULT", number: "4291 9400 2812 0000" },

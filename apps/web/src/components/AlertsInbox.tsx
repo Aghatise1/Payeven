@@ -89,7 +89,7 @@ export function AlertsInbox({
         </div>
 
         <div className="pe-glass-panel rounded-[20px] p-4">
-          <p className="text-xs text-[var(--pe-muted)]">Guardrail mode</p>
+          <p className="text-xs text-[var(--pe-muted)]">Mode</p>
           <p className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--pe-ink)]">
             <ShieldCheck size={15} weight="fill" className="text-[var(--pe-accent)]" />
             <span>{autonomyMode === "TURBO" ? "Signed Turbo" : "Ask-First"}</span>

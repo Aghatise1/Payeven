@@ -205,7 +205,7 @@ export function WalletHub({
       const created = await payfairApi.createMultiWallet(snapshot.vault.id);
       setPortfolio(created);
       await onRefreshSnapshot();
-      onNotify("Unified wallet created.");
+      onNotify("Wallet created.");
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not create wallet.");
     } finally {
@@ -509,7 +509,7 @@ export function WalletHub({
       {/* Main Balance Card — Clean, Colorful Logos, ONLY Receive / Send / Faucet */}
       <section className="pe-glass-panel rounded-2xl p-6 text-center">
         <span className="inline-block rounded-full border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--pe-muted)]">
-          Testnet · Valueless
+          Testnet
         </span>
         <p className="mt-2 font-mono text-4xl font-semibold tracking-tight tabular-nums sm:text-5xl">
           ${portfolio.totalUsd.toFixed(2)}
