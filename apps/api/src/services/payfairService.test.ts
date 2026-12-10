@@ -17,7 +17,7 @@ import {
 import { LocalStorageProvider } from "../providers/storage.js";
 import { LocalAuthService } from "./authService.js";
 import { AuthEmailCodes } from "./authEmailCodes.js";
-import { buildBobReply } from "./bobChat.js";
+import { buildBobReply, buildBobReplyAsync } from "./bobChat.js";
 import { PayFairService } from "./payfairService.js";
 
 class MockStellarProvider extends StellarTestnetProvider {
@@ -431,6 +431,42 @@ describe("PayFairService core treasury engine", () => {
     // Logout revokes token
     await auth.logout(loggedIn.token);
     assert.equal(await auth.getSessionUser(loggedIn.token), null);
+  });
+
+  it("answers Bob’s coin capability and arithmetic questions without an AI provider", async () => {
+    const service = createTestService();
+    const snapshot = await service.createDemoVault("Chat Test");
+    const purchase = await buildBobReplyAsync("Can u buy coins for me", snapshot);
+    assert.match(purchase.text, /can’t buy, sell, or swap real crypto/i);
+    assert.match(purchase.text, /Testnet faucet/);
+    assert.deepEqual(purchase.actions, []);
+
+    const math = await buildBobReplyAsync("What is 12 times 4?", snapshot);
+    assert.equal(math.text, "12 × 4 = 48.");
+    assert.match(buildBobReply("Can birds sleep while flying?", snapshot).text, /couldn’t answer/i);
+    assert.match(buildBobReply("What is my vault balance?", snapshot).text, /your vault holds/i);
+  });
+
+  it("routes ordinary questions to the model without attaching account data", async (t) => {
+    const service = createTestService();
+    const snapshot = await service.createDemoVault("Private Test Name");
+    const previous = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = "synthetic-test-key";
+    t.after(() => {
+      if (previous === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previous;
+    });
+    const request = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      assert.match(url, /api\.openai\.com/);
+      const input = JSON.parse(String(init.body));
+      assert.equal(input.messages.at(-1).content, "What is the capital of Nigeria?");
+      assert.doesNotMatch(init.body as string, /Private Test Name|availableMainBalanceNgn|cardAllocationsNgn/);
+      return Response.json({ choices: [{ message: { content: "Abuja is the capital of Nigeria." } }] });
+    });
+    const reply = await buildBobReplyAsync("What is the capital of Nigeria?", snapshot);
+    assert.equal(reply.text, "Abuja is the capital of Nigeria.");
+    assert.deepEqual(reply.actions, []);
+    assert.equal(request.mock.callCount(), 1);
   });
 
   it("supports multiple approved merchants per prepaid card and answers timezone-grounded Bob date queries", async () => {
