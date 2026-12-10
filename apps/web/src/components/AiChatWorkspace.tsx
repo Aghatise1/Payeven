@@ -17,6 +17,7 @@ import {
 import {
   MAX_BOB_MESSAGE_LENGTH,
   type BobChatAction as ChatAction,
+  type BobBillsAction,
   type AgentProposal,
   type DashboardSnapshot,
 } from "@payfair/shared";
@@ -128,6 +129,7 @@ interface AiChatWorkspaceProps {
   onScan: () => Promise<void>;
   onTopUp: () => Promise<void>;
   onApproveProposal: (proposal: AgentProposal) => void;
+  onOpenBills: (action: BobBillsAction) => void;
   onNavigateTab: (tab: "cards" | "alerts" | "bills" | "yield" | "settings") => void;
 }
 
@@ -205,6 +207,7 @@ export function AiChatWorkspace({
   onTopUp,
   onApproveProposal,
   onNavigateTab,
+  onOpenBills,
 }: AiChatWorkspaceProps) {
   const reduceMotion = useReducedMotion();
   const [customBobs, setCustomBobs] = useState<CustomBob[]>([]);
@@ -517,6 +520,10 @@ export function AiChatWorkspace({
   }
 
   async function executeAction(action: ChatAction) {
+    if (action.kind === "airtime" || action.kind === "review_bill") {
+      onOpenBills(action);
+      return;
+    }
     if (action.kind === "scan") {
       await onScan();
       return;

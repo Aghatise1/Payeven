@@ -38,6 +38,7 @@ import {
   type AgentProposal,
   type AgentTask,
   type AuthUser,
+  type BobBillsAction,
   type DashboardSnapshot,
   type LedgerTransaction,
   type VirtualSubCard,
@@ -92,6 +93,8 @@ export function DashboardClient() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>("dashboard");
+  const [bobBillsAction, setBobBillsAction] = useState<BobBillsAction | null>(null);
+  useEffect(() => { if (activeTab !== "bills") setBobBillsAction(null); }, [activeTab]);
   const [focusedAgent, setFocusedAgent] = useState<OgletAgentId>("cookie");
   const [focusedBobId, setFocusedBobId] = useState<string>("bob_primary");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -1186,6 +1189,10 @@ export function DashboardClient() {
               onScan={handleAgentScan}
               onTopUp={handleTopUp}
               onApproveProposal={handleRequestApproveProposal}
+              onOpenBills={(action) => {
+                setBobBillsAction(action);
+                setActiveTab("bills");
+              }}
               onNavigateTab={(t) => setActiveTab(t)}
             />
           )}
@@ -1244,6 +1251,7 @@ export function DashboardClient() {
 
           {activeTab === "bills" && (
             <TaskStudio
+              bobAction={bobBillsAction}
               vaultId={vault.id}
               autonomyMode={vault.autonomyMode}
               tasks={tasks}
@@ -1266,14 +1274,14 @@ export function DashboardClient() {
               }}
               onRequestDeleteBill={requestDeleteBill}
               onCreateBill={async (payload) => {
-                await withBusy(async () => {
-                  const updated = await payfairApi.createTask(
-                    vault.id,
-                    payload
-                  );
+                setBusy(true);
+                try {
+                  const updated = await payfairApi.createTask(vault.id, payload);
                   setSnapshot(updated);
                   notify(`Saved "${payload.title}".`);
-                });
+                } finally {
+                  setBusy(false);
+                }
               }}
             />
           )}

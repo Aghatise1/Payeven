@@ -199,10 +199,13 @@ export interface LedgerTransaction {
 
 export const MAX_BOB_MESSAGE_LENGTH = 20_000;
 
-export interface BobChatAction {
-  label: string;
-  kind: "scan" | "topup" | "cards" | "bills" | "yield" | "alerts" | "approve_first";
-}
+export type BobBillsAction =
+  | { label: string; kind: "airtime" }
+  | { label: string; kind: "review_bill"; bill: { title: string; amountNgn: string | null; schedule: TaskSchedule | null } };
+
+export type BobChatAction =
+  | { label: string; kind: "scan" | "topup" | "cards" | "bills" | "yield" | "alerts" | "approve_first" }
+  | BobBillsAction;
 
 export interface BobChatReply {
   text: string;

@@ -210,8 +210,8 @@ const CATEGORIES: Array<{
   { id: "education", label: "Education", bg: "#7C3AED", icon: GraduationCap },
 ];
 
-export function UtilitiesPanel() {
-  const [category, setCategory] = useState<CategoryId | null>(null);
+export function UtilitiesPanel({ openAirtime = false }: { openAirtime?: boolean }) {
+  const [category, setCategory] = useState<CategoryId | null>(openAirtime ? "airtime" : null);
   const [phone, setPhone] = useState("");
   const [telco, setTelco] = useState<TelcoId>("mtn");
   const [autoDetected, setAutoDetected] = useState(false);

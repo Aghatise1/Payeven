@@ -16,6 +16,7 @@ import {
   formatNgn,
   stellarExplorerTxUrl,
   type AgentTask,
+  type BobBillsAction,
   type AutonomyMode,
   type TaskRecipient,
   type TaskSchedule,
@@ -25,6 +26,7 @@ import { payfairApi } from "@/lib/api";
 import { UtilitiesPanel } from "./UtilitiesPanel";
 
 interface BillsViewProps {
+  bobAction?: BobBillsAction | null;
   vaultId: string;
   autonomyMode: AutonomyMode;
   tasks: AgentTask[];
@@ -73,6 +75,7 @@ function formatFrequency(schedule: TaskSchedule): string {
 }
 
 export function TaskStudio({
+  bobAction,
   vaultId,
   autonomyMode,
   tasks,
@@ -81,19 +84,20 @@ export function TaskStudio({
   onRequestDeleteBill,
   onCreateBill,
 }: BillsViewProps) {
+  const draft = bobAction?.kind === "review_bill" ? bobAction.bill : null;
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [modalOpen, setModalOpen] = useState(Boolean(draft));
   const [entryMode, setEntryMode] = useState<"single" | "batch">("single");
 
   // Shared modal fields
-  const [title, setTitle] = useState("Airtel Home Wi-Fi");
+  const [title, setTitle] = useState(draft ? draft.title : "Airtel Home Wi-Fi");
   const [taskType, setTaskType] = useState<TaskType>("RECURRING_BILL");
-  const [schedule, setSchedule] = useState<TaskSchedule>("MONTHLY_1ST");
+  const [schedule, setSchedule] = useState<TaskSchedule | "">(draft ? draft.schedule ?? "" : "MONTHLY_1ST");
 
   // Single-bill fields
-  const [recipientName, setRecipientName] = useState("Airtel Nigeria");
-  const [recipientIdentifier, setRecipientIdentifier] = useState("08024419902");
-  const [singleAmount, setSingleAmount] = useState(5000);
+  const [recipientName, setRecipientName] = useState(draft ? "" : "Airtel Nigeria");
+  const [recipientIdentifier, setRecipientIdentifier] = useState(draft ? "" : "08024419902");
+  const [singleAmount, setSingleAmount] = useState(draft ? draft.amountNgn ?? "" : "5000");
 
   // Batch-import fields
   const [defaultAmount, setDefaultAmount] = useState(7700);
@@ -147,6 +151,11 @@ export function TaskStudio({
     setFormError(null);
     if (title.trim().length < 2) {
       setFormError("Enter a bill or payout name.");
+      return;
+    }
+
+    if (!schedule) {
+      setFormError("Choose a due schedule.");
       return;
     }
 
@@ -231,7 +240,7 @@ export function TaskStudio({
       </div>
 
       {/* Nigerian Utilities Quick Pay (Testnet Simulation) */}
-      <UtilitiesPanel />
+      <UtilitiesPanel openAirtime={bobAction?.kind === "airtime"} />
 
       {/* List-First Bills Container */}
       <section
@@ -495,10 +504,12 @@ export function TaskStudio({
                   </label>
                   <select
                     id="bill-schedule"
+                    required
                     value={schedule}
-                    onChange={(e) => setSchedule(e.target.value as TaskSchedule)}
+                    onChange={(e) => setSchedule(e.target.value as TaskSchedule | "")}
                     className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
                   >
+                    <option value="" disabled>Choose a due schedule</option>
                     <option value="MONTHLY_1ST">1st of every month</option>
                     <option value="MONTHLY_28TH">28th of every month</option>
                     <option value="WEEKLY">Weekly</option>
@@ -540,10 +551,11 @@ export function TaskStudio({
                     <input
                       id="rec-amt"
                       type="number"
-                      min={100}
+                      min={0.01}
+                      step={0.01}
                       required
                       value={singleAmount}
-                      onChange={(e) => setSingleAmount(Number(e.target.value))}
+                      onChange={(e) => setSingleAmount(e.target.value)}
                       className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 font-mono text-xs tabular-nums outline-none"
                     />
                   </div>
