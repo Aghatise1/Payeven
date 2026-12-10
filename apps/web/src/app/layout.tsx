@@ -103,7 +103,7 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} ${outfitFont.variable}`}
       suppressHydrationWarning
     >
-      <body className="min-h-screen bg-[var(--pe-bg)] text-[var(--pe-ink)] antialiased">
+      <body className="min-h-screen bg-[var(--pe-bg)] font-sans text-[var(--pe-ink)] antialiased">
         <ThemeProvider>
           <a
             href="#main-content"
