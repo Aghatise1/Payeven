@@ -311,7 +311,7 @@ export function PortalePayEven({ demoUrl }: { demoUrl?: string }) {
 
       // Immediate quiet entrance on Screen 1 (no 00% -> 100% counter)
       if (reduced) {
-        gsap.set([navEl, h1El, btnsEl, leadEl], { opacity: 1 });
+        gsap.set([navEl, h1El, btnsEl, leadEl].filter(Boolean), { opacity: 1 });
       } else {
         const intro = gsap.timeline();
         intro
@@ -338,7 +338,7 @@ export function PortalePayEven({ demoUrl }: { demoUrl?: string }) {
             0.12
           )
           .fromTo(
-            [btnsEl, leadEl],
+            [btnsEl, leadEl].filter(Boolean),
             { opacity: 0, filter: "blur(8px)" },
             {
               opacity: 1,
