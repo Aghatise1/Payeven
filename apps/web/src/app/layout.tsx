@@ -107,6 +107,7 @@ export default function RootLayout({
         <ThemeProvider>
           <a
             href="#main-content"
+            style={{ fontFamily: "system-ui, sans-serif" }}
             className="sr-only fixed top-3 left-3 z-[60] rounded-lg bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] focus:not-sr-only"
           >
             Skip to content

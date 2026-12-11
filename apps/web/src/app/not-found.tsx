@@ -1,7 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { ArrowLeft } from "@phosphor-icons/react/dist/ssr";
-import { Navbar } from "@/components/Navbar";
 
 export const metadata: Metadata = {
   title: "Page Not Found",
@@ -11,7 +8,9 @@ export const metadata: Metadata = {
 export default function NotFound() {
   return (
     <div className="min-h-screen bg-[var(--pe-bg)] text-[var(--pe-ink)]">
-      <Navbar />
+      <header className="flex h-15 items-center border-b border-[var(--pe-border)] px-5 sm:px-8">
+        <a href="/" className="font-semibold tracking-tight">PayEven</a>
+      </header>
       <main
         id="main-content"
         className="mx-auto flex min-h-[calc(100dvh-60px)] max-w-2xl flex-col items-start justify-center px-5 py-20 sm:px-8"
@@ -26,19 +25,19 @@ export default function NotFound() {
         </p>
 
         <div className="mt-8 flex flex-wrap items-center gap-3">
-          <Link
+          <a
             href="/"
             className="pe-press inline-flex items-center gap-2 rounded-lg bg-[var(--pe-invert-bg)] px-4 py-2.5 text-sm font-semibold text-[var(--pe-invert-ink)] hover:opacity-90"
           >
-            <ArrowLeft size={15} weight="bold" />
+            <span aria-hidden="true">&#8592;</span>
             <span>Back to Home</span>
-          </Link>
-          <Link
+          </a>
+          <a
             href="/dashboard"
             className="pe-press inline-flex items-center rounded-lg border border-[var(--pe-border-strong)] px-4 py-2.5 text-sm font-medium text-[var(--pe-ink)] hover:bg-[var(--pe-rail)]"
           >
             Open Vault
-          </Link>
+          </a>
         </div>
       </main>
     </div>
