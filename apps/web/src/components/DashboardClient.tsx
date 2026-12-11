@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -75,16 +75,13 @@ const ProfileSettingsPanel = dynamic(() => import("./ProfileSettingsPanel").then
 const TaskStudio = dynamic(() => import("./TaskStudio").then(module => module.TaskStudio), { loading: renderTabLoading });
 const WalletHub = dynamic(() => import("./WalletHub").then(module => module.WalletHub), { loading: renderTabLoading });
 
-type TabId =
-  | "dashboard"
-  | "alerts"
-  | "chat"
-  | "wallet"
-  | "agents"
-  | "cards"
-  | "bills"
-  | "yield"
-  | "settings";
+const workspaceTabs = ["dashboard", "alerts", "chat", "wallet", "agents", "cards", "bills", "yield", "settings"] as const;
+type TabId = (typeof workspaceTabs)[number];
+
+function isWorkspaceTab(value: string | null): value is TabId {
+  return workspaceTabs.some(tab => tab === value);
+}
+
 type TxFilter = "all" | "yield" | "bills" | "blocked";
 
 export function DashboardClient() {
@@ -96,7 +93,15 @@ export function DashboardClient() {
   const [pinGate, setPinGate] = useState<"setup" | "unlock" | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabId>("dashboard");
+  const requestedTab = useSearchParams().get("tab");
+  const activeTab = isWorkspaceTab(requestedTab) ? requestedTab : "dashboard";
+  const setActiveTab = useCallback((tab: TabId) => {
+    const url = new URL(window.location.href);
+    if (tab === activeTab) return;
+    if (tab === "dashboard") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", tab);
+    window.history.pushState(null, "", url);
+  }, [activeTab]);
   const [bobBillsAction, setBobBillsAction] = useState<BobBillsAction | null>(null);
   useEffect(() => { if (activeTab !== "bills") setBobBillsAction(null); }, [activeTab]);
   const [focusedAgent, setFocusedAgent] = useState<OgletAgentId>("cookie");
@@ -143,7 +148,7 @@ export function DashboardClient() {
     []
   );
 
-  // Load saved card color & network preferences + optional ?tab= route
+  // Load saved card and sidebar preferences.
   useEffect(() => {
     try {
       const savedStyles = window.localStorage.getItem("payeven_card_styles");
@@ -153,20 +158,6 @@ export function DashboardClient() {
       const savedCollapsed = window.localStorage.getItem("payeven_sidebar_collapsed");
       if (savedCollapsed === "1") {
         setSidebarCollapsed(true);
-      }
-      const tab = new URLSearchParams(window.location.search).get("tab");
-      if (
-        tab === "dashboard" ||
-        tab === "alerts" ||
-        tab === "chat" ||
-        tab === "wallet" ||
-        tab === "agents" ||
-        tab === "cards" ||
-        tab === "bills" ||
-        tab === "yield" ||
-        tab === "settings"
-      ) {
-        setActiveTab(tab);
       }
     } catch {
       // Ignore storage errors

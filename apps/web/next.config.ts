@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: "/images/spiral-red-card-:size(480|960).webp",
+        source: "/images/:asset(spiral-red-card|bob-bill-review)-:size(480|640|960).webp",
         headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }],
       },
       {

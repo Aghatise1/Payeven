@@ -43,6 +43,15 @@ export default function HomePage() {
           </div>
         </section>
 
+        <figure className={styles.preview}>
+          <picture>
+            <source media="(max-width: 640px)" srcSet="/images/bob-bill-review-640.webp" />
+            <img src="/images/bob-bill-review-960.webp" width={960} height={457} loading="lazy" decoding="async"
+              alt="PayEven chat showing Bob preparing an Airtel Home Wi-Fi bill and offering a review button." />
+          </picture>
+          <figcaption>Bob prepares a monthly Airtel bill for review.</figcaption>
+        </figure>
+
         <section id="how-it-works" className={styles.work} aria-labelledby="work-title">
           <div className={styles.workCopy}>
             <p className={styles.eyebrow}><span aria-hidden="true" /> How it works</p>
