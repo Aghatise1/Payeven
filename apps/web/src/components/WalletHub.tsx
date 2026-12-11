@@ -29,6 +29,8 @@ interface WalletHubProps {
   busy: boolean;
   onConnectFreighter: () => Promise<void>;
   onRefreshSnapshot: () => Promise<void>;
+  initialPortfolio: MultiWalletPortfolio | null;
+  onPortfolioChange: (data: MultiWalletPortfolio) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -146,10 +148,13 @@ export function WalletHub({
   busy,
   onConnectFreighter,
   onRefreshSnapshot,
+  initialPortfolio,
+  onPortfolioChange,
   onNotify,
 }: WalletHubProps) {
-  const [portfolio, setPortfolio] = useState<MultiWalletPortfolio | null>(null);
-  const [loading, setLoading] = useState(true);
+  const portfolio = initialPortfolio;
+  const [loadError, setLoadError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [actionBusy, setActionBusy] = useState(false);
   const [view, setView] = useState<"main" | "faucet">("main");
   const [modal, setModal] = useState<"none" | "receive" | "send">("none");
@@ -165,20 +170,16 @@ export function WalletHub({
   > | null>(null);
   const [marketLoading, setMarketLoading] = useState(false);
 
-  const loadPortfolio = useCallback(async () => {
-    try {
-      const data = await payfairApi.getMultiWallet(snapshot.vault.id);
-      setPortfolio(data);
-    } catch {
-      // Handled in empty state
-    } finally {
-      setLoading(false);
-    }
-  }, [snapshot.vault.id]);
-
   useEffect(() => {
-    void loadPortfolio();
-  }, [loadPortfolio]);
+    if (portfolio) return;
+    let active = true;
+    void payfairApi.getMultiWallet(snapshot.vault.id)
+      .then(data => { if (active) onPortfolioChange(data); })
+      .catch(error => {
+        if (active) setLoadError(error instanceof Error ? error.message : "Could not load your wallet.");
+      });
+    return () => { active = false; };
+  }, [portfolio, snapshot.vault.id, loadAttempt, onPortfolioChange]);
 
   const fetchMarketIntel = useCallback(async (query: string) => {
     const q = query.trim();
@@ -203,7 +204,7 @@ export function WalletHub({
     setActionBusy(true);
     try {
       const created = await payfairApi.createMultiWallet(snapshot.vault.id);
-      setPortfolio(created);
+      onPortfolioChange(created);
       await onRefreshSnapshot();
       onNotify("Wallet created.");
     } catch (err) {
@@ -217,7 +218,7 @@ export function WalletHub({
     setActionBusy(true);
     try {
       const res = await payfairApi.syncMultiWallet(snapshot.vault.id);
-      setPortfolio(res.portfolio);
+      onPortfolioChange(res.portfolio);
       onNotify(`Synced live RPC balances across ${res.syncedChains.length} Testnet chains.`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Could not sync on-chain balances.");
@@ -230,7 +231,7 @@ export function WalletHub({
     setActionBusy(true);
     try {
       const res = await payfairApi.requestChainFaucet(snapshot.vault.id, chainId);
-      setPortfolio(res.portfolio);
+      onPortfolioChange(res.portfolio);
       onNotify(res.note);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Faucet request failed.");
@@ -257,7 +258,7 @@ export function WalletHub({
         destination: sendDest.trim(),
         amountUsd: amt,
       });
-      setPortfolio(res.portfolio);
+      onPortfolioChange(res.portfolio);
       setSendDest("");
       setModal("none");
       onNotify(`Sent $${amt.toFixed(2)} on ${CHAIN_META[selectedChain].label}.`);
@@ -360,9 +361,19 @@ export function WalletHub({
   const activeSendChain: ChainWalletAccount | undefined =
     chains.find((c) => c.chainId === selectedChain) ?? chains[0];
 
-  if (loading) {
+  if (loadError) {
     return (
-      <div className="pe-glass-panel rounded-2xl p-8 text-center text-sm text-[var(--pe-muted)]">
+      <div className="pe-glass-panel space-y-3 rounded-2xl p-6" role="alert">
+        <p>{loadError}</p>
+        <button type="button" className="rounded-lg border border-[var(--pe-border)] px-3 py-2 text-sm"
+          onClick={() => { setLoadError(""); setLoadAttempt(attempt => attempt + 1); }}>Retry wallet</button>
+      </div>
+    );
+  }
+
+  if (!portfolio) {
+    return (
+      <div role="status" className="pe-glass-panel rounded-2xl p-6 text-sm text-[var(--pe-muted)]">
         Loading wallet…
       </div>
     );

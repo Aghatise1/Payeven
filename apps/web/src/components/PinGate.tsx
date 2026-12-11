@@ -1,5 +1,6 @@
 "use client";
 
+import type { AuthUser } from "@payfair/shared";
 import { Check } from "@phosphor-icons/react";
 import { useState, type FormEvent } from "react";
 import { payfairApi } from "../lib/api";
@@ -34,7 +35,7 @@ function PinDigits({ label, value, onChange, approved = false, disabled = false,
 
 export function PinGate({ mode, onDone, onSignOut }: {
   mode: "setup" | "unlock";
-  onDone: () => Promise<void>;
+  onDone: (user: AuthUser) => Promise<void>;
   onSignOut: () => Promise<void>;
 }) {
   const [pin, setPin] = useState("");
@@ -53,12 +54,9 @@ export function PinGate({ mode, onDone, onSignOut }: {
     setBusy(true);
     setError("");
     try {
-      await payfairApi.submitPin(mode, pinValue);
+      const { user } = await payfairApi.submitPin(mode, pinValue);
       setApproved(true);
-      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 380));
-      }
-      await onDone();
+      await onDone(user);
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not verify your PIN.");
       if (mode === "unlock") setPin("");

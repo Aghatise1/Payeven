@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
-import { payfairApi } from "@/lib/api";
+import { getSavedAuthToken, payfairApi, prepareHostedApi } from "@/lib/api";
 import s from "./OgletAuthPage.module.css";
 
 interface OgletAuthPageProps {
@@ -206,6 +206,8 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   }, [emailValid, errorMsg, doneName]);
 
   useEffect(() => {
+    prepareHostedApi();
+    if (!getSavedAuthToken()) return;
     let active = true;
     payfairApi
       .authMe()
@@ -463,6 +465,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     setErrorMsg(null);
     moodRef.current.worry = 0;
     setSubmitting(true);
+    if (mode === "login") router.prefetch("/dashboard");
 
     try {
       if (mode === "signup" && verificationEmail !== email.trim().toLowerCase()) {
@@ -486,24 +489,16 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
               password,
             });
 
+      if (mode === "login") {
+        router.replace("/dashboard");
+        return;
+      }
+
       const firstName = session.user.name.split(" ")[0] || "friend";
       setDoneName(firstName);
       moodRef.current.joy = 1;
       moodRef.current.hopKick += 1;
-      window.setTimeout(() => {
-        moodRef.current.hopKick += 1;
-      }, 420);
-
-      if (mode === "signup") {
-        // Recommend passkey enrollment with explicit "Skip for now"
-        window.setTimeout(() => {
-          setPasskeyStep(true);
-        }, 650);
-      } else {
-        window.setTimeout(() => {
-          router.push("/dashboard");
-        }, 1050);
-      }
+      window.setTimeout(() => setPasskeyStep(true), 380);
     } catch (err) {
       triggerError(err instanceof Error ? err.message : "Could not sign in.");
     } finally {

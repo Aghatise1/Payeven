@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import type { MultiWalletPortfolio } from "@payfair/shared";
 import {
   ArrowClockwise,
   ArrowSquareOut,
@@ -45,9 +46,8 @@ import {
   type LedgerTransaction,
   type VirtualSubCard,
 } from "@payfair/shared";
-import { payfairApi } from "@/lib/api";
+import { ApiRequestError, getSavedAuthToken, payfairApi } from "@/lib/api";
 import { connectFreighterExtension } from "@/lib/freighter";
-import { AiGlowPillButton } from "./AiGlowPillButton";
 import { CancellationMemoModal } from "./CancellationMemoModal";
 import {
   CardFlowerDeck,
@@ -92,6 +92,8 @@ export function DashboardClient() {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [pinGate, setPinGate] = useState<"setup" | "unlock" | null>(null);
   const [loading, setLoading] = useState(true);
+  const [vaultError, setVaultError] = useState("");
+  const [walletCache, setWalletCache] = useState<{ vaultId: string; portfolio: MultiWalletPortfolio } | null>(null);
   const [busy, setBusy] = useState(false);
   const requestedTab = useSearchParams().get("tab");
   const activeTab = isWorkspaceTab(requestedTab) ? requestedTab : "dashboard";
@@ -207,7 +209,12 @@ export function DashboardClient() {
 
   const loadVault = useCallback(async () => {
     setLoading(true);
+    setVaultError("");
     try {
+      if (!getSavedAuthToken()) {
+        router.replace("/login");
+        return;
+      }
       const { user, pinAccess } = await payfairApi.authMe();
       setAuthUser(user);
       if (pinAccess !== "ready") {
@@ -218,12 +225,41 @@ export function DashboardClient() {
       setPinGate(null);
       const data = await payfairApi.getVault(user.vaultId);
       setSnapshot(data);
-    } catch {
-      router.replace("/login");
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
+      else if (error instanceof ApiRequestError && error.status === 423) setPinGate("unlock");
+      else setVaultError(error instanceof Error ? error.message : "Could not load your dashboard.");
     } finally {
       setLoading(false);
     }
   }, [router]);
+
+  async function finishPin(user: AuthUser) {
+    try {
+      const data = await payfairApi.getVault(user.vaultId);
+      setAuthUser(user);
+      setSnapshot(data);
+      setVaultError("");
+      setPinGate(null);
+    } catch (error) {
+      if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
+      else if (error instanceof ApiRequestError && error.status === 423) setPinGate("unlock");
+      else {
+        setVaultError(error instanceof Error ? error.message : "Could not load your dashboard.");
+        setPinGate(null);
+      }
+    }
+  }
+
+  const readyVaultId = pinGate ? null : snapshot?.vault.id;
+  const cacheWallet = useCallback((portfolio: MultiWalletPortfolio) => {
+    if (readyVaultId) setWalletCache({ vaultId: readyVaultId, portfolio });
+  }, [readyVaultId]);
+  useEffect(() => {
+    if (!readyVaultId) return;
+    const timer = window.setTimeout(() => void import("./WalletHub").catch(() => {}), 650);
+    return () => window.clearTimeout(timer);
+  }, [readyVaultId]);
 
   async function handleLogout() {
     await payfairApi.authLogout();
@@ -324,6 +360,7 @@ export function DashboardClient() {
         res.publicKey
       );
       setSnapshot(updated);
+      setWalletCache(null);
       notify(
         `Connected Freighter ${res.publicKey.slice(0, 6)}...${res.publicKey.slice(-4)}.`
       );
@@ -550,7 +587,20 @@ export function DashboardClient() {
   }, []);
 
   if (pinGate) {
-    return <PinGate mode={pinGate} onDone={loadVault} onSignOut={handleLogout} />;
+    return <PinGate mode={pinGate} onDone={finishPin} onSignOut={handleLogout} />;
+  }
+
+  if (vaultError) {
+    return (
+      <main id="main-content" className="mx-auto max-w-md space-y-4 px-6 py-20">
+        <h1 className="text-xl font-semibold">Could not load PayEven</h1>
+        <p role="alert" className="text-sm text-[var(--pe-muted)]">{vaultError}</p>
+        <button type="button" onClick={() => void loadVault()}
+          className="rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-sm font-semibold text-[var(--pe-invert-ink)]">
+          Try again
+        </button>
+      </main>
+    );
   }
 
   if (loading || !snapshot) {
@@ -913,11 +963,10 @@ export function DashboardClient() {
               </button>
 
               {activeTab !== "chat" && activeTab !== "cards" && (
-                <AiGlowPillButton
-                  label="Ask AI"
-                  disabled={false}
-                  onClick={() => setActiveTab("chat")}
-                />
+                <button type="button" onClick={() => setActiveTab("chat")}
+                  className="pe-press inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3 text-xs font-semibold hover:bg-[var(--pe-subtle)]">
+                  <ChatCircleDots size={15} aria-hidden="true" /> Ask Bob
+                </button>
               )}
 
               {activeTab === "cards" && (
@@ -1431,7 +1480,9 @@ export function DashboardClient() {
               snapshot={snapshot}
               busy={busy}
               onConnectFreighter={handleConnectFreighter}
-              onRefreshSnapshot={loadVault}
+              initialPortfolio={walletCache?.vaultId === vault.id ? walletCache.portfolio : null}
+              onPortfolioChange={cacheWallet}
+              onRefreshSnapshot={async () => setSnapshot(await payfairApi.getVault(vault.id))}
               onNotify={(msg) => notify(msg)}
             />
           )}
@@ -1445,7 +1496,10 @@ export function DashboardClient() {
               busy={busy}
               onToggleTheme={toggleTheme}
               onConnectFreighter={handleConnectFreighter}
-              onCreateFreshWallet={async () => setSnapshot(await payfairApi.createTestnetWallet(vault.id))}
+              onCreateFreshWallet={async () => {
+                setSnapshot(await payfairApi.createTestnetWallet(vault.id));
+                setWalletCache(null);
+              }}
               onPinTimeoutChange={async (minutes) => {
                 const { user } = await payfairApi.setPinTimeout(minutes);
                 setAuthUser(user);

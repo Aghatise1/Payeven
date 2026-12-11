@@ -73,6 +73,16 @@ export function saveAuthToken(token: string | null): void {
   }
 }
 
+export class ApiRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export function prepareHostedApi(): void {
+  void awaitHostedApi(resolveApiBase()).catch(() => {});
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getSavedAuthToken();
   const base = resolveApiBase();
@@ -96,7 +106,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
       typeof data?.error === "string"
         ? data.error
         : `Request failed (${res.status})`;
-    throw new Error(message);
+    throw new ApiRequestError(message, res.status);
   }
   return data as T;
 }
