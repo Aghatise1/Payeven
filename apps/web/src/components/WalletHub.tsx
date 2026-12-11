@@ -261,7 +261,8 @@ export function WalletHub({
       onPortfolioChange(res.portfolio);
       setSendDest("");
       setModal("none");
-      onNotify(`Sent $${amt.toFixed(2)} on ${CHAIN_META[selectedChain].label}.`);
+      const confirmed = res.mode === "ON_CHAIN" && /^[0-9a-f]{64}$/i.test(res.txRef);
+      onNotify(confirmed ? `Sent on Stellar Testnet. Transaction: ${res.txRef}` : "Simulation only. No tokens moved on-chain.");
     } catch (err) {
       setSendError(err instanceof Error ? err.message : "Transfer failed.");
     } finally {
@@ -296,11 +297,11 @@ export function WalletHub({
     );
   }, [heldCoins, search]);
 
-  const evmChains = chains.filter((c) => c.family === "EVM");
+  const evmChains = chains.filter((chain) => chain.family === "EVM");
+  const tonChain = chains.find((chain) => chain.chainId === "ton");
+  const suiChain = chains.find((chain) => chain.chainId === "sui");
   const stellarChain = chains.find((c) => c.chainId === "stellar");
   const solanaChain = chains.find((c) => c.chainId === "solana");
-  const tonChain = chains.find((c) => c.chainId === "ton");
-  const suiChain = chains.find((c) => c.chainId === "sui");
 
   const receiveGroups = useMemo(() => {
     const groups: Array<{
@@ -319,15 +320,6 @@ export function WalletHub({
         address: stellarChain.address,
       });
     }
-    if (evmChains.length > 0) {
-      groups.push({
-        id: "evm",
-        title: "EVM Wallets",
-        subtitle: "Ethereum, Base, Polygon",
-        chainIds: ["ethereum", "base", "polygon"],
-        address: evmChains[0].address,
-      });
-    }
     if (solanaChain) {
       groups.push({
         id: "solana",
@@ -337,26 +329,8 @@ export function WalletHub({
         address: solanaChain.address,
       });
     }
-    if (tonChain) {
-      groups.push({
-        id: "ton",
-        title: "TON",
-        subtitle: "TON · Testnet",
-        chainIds: ["ton"],
-        address: tonChain.address,
-      });
-    }
-    if (suiChain) {
-      groups.push({
-        id: "sui",
-        title: "Sui",
-        subtitle: "SUI · Testnet",
-        chainIds: ["sui"],
-        address: suiChain.address,
-      });
-    }
     return groups;
-  }, [evmChains, solanaChain, stellarChain, suiChain, tonChain]);
+  }, [solanaChain, stellarChain]);
 
   const activeSendChain: ChainWalletAccount | undefined =
     chains.find((c) => c.chainId === selectedChain) ?? chains[0];
@@ -461,6 +435,14 @@ export function WalletHub({
               <ArrowClockwise size={13} />
               <span>Sync on-chain</span>
             </button>
+            <a
+              href="https://lab.stellar.org/"
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-[var(--pe-muted)] underline"
+            >
+              External Stellar faucet
+            </a>
           </div>
 
           <div className="mt-5 space-y-5">
@@ -501,7 +483,7 @@ export function WalletHub({
                           className="pe-press inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-50"
                         >
                           <Drop size={13} weight="fill" />
-                          <span>Get {c.symbol}</span>
+                          <span>{c.chainId === "stellar" || c.chainId === "solana" ? `Get ${c.symbol}` : "Simulate funding"}</span>
                         </button>
                       </div>
                     </div>
@@ -549,8 +531,8 @@ export function WalletHub({
           <button
             type="button"
             onClick={() => {
-              if (heldCoins[0]) setSelectedChain(heldCoins[0].chainId);
               setSendError("");
+              setSelectedChain("stellar");
               setModal("send");
             }}
             className="pe-press flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-3 py-2.5 text-xs font-semibold text-[var(--pe-invert-ink)]"
@@ -714,28 +696,6 @@ export function WalletHub({
             </div>
 
             <form onSubmit={handleSendSubmit} className="mt-4 space-y-4">
-              {/* Network Picker with Colored Logos */}
-              <div className="flex flex-wrap gap-1.5">
-                {chains.map((c) => (
-                  <button
-                    key={`send-${c.chainId}`}
-                    type="button"
-                    onClick={() => {
-                      setSelectedChain(c.chainId);
-                      setSendError("");
-                    }}
-                    className={`pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium ${
-                      selectedChain === c.chainId
-                        ? "border-[var(--pe-invert-bg)] bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
-                        : "border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-ink)]"
-                    }`}
-                  >
-                    <ChainLogo chainId={c.chainId} size={18} />
-                    <span>{c.name}</span>
-                  </button>
-                ))}
-              </div>
-
               <label className="block text-xs font-medium">
                 Recipient ({activeSendChain.name})
                 <input

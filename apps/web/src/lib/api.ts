@@ -486,7 +486,7 @@ export const payfairApi = {
     return apiFetch<{
       portfolio: MultiWalletPortfolio;
       note: string;
-      mode?: "ON_CHAIN" | "SANDBOX_FALLBACK";
+      mode?: "ON_CHAIN" | "PENDING" | "SANDBOX_FALLBACK";
       txHash?: string | null;
     }>(
       `/api/vault/${vaultId}/wallets/${chainId}/faucet`,
@@ -499,7 +499,7 @@ export const payfairApi = {
     chainId: WalletChainId,
     payload: { destination: string; amountUsd: number; memo?: string }
   ) {
-    return apiFetch<{ portfolio: MultiWalletPortfolio; txRef: string }>(
+    return apiFetch<{ portfolio: MultiWalletPortfolio; txRef: string; mode?: "ON_CHAIN" }>(
       `/api/vault/${vaultId}/wallets/${chainId}/send`,
       {
         method: "POST",

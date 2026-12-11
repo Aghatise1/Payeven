@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import styles from "./landing.module.css";
+import LandingBob from "./LandingBob";
 
 export const metadata: Metadata = {
   title: { absolute: "PayEven · Meet Bob" },
-  description: "Meet Bob, the PayEven assistant that prepares bills and wallet activity for your review.",
+  description: "PayEven is a platform of AI agents for managing your finances. Meet Bob, your personal AI financial assistant.",
 };
 
 export default function HomePage() {
@@ -23,23 +24,15 @@ export default function HomePage() {
       <main id="main-content">
         <section className={styles.hero} aria-labelledby="bob-title">
           <div>
-            <p className={styles.kicker}>Meet Bob, your PayEven assistant</p>
-            <h1 id="bob-title">Get your bills ready in chat</h1>
-            <p className={styles.lede}>Ask Bob to draft a bill or prepare a transfer. Check the amount, date, and recipients before you approve.</p>
+            <p className={styles.kicker}>PayEven</p>
+            <h1 id="bob-title">AI agents for managing your money</h1>
+            <p className={styles.lede}>Meet Bob, your personal AI financial assistant. Ask him to review subscriptions, schedule bills, or prepare a transfer for your approval.</p>
             <a className={styles.action} href={hasDemo ? demoUrl : "#how-it-works"}
               target={hasDemo ? "_blank" : undefined} rel={hasDemo ? "noopener noreferrer" : undefined}>
               {hasDemo ? "Watch the demo" : "See how it works"} <span aria-hidden="true">{hasDemo ? "↗" : "↓"}</span>
             </a>
           </div>
-          <figure className={styles.preview}>
-            <div className={styles.previewBar}><span>Bob</span><span>Bill ready for review</span></div>
-            <picture>
-              <source media="(max-width: 640px)" srcSet="/images/bob-bill-review-640.webp" />
-              <img src="/images/bob-bill-review-960.webp" width={960} height={457} fetchPriority="high"
-                alt="Bob prepares a monthly ₦25,000 Airtel Home Wi-Fi bill and offers a Review bill draft button." />
-            </picture>
-            <figcaption>From the live PayEven app</figcaption>
-          </figure>
+          <LandingBob />
         </section>
 
         <section id="how-it-works" className={styles.work} aria-labelledby="work-title">
