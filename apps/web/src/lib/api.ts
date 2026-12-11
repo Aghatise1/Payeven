@@ -189,6 +189,12 @@ export const payfairApi = {
     return session;
   },
 
+  linkGoogle(code: string, verifier: string, password: string) {
+    return apiFetch<{ ok: boolean }>("/api/auth/google/link", {
+      method: "POST", body: JSON.stringify({ code, verifier, password }),
+    });
+  },
+
   setPinTimeout(timeoutMinutes: number) {
     return apiFetch<{ user: AuthUser }>("/api/auth/pin/settings", {
       method: "POST", body: JSON.stringify({ timeoutMinutes }),

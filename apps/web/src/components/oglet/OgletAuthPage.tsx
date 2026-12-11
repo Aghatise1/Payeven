@@ -1,5 +1,6 @@
 "use client";
 
+import { startGoogleOAuth } from "../../lib/googleOAuth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -556,32 +557,12 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
 
   async function handleGoogleSignIn() {
     setErrorMsg(null);
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-    if (!supabaseUrl) {
-      triggerError(
-        "To enable Google sign-in, paste NEXT_PUBLIC_SUPABASE_URL in apps/web/.env.local and enable Google in Supabase → Authentication → Providers."
-      );
-      return;
-    }
     setGoogleBusy(true);
     try {
-      const verifier = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
-        byte.toString(16).padStart(2, "0")).join("");
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-      const challenge = btoa(String.fromCharCode(...new Uint8Array(digest)))
-        .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-      sessionStorage.setItem("payeven_google_verifier", verifier);
-      const url = new URL("/auth/v1/authorize", supabaseUrl);
-      url.search = new URLSearchParams({
-        provider: "google",
-        redirect_to: `${window.location.origin}/auth/callback`,
-        code_challenge: challenge,
-        code_challenge_method: "s256",
-      }).toString();
-      window.location.assign(url);
-    } catch {
+      await startGoogleOAuth("signin");
+    } catch (error) {
       setGoogleBusy(false);
-      triggerError("Could not start Google sign-in. Use HTTPS or localhost and try again.");
+      triggerError(error instanceof Error ? error.message : "Could not start Google sign-in. Please try again.");
     }
   }
 

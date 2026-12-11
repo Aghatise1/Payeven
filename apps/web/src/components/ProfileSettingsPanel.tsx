@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { startGoogleOAuth } from "../lib/googleOAuth";
 import { payfairApi } from "../lib/api";
 import { WalletRecovery } from "./WalletRecovery";
 import {
@@ -85,6 +86,7 @@ export function ProfileSettingsPanel({
   const [balanceRefresh, setBalanceRefresh] = useState(0);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [pinSaving, setPinSaving] = useState(false);
+  const [googleConnecting, setGoogleConnecting] = useState(false);
 
   useEffect(() => {
     if (!vault.stellarPublicKey) return;
@@ -351,6 +353,31 @@ export function ProfileSettingsPanel({
             {passkeyEnrolled ? "Re-verify passkey" : "Set up passkey"}
           </button>
         </div>
+
+        {authUser && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-4 text-xs">
+            <div>
+              <p className="font-semibold text-[var(--pe-ink)]">Google sign-in</p>
+              <p className="mt-0.5 text-[var(--pe-muted)]">Connect the Google account for {authUser.email}.</p>
+            </div>
+            <button
+              type="button"
+              disabled={googleConnecting}
+              onClick={async () => {
+                setGoogleConnecting(true);
+                try {
+                  await startGoogleOAuth("link");
+                } catch (error) {
+                  setGoogleConnecting(false);
+                  onNotify(error instanceof Error ? error.message : "Could not connect Google.");
+                }
+              }}
+              className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3.5 py-2 text-xs font-semibold"
+            >
+              {googleConnecting ? "Opening Google..." : "Connect Google"}
+            </button>
+          </div>
+        )}
 
         {passkeyStatus && (
           <p className="mt-2 text-xs text-[var(--pe-muted)]">{passkeyStatus}</p>
