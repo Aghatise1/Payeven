@@ -400,8 +400,8 @@ export class MultiWalletService {
     const syncedChains: WalletChainId[] = [];
     const update = this.db.db.prepare(
       `UPDATE wallet_chains
-       SET balance_native = MAX(balance_native, ?),
-           balance_usd = MAX(balance_usd, ?)
+       SET balance_native = CASE WHEN chain_id = 'stellar' OR balance_native < ? THEN ? ELSE balance_native END,
+           balance_usd = CASE WHEN chain_id = 'stellar' OR balance_usd < ? THEN ? ELSE balance_usd END
        WHERE vault_id = ? AND chain_id = ?`
     );
 
@@ -412,10 +412,8 @@ export class MultiWalletService {
         const liveNative = await fetchOnChainNativeBalance(spec, chain.address);
         if (liveNative !== null) {
           syncedChains.push(spec.chainId);
-          if (liveNative > 0) {
-            const liveUsd = Number((liveNative * spec.usdRate).toFixed(2));
-            await update.run(liveNative, liveUsd, vaultId, spec.chainId);
-          }
+          const liveUsd = Number((liveNative * spec.usdRate).toFixed(2));
+          await update.run(liveNative, liveNative, liveUsd, liveUsd, vaultId, spec.chainId);
         }
       })
     );
@@ -432,7 +430,7 @@ export class MultiWalletService {
   ): Promise<{
     portfolio: MultiWalletPortfolio;
     note: string;
-    mode: "ON_CHAIN" | "SANDBOX_FALLBACK";
+    mode: "ON_CHAIN" | "PENDING" | "SANDBOX_FALLBACK";
     txHash: string | null;
   }> {
     const spec = CHAIN_SPECS.find((c) => c.chainId === chainId);
@@ -444,24 +442,13 @@ export class MultiWalletService {
 
     // 1. Stellar Testnet — real on-chain Friendbot
     if (chainId === "stellar") {
-      try {
-        const funded = await this.payfair.requestTestnetFunds(vaultId);
-        const liveXlm = Number(funded.balance || 10_000);
-        const liveUsd = Number((liveXlm * spec.usdRate).toFixed(2));
-        await this.db.db
-          .prepare(
-            `UPDATE wallet_chains SET balance_native = ?, balance_usd = ? WHERE vault_id = ? AND chain_id = 'stellar'`
-          )
-          .run(liveXlm, liveUsd, vaultId);
-        return {
-          portfolio: await this.getPortfolio(vaultId),
-          note: `Stellar Friendbot funded ${liveXlm.toLocaleString()} XLM on-chain ($${liveUsd.toFixed(2)}).`,
-          mode: "ON_CHAIN",
-          txHash: null,
-        };
-      } catch {
-        // Fall through to sandbox fallback below
+      const funded = await this.payfair.requestTestnetFunds(vaultId);
+      if (funded.balance === null) {
+        return { portfolio: current, note: "Friendbot accepted the request. Sync to check for XLM.", mode: "PENDING", txHash: null };
       }
+      const portfolio = await this.updateStellarBalance(vaultId, funded.balance);
+      const note = funded.status === "already-funded" ? "This wallet already has Testnet XLM." : "Stellar Friendbot funded your wallet.";
+      return { portfolio, note, mode: "ON_CHAIN", txHash: null };
     }
 
     // 2. Solana Devnet — real on-chain requestAirdrop JSON-RPC
@@ -548,46 +535,32 @@ export class MultiWalletService {
     };
   }
 
+  private async updateStellarBalance(vaultId: string, balance: string): Promise<MultiWalletPortfolio> {
+    const stellar = CHAIN_SPECS[0];
+    const native = Number(balance);
+    const usd = Number((native * stellar.usdRate).toFixed(2));
+    await this.db.db.prepare(
+      "UPDATE wallet_chains SET balance_native = ?, balance_usd = ? WHERE vault_id = ? AND chain_id = 'stellar'"
+    ).run(native, usd, vaultId);
+    return this.getPortfolio(vaultId);
+  }
+
   public async sendFromChain(
     vaultId: string,
     chainId: WalletChainId,
     input: { destination: string; amountUsd: number; memo?: string }
-  ): Promise<{ portfolio: MultiWalletPortfolio; txRef: string }> {
-    const spec = CHAIN_SPECS.find((c) => c.chainId === chainId);
-    if (!spec) throw new Error("Unsupported blockchain network.");
-
-    const row = await this.db.db
-      .prepare(
-        "SELECT balance_native, balance_usd, address FROM wallet_chains WHERE vault_id = ? AND chain_id = ?"
-      )
-      .get(vaultId, chainId) as
-      | { balance_native: number; balance_usd: number; address: string }
-      | undefined;
-
-    if (!row || !row.address) {
-      throw new Error(`Create your PayEven wallet before sending on ${spec.name}.`);
+  ): Promise<{ portfolio: MultiWalletPortfolio; txRef: string; mode: "ON_CHAIN" }> {
+    if (chainId !== "stellar") {
+      throw new Error("On-chain sending is currently available on Stellar Testnet.");
     }
-    if (input.amountUsd > row.balance_usd) {
-      throw new Error(
-        `Insufficient ${spec.name} balance ($${row.balance_usd.toFixed(2)} available). Request Testnet tokens from the faucet first.`
-      );
-    }
-
-    const nativeAmount = Number((input.amountUsd / spec.usdRate).toFixed(6));
-    const txRef = `${chainId}_tx_${crypto.randomBytes(6).toString("hex")}`;
-
-    await this.db.db
-      .prepare(
-        `UPDATE wallet_chains
-         SET balance_native = MAX(0, balance_native - ?),
-             balance_usd = MAX(0, balance_usd - ?)
-         WHERE vault_id = ? AND chain_id = ?`
-      )
-      .run(nativeAmount, input.amountUsd, vaultId, chainId);
-
-    return {
-      portfolio: await this.getPortfolio(vaultId),
-      txRef,
-    };
+    const portfolio = await this.getPortfolio(vaultId);
+    if (!portfolio.hasWallet) throw new Error("Create your PayEven wallet before sending.");
+    const amount = (input.amountUsd / CHAIN_SPECS[0].usdRate).toFixed(7);
+    if (Number(amount) <= 0) throw new Error("Amount is below the smallest supported XLM unit.");
+    const txRef = await this.payfair.sendTestnetXlm(vaultId, input.destination, amount, input.memo);
+    const updated = await this.payfair.getTestnetWalletBalance(vaultId)
+      .then((balance) => balance === null ? portfolio : this.updateStellarBalance(vaultId, balance))
+      .catch(() => portfolio);
+    return { portfolio: updated, txRef, mode: "ON_CHAIN" };
   }
 }

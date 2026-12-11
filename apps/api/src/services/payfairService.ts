@@ -505,6 +505,21 @@ export class PayFairService {
     return StrKey.isValidEd25519PublicKey(address) ? this.stellar.getTestnetXlmBalance(address) : null;
   }
 
+  public async sendTestnetXlm(vaultId: string, destination: string, amount: string, memo?: string) {
+    if (!StrKey.isValidEd25519PublicKey(destination)) {
+      throw new Error("Enter a valid Stellar Testnet address.");
+    }
+    if (memo && Buffer.byteLength(memo, "utf8") > 28) {
+      throw new Error("Stellar memos must be 28 bytes or fewer.");
+    }
+    const { secretKey } = await this.getTestnetWalletRecovery(vaultId);
+    const balance = await this.getTestnetWalletBalance(vaultId);
+    if (balance === null || Number(balance) < Number(amount)) {
+      throw new Error("Insufficient on-chain XLM. Fund your wallet before sending.");
+    }
+    return this.stellar.sendTestnetXlm(secretKey, destination, amount, memo);
+  }
+
   public async requestTestnetFunds(vaultId: string): Promise<{ status: "funded" | "already-funded" | "pending"; balance: string | null }> {
     const vault = await this.getVaultRowOrThrow(vaultId);
     if (!StrKey.isValidEd25519PublicKey(vault.stellar_public_key)) {

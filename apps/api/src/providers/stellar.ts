@@ -64,6 +64,27 @@ export class StellarTestnetProvider {
     return account.balances.find((item) => item.asset_type === "native")?.balance ?? "0";
   }
 
+  public async sendTestnetXlm(secret: string, destination: string, amount: string, memo?: string): Promise<string> {
+    const signer = Keypair.fromSecret(secret);
+    const source = await this.server.loadAccount(signer.publicKey());
+    const fee = await this.server.fetchBaseFee();
+    const builder = new TransactionBuilder(source, {
+      fee: String(Math.max(fee, 100)),
+      networkPassphrase: this.networkPassphrase,
+    }).addOperation(Operation.payment({ destination, asset: Asset.native(), amount }));
+    if (memo) builder.addMemo(Memo.text(memo));
+    const transaction = builder.setTimeout(30).build();
+    transaction.sign(signer);
+    try {
+      return (await this.server.submitTransaction(transaction)).hash;
+    } catch {
+      const hash = transaction.hash().toString("hex");
+      const confirmed = await this.server.transactions().transaction(hash).call().catch(() => null);
+      if (confirmed?.successful) return hash;
+      throw new Error(`Stellar did not confirm the transfer. Check transaction ${hash} on Stellar Testnet before retrying.`);
+    }
+  }
+
   public async provisionDemoVault(): Promise<ProvisionedStellarVault> {
     const mainKp = Keypair.random();
     const yieldKp = Keypair.random();
