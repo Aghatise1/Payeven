@@ -546,6 +546,26 @@ describe("PayFairService core treasury engine", () => {
     assert.equal(await auth.getSessionUser(loggedIn.token), null);
   });
 
+  it("understands greetings, mixed greetings and finance questions without a provider", async (t) => {
+    const snapshot = await createTestService().createEmptyVault("Demo User");
+    const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("No provider expected"); });
+    for (const greeting of ["hi Bob", "HI, Bob!", "Good morning Bob.", "Bob, hello"]) {
+      const answer = await buildBobReplyAsync(greeting, snapshot);
+      assert.match(answer.text, /Hi Demo! I’m Bob/);
+    }
+    assert.match((await buildBobReplyAsync("Hi Bob, calculate 24 x 4!", snapshot)).text, /96/);
+    assert.match((await buildBobReplyAsync("calculate 24 check", snapshot)).text, /operation/);
+    assert.match((await buildBobReplyAsync("Bob, what is 15% of ₦24,000?", snapshot)).text, /3,600/);
+    const finance = await buildBobReplyAsync("Hi Bob, what is the difference between APR and APY?", snapshot);
+    assert.match(finance.text, /borrowing cost.*compounding/);
+    assert.deepEqual(finance.actions, []);
+    assert.match((await buildBobReplyAsync("What is compound interest?", snapshot)).text, /interest already earned/);
+    assert.match((await buildBobReplyAsync("How can I start saving?", snapshot)).text, /income/);
+    assert.match((await buildBobReplyAsync("Review my subscriptions", snapshot)).text, /no active prepaid cards/);
+    assert.match((await buildBobReplyAsync("Hi Bob what's my balance?", snapshot)).text, /available/);
+    assert.equal(network.mock.callCount(), 0);
+  });
+
   it("answers Bob’s coin capability and arithmetic questions without an AI provider", async () => {
     const service = createTestService();
     const snapshot = await service.createDemoVault("Chat Test");
@@ -556,7 +576,7 @@ describe("PayFairService core treasury engine", () => {
 
     const math = await buildBobReplyAsync("What is 12 times 4?", snapshot);
     assert.equal(math.text, "12 × 4 = 48.");
-    assert.match(buildBobReply("Can birds sleep while flying?", snapshot).text, /couldn’t answer/i);
+    assert.match(buildBobReply("Can birds sleep while flying?", snapshot).text, /budget, a fee, or a savings goal/i);
     assert.match(buildBobReply("What is my vault balance?", snapshot).text, /your vault holds/i);
   });
 
