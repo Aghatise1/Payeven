@@ -152,9 +152,7 @@ const TASK_DOMAIN_KEYWORDS: Record<string, RegExp> = {
 };
 
 function isGreetingOrIntro(text: string): boolean {
-  return /^(hi|hey|hello|yo|i|sup|who are you|what can you do|help|intro|introduce yourself)[!?. ]*$/i.test(
-    text.trim()
-  );
+  return /^(?:(?:hi+|hey+|hello+|yo|sup|good\s+(?:morning|afternoon|evening))(?:[\s,.!]+(?:there|@?bob))?|who are you|what can you do|help|intro|introduce yourself)[!?. ]*$/i.test(text.trim());
 }
 
 function isWithinBobDomain(text: string, tasks: string[]): boolean {
