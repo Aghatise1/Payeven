@@ -203,6 +203,55 @@ describe("PayFairService core treasury engine", () => {
     await db.db.prepare("UPDATE auth_email_codes SET expires_at = 1 WHERE email = ?").run("expired@example.test");
     assert.equal(await codes.consume("expired@example.test", "reset", expired), false);
   });
+  it("links verified Google sign-in to the same password account and retains its PIN and recovery", async (t) => {
+    const db = new PayFairDatabase(":memory:");
+    const service = new PayFairService({
+      db,
+      cardIssuer: new SandboxCardIssuerProvider(),
+      stellar: new MockStellarProvider(),
+      ai: new AIAgentProvider(),
+      storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-google")),
+    });
+    const secret = "synthetic-test-google-code-secret-32";
+    const auth = new LocalAuthService(db, service, secret);
+    const codes = new AuthEmailCodes(db, secret);
+    for (const [name, value] of Object.entries({ SUPABASE_URL: "https://example.test", SUPABASE_ANON_KEY: "synthetic-key" })) {
+      const old = process.env[name];
+      process.env[name] = value;
+      t.after(() => {
+        if (old === undefined) delete process.env[name];
+        else process.env[name] = old;
+      });
+    }
+    const email = "link-test@example.test";
+    const password = "synthetic-verified-password";
+    const code = await codes.issue(email, "signup");
+    assert.ok(code);
+    const session = await auth.signUp({ name: "Google Test", email, password, code });
+    const user = await auth.setupPin(session.user.id, "2468");
+    let googleEmail = "different@example.test";
+    t.mock.method(globalThis, "fetch", async () => Response.json({
+      user: { id: "synthetic-google-id", email: googleEmail, email_confirmed_at: "2026-01-01", identities: [{ provider: "google" }] },
+    }));
+    await assert.rejects(auth.linkSupabaseGoogleCode(user, "code", "verifier", password), /matches your PayEven email/);
+    googleEmail = email;
+    await assert.rejects(auth.exchangeSupabaseGoogleCode("code", "verifier"), /Connect Google in Settings/);
+    await assert.rejects(auth.linkSupabaseGoogleCode(user, "code", "verifier", "wrong-password"), /Incorrect PayEven password/);
+    await auth.linkSupabaseGoogleCode(user, "code", "verifier", password);
+    const googleSession = await auth.exchangeSupabaseGoogleCode("code", "verifier");
+    assert.equal(googleSession.user.id, user.id);
+    assert.equal(googleSession.user.vaultId, user.vaultId);
+    assert.equal(await auth.pinAccess(googleSession.token, googleSession.user), "unlock");
+    assert.equal((await auth.login({ email, password })).user.id, user.id);
+    const reset = await codes.issue(email, "reset");
+    assert.ok(reset);
+    const newPassword = "synthetic-replacement-password";
+    await auth.resetPassword(email, reset, newPassword);
+    assert.equal((await auth.login({ email, password: newPassword })).user.id, user.id);
+    assert.equal((await auth.exchangeSupabaseGoogleCode("code", "verifier")).user.id, user.id);
+    await db.close();
+  });
+
   it("requires PIN enrolment, relocks idle and fresh sessions, and creates a wallet on the same vault", async () => {
     const db = new PayFairDatabase(":memory:");
     const receiptsDir = path.join(os.tmpdir(), "payfair-test-pin-wallet");

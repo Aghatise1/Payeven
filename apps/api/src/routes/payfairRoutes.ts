@@ -87,12 +87,28 @@ export function createPayFairRouter(
       res.json({ ok: true });
     }));
     const timeoutSchema = z.object({ timeoutMinutes: z.number().int().min(0).max(60) });
+    const googleCode = z.object({
+      code: z.string().min(1).max(256),
+      verifier: z.string().regex(/^[a-f0-9]{64}$/),
+    });
     router.post("/auth/google", asyncHandler(async (req, res) => {
-      const { code, verifier } = z.object({
-        code: z.string().min(1).max(256),
-        verifier: z.string().regex(/^[a-f0-9]{64}$/),
-      }).parse(req.body);
+      const { code, verifier } = googleCode.parse(req.body);
       res.json(await auth.exchangeSupabaseGoogleCode(code, verifier));
+    }));
+    router.post("/auth/google/link", asyncHandler(async (req, res) => {
+      const token = extractBearerToken(req);
+      const user = await auth.getSessionUser(token);
+      if (!user) {
+        res.status(401).json({ error: "Sign in with your PayEven password before connecting Google." });
+        return;
+      }
+      if (await auth.pinAccess(token, user, true) !== "ready") {
+        res.status(423).json({ error: "Unlock PayEven with your PIN, then start Connect Google again." });
+        return;
+      }
+      const { code, verifier, password } = googleCode.extend({ password: z.string().min(1).max(128) }).parse(req.body);
+      await auth.linkSupabaseGoogleCode(user, code, verifier, password);
+      res.json({ ok: true });
     }));
     router.post("/auth/pin/:operation", asyncHandler(async (req, res) => {
       const token = extractBearerToken(req);

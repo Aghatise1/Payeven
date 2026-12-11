@@ -23,8 +23,12 @@ export interface AuthRepository {
   verifyPin(userId: string, pin: string): Promise<boolean>;
   updatePinSettings(userId: string, timeoutMinutes: number): Promise<AuthUser>;
   exchangeSupabaseGoogleCode(code: string, verifier: string): Promise<AuthSessionResponse>;
+  linkSupabaseGoogleCode(user: AuthUser, code: string, verifier: string, password: string): Promise<void>;
 }
 
+// A linked password account keeps email recovery. Google-only accounts have
+// a generated password and an unprefixed salt until they set a local password.
+const LINKED_PASSWORD_SALT_PREFIX = "linked:";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
 function hashPassword(password: string, salt: string): string {
@@ -52,9 +56,9 @@ export class LocalAuthService implements AuthRepository {
   public async requestEmailCode(rawEmail: string, purpose: EmailCodePurpose): Promise<boolean> {
     if (!this.codes.enabled) return false;
     const email = rawEmail.trim().toLowerCase();
-    const account = await this.db.db.prepare("SELECT email_verified_at, supabase_user_id FROM users WHERE email = ?")
-      .get(email) as { email_verified_at: string | null; supabase_user_id: string | null } | undefined;
-    const eligible = purpose === "signup" ? !account : Boolean(account?.email_verified_at && !account.supabase_user_id);
+    const account = await this.db.db.prepare("SELECT email_verified_at, supabase_user_id, password_salt FROM users WHERE email = ?")
+      .get(email) as { email_verified_at: string | null; supabase_user_id: string | null; password_salt: string } | undefined;
+    const eligible = purpose === "signup" ? !account : Boolean(account?.email_verified_at && (!account.supabase_user_id || account.password_salt.startsWith(LINKED_PASSWORD_SALT_PREFIX)));
     const code = await this.codes.issue(email, purpose);
     if (eligible && code) {
       // Do not expose account existence or provider response details.
@@ -66,13 +70,15 @@ export class LocalAuthService implements AuthRepository {
   public async resetPassword(rawEmail: string, code: string, password: string): Promise<void> {
     const email = rawEmail.trim().toLowerCase();
     const user = await this.db.db.prepare(
-      "SELECT id FROM users WHERE email = ? AND email_verified_at IS NOT NULL AND supabase_user_id IS NULL"
-    ).get(email) as { id: string } | undefined;
+      "SELECT id, supabase_user_id FROM users WHERE email = ? AND email_verified_at IS NOT NULL AND (supabase_user_id IS NULL OR password_salt LIKE ?)"
+    ).get(email, LINKED_PASSWORD_SALT_PREFIX + "%") as { id: string; supabase_user_id: string | null } | undefined;
     if (!user || !(await this.codes.consume(email, "reset", code))) throw new Error("Invalid or expired code.");
-    const salt = crypto.randomBytes(16).toString("hex");
-    const hash = hashPassword(password, salt);
     await this.db.db.transaction(async () => {
-      await this.db.db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?").run(hash, salt, user.id);
+      await this.db.db.lockRow("users", user.id);
+      const current = await this.db.db.prepare("SELECT supabase_user_id FROM users WHERE id = ?").get(user.id) as { supabase_user_id: string | null } | undefined;
+      if (!current) throw new Error("Invalid or expired code.");
+      const salt = (current.supabase_user_id ? LINKED_PASSWORD_SALT_PREFIX : "") + crypto.randomBytes(16).toString("hex");
+      await this.db.db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?").run(hashPassword(password, salt), salt, user.id);
       await this.db.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id);
     });
     await this.sendAccountAlert(user.id, "Password changed", "Your PayEven password was reset and existing sessions were signed out.");
@@ -292,7 +298,7 @@ export class LocalAuthService implements AuthRepository {
     return await this.getUserByIdOrThrow(userId);
   }
 
-  public async exchangeSupabaseGoogleCode(code: string, verifier: string): Promise<AuthSessionResponse> {
+  private async readGoogleIdentity(code: string, verifier: string) {
     const supabaseUrl = process.env.SUPABASE_URL?.trim();
     const apiKey = process.env.SUPABASE_ANON_KEY?.trim();
     if (!supabaseUrl || !apiKey) {
@@ -325,6 +331,32 @@ export class LocalAuthService implements AuthRepository {
       throw new Error("Google did not return a verified identity.");
     }
 
+    return { supaUser, email };
+  }
+
+  public async linkSupabaseGoogleCode(user: AuthUser, code: string, verifier: string, password: string): Promise<void> {
+    const { supaUser, email } = await this.readGoogleIdentity(code, verifier);
+    await this.db.db.transaction(async () => {
+      await this.db.db.lockRow("users", user.id);
+      const local = await this.db.db.prepare("SELECT email, supabase_user_id, password_hash, password_salt FROM users WHERE id = ?").get(user.id) as {
+        email: string; supabase_user_id: string | null; password_hash: string; password_salt: string;
+      } | undefined;
+      if (!local || local.email !== email) throw new Error("Choose the Google account that matches your PayEven email.");
+      if (!verifyPassword(password, local.password_salt, local.password_hash)) throw new Error("Incorrect PayEven password. Start the link again from Settings.");
+      if (local.supabase_user_id === supaUser.id) return;
+      if (local.supabase_user_id || await this.db.db.prepare("SELECT id FROM users WHERE supabase_user_id = ?").get(supaUser.id)) {
+        throw new Error("This Google sign-in is already linked. Contact PayEven support if you need help.");
+      }
+      const salt = LINKED_PASSWORD_SALT_PREFIX + crypto.randomBytes(16).toString("hex");
+      await this.db.db.prepare(
+        "UPDATE users SET supabase_user_id = ?, email_verified_at = COALESCE(email_verified_at, ?), password_salt = ?, password_hash = ? WHERE id = ?"
+      ).run(supaUser.id, new Date().toISOString(), salt, hashPassword(password, salt), user.id);
+    });
+    await this.sendAccountAlert(user.id, "Google linked to PayEven", "A Google sign-in method was added to your PayEven account.");
+  }
+
+  public async exchangeSupabaseGoogleCode(code: string, verifier: string): Promise<AuthSessionResponse> {
+    const { supaUser, email } = await this.readGoogleIdentity(code, verifier);
     const existing = await this.db.db
       .prepare("SELECT * FROM users WHERE supabase_user_id = ?")
       .get(supaUser.id) as
@@ -359,7 +391,7 @@ export class LocalAuthService implements AuthRepository {
     }
 
     if ((await this.db.db.prepare("SELECT 1 FROM users WHERE email = ?").get(email))) {
-      throw new Error("This email already has a PayEven account. Sign in with your password.");
+      throw new Error("This email already has a PayEven account. Sign in with your password, then choose Connect Google in Settings.");
     }
     const displayName =
       supaUser.user_metadata?.full_name?.trim() ||
