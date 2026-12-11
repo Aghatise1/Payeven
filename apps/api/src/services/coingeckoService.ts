@@ -39,6 +39,17 @@ const KNOWN_IDS: Record<string, { id: string; symbol: string; name: string; netw
 const publicApi = "https://api.coingecko.com/api/v3";
 type CoinGeckoSource = "coingecko_pro" | "coingecko_public";
 
+const providerCooldowns = new Map<string, number>();
+const DEFAULT_RATE_LIMIT_WAIT_MS = 60_000;
+
+function retryAt(header: string | null, now: number): number {
+  if (header === null) return now + DEFAULT_RATE_LIMIT_WAIT_MS;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds > 0) return now + seconds * 1000;
+  const date = Date.parse(header);
+  return Number.isFinite(date) && date > now ? date : now + DEFAULT_RATE_LIMIT_WAIT_MS;
+}
+
 async function requestCoinGecko<T>(endpoint: string): Promise<{ data: T; source: CoinGeckoSource } | null> {
   const pro = process.env.COINGECKO_PRO_API_KEY?.trim();
   const demo = (process.env.COINGECKO_DEMO_API_KEY || process.env.COINGECKO_API_KEY)?.trim();
@@ -48,12 +59,21 @@ async function requestCoinGecko<T>(endpoint: string): Promise<{ data: T; source:
     { url: publicApi, key: null, source: "coingecko_public" as const },
   ];
   for (const provider of providers) {
+    const providerId = provider.key?.[0] ?? "public";
+    if ((providerCooldowns.get(providerId) ?? 0) > Date.now()) continue;
     const headers = new Headers({ accept: "application/json" });
     if (provider.key) headers.set(provider.key[0], provider.key[1]);
     try {
       const response = await fetch(provider.url + endpoint, { headers, signal: AbortSignal.timeout(4_000) });
       if (response.ok) return { data: await response.json() as T, source: provider.source };
       if (response.status === 404) return null;
+      if (response.status === 429) {
+        providerCooldowns.set(providerId, retryAt(response.headers.get("retry-after"), Date.now()));
+        // A demo key still uses the public host. Avoid an immediate keyless retry on that host.
+        if (providerId === "x-cg-demo-api-key") {
+          providerCooldowns.set("public", Math.max(providerCooldowns.get("public") ?? 0, providerCooldowns.get(providerId)!));
+        }
+      }
       console.warn("[CoinGecko] Request failed", provider.key?.[0] ?? "public", response.status);
     } catch (error) {
       console.warn("[CoinGecko] Connection failed", provider.key?.[0] ?? "public", error instanceof Error ? error.name : "UnknownError");
