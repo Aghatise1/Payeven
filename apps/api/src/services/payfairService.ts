@@ -428,11 +428,13 @@ export class PayFairService {
   }
 
   public async getDashboardSnapshot(vaultId: string): Promise<DashboardSnapshot> {
-    const vaultRow = await this.getVaultRowOrThrow(vaultId);
-    const cards = await this.listCards(vaultId);
-    const tasks = await this.listTasks(vaultId);
-    const proposals = await this.listProposals(vaultId);
-    const transactions = await this.listTransactions(vaultId);
+    const { vaultRow, cards, tasks, proposals, transactions } = await this.db.db.transaction(async () => ({
+      vaultRow: await this.getVaultRowOrThrow(vaultId),
+      cards: await this.listCards(vaultId),
+      tasks: await this.listTasks(vaultId),
+      proposals: await this.listProposals(vaultId),
+      transactions: await this.listTransactions(vaultId),
+    }));
 
     const turboPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
       ? (JSON.parse(vaultRow.turbo_policy_json) as TurboPolicy)

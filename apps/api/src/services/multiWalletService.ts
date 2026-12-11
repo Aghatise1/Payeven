@@ -271,17 +271,13 @@ export class MultiWalletService {
   ) {}
 
   public async getPortfolio(vaultId: string): Promise<MultiWalletPortfolio> {
-    const snap = await this.payfair.getDashboardSnapshot(vaultId);
-    const rows = await this.db.db
-      .prepare(
-        "SELECT chain_id, address, balance_native, usd_rate, balance_usd FROM wallet_chains WHERE vault_id = ?"
-      )
-      .all(vaultId) as unknown as WalletChainRow[];
-
-    const byChain = new Map<WalletChainId, WalletChainRow>();
-    for (const r of rows) byChain.set(r.chain_id, r);
-
-    const stellarAddress = snap.vault.stellarPublicKey || byChain.get("stellar")?.address || "";
+    const records = await this.db.db.prepare(
+      "SELECT v.stellar_public_key, c.chain_id, c.address, c.balance_native, c.usd_rate, c.balance_usd FROM vaults v LEFT JOIN wallet_chains c ON c.vault_id = v.id WHERE v.id = ?"
+    ).all(vaultId) as unknown as Array<{ stellar_public_key: string | null; chain_id: null } | (WalletChainRow & { stellar_public_key: string | null })>;
+    if (records.length === 0) throw new Error("Vault not found.");
+    const rows = records.filter((row): row is WalletChainRow & { stellar_public_key: string | null } => row.chain_id !== null);
+    const byChain = new Map(rows.map(row => [row.chain_id, row]));
+    const stellarAddress = records[0].stellar_public_key || byChain.get("stellar")?.address || "";
     const hasWallet = Boolean(stellarAddress) || rows.length > 0;
 
     const chains: ChainWalletAccount[] = CHAIN_SPECS.map((spec) => {

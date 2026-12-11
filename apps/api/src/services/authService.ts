@@ -178,7 +178,7 @@ export class LocalAuthService implements AuthRepository {
     }
 
     const token = await this.createSession(row.id);
-    await this.sendAccountAlert(row.id, "New PayEven sign-in", "A new session signed in. If this was not you, change your password.");
+    void this.sendAccountAlert(row.id, "New PayEven sign-in", "A new session signed in. If this was not you, change your password.").catch(() => {});
     return {
       token,
       user: {
@@ -375,7 +375,7 @@ export class LocalAuthService implements AuthRepository {
       await this.db.db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?")
         .run(new Date().toISOString(), existing.id, email);
       const token = await this.createSession(existing.id);
-      await this.sendAccountAlert(existing.id, "New Google sign-in", "A new PayEven session signed in with Google.");
+      void this.sendAccountAlert(existing.id, "New Google sign-in", "A new PayEven session signed in with Google.").catch(() => {});
       return {
         token,
         user: {
