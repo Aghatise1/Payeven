@@ -122,7 +122,7 @@ export function CardFlowerDeck({
     };
   }
 
-  function selectCardByIndex(idx: number) {
+  function selectCardByIndex(idx: number, focus = false) {
     if (cards.length === 0) return;
     const bounded = Math.max(0, Math.min(cards.length - 1, idx));
     const target = cards[bounded];
@@ -131,6 +131,7 @@ export function CardFlowerDeck({
     setMerchantError(null);
     const el = cardRefs.current[target.id];
     if (el) {
+      if (focus) el.focus({ preventScroll: true });
       el.scrollIntoView({
         behavior: reduceMotion ? "auto" : "smooth",
         block: "nearest",
@@ -142,16 +143,16 @@ export function CardFlowerDeck({
   function handleGalleryKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.key === "ArrowRight") {
       e.preventDefault();
-      selectCardByIndex(selectedIndex + 1);
+      selectCardByIndex(selectedIndex + 1, true);
     } else if (e.key === "ArrowLeft") {
       e.preventDefault();
-      selectCardByIndex(selectedIndex - 1);
+      selectCardByIndex(selectedIndex - 1, true);
     } else if (e.key === "Home") {
       e.preventDefault();
-      selectCardByIndex(0);
+      selectCardByIndex(0, true);
     } else if (e.key === "End") {
       e.preventDefault();
-      selectCardByIndex(cards.length - 1);
+      selectCardByIndex(cards.length - 1, true);
     }
   }
 
@@ -278,9 +279,8 @@ export function CardFlowerDeck({
 
       {/* STRAIGHT, FACE-ON SCROLLABLE / SWIPEABLE GALLERY (Zero overlap, zero clipping, drag-safe) */}
       <div
-        role="listbox"
+        role="group"
         aria-label="Virtual prepaid debit cards"
-        tabIndex={0}
         onKeyDown={handleGalleryKeyDown}
         className="pe-glass-panel rounded-2xl p-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] sm:p-5"
       >
@@ -309,8 +309,8 @@ export function CardFlowerDeck({
                   cardRefs.current[card.id] = el;
                 }}
                 type="button"
-                role="option"
-                aria-selected={isSelected}
+                tabIndex={isSelected ? 0 : -1}
+                aria-pressed={isSelected}
                 onPointerDown={(e) => {
                   dragOrigin.current = {
                     x: e.clientX,
@@ -328,8 +328,8 @@ export function CardFlowerDeck({
                     dragOrigin.current.dragged = true;
                   }
                 }}
-                onClick={() => {
-                  if (dragOrigin.current.dragged) {
+                onClick={(event) => {
+                  if (event.detail && dragOrigin.current.dragged) {
                     dragOrigin.current.dragged = false;
                     return;
                   }
@@ -441,6 +441,7 @@ export function CardFlowerDeck({
             return (
               <button
                 key={`pill-${card.id}`}
+                aria-pressed={active}
                 type="button"
                 onClick={() => selectCardByIndex(index)}
                 className={`pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors ${

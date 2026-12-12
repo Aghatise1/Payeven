@@ -1,5 +1,6 @@
 /* PayEven workspace: graphite content, silver controls, colourful Bobs. */
 .pe-workspace {
+  --chart-active:#634cb5; --chart-idle:#916400; --chart-frozen:#b82e4d;
   --pe-bg: #f4f3f0;
   --pe-subtle: #ecebe7;
   --pe-rail: rgba(255,255,255,.92);
@@ -20,6 +21,7 @@
   min-height: 100dvh;
 }
 .dark .pe-workspace {
+  --chart-active:#b7a6ff; --chart-idle:#ffce63; --chart-frozen:#ff8192;
   --pe-bg: #101012;
   --pe-subtle: rgba(255,255,255,.055);
   --pe-rail: rgba(28,28,31,.76);

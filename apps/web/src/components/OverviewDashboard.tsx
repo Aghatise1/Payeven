@@ -499,7 +499,7 @@ export function OverviewDashboard({
                   cy="56"
                   r={donutR}
                   fill="none"
-                  stroke="#b7b7c2"
+                  stroke="var(--chart-active)"
                   strokeWidth="10"
                   strokeDasharray={`${healthyArc} ${donutC}`}
                   strokeDashoffset="0"
@@ -510,7 +510,7 @@ export function OverviewDashboard({
                     cy="56"
                     r={donutR}
                     fill="none"
-                    stroke="#F0B90B"
+                    stroke="var(--chart-idle)"
                     strokeWidth="10"
                     strokeDasharray={`${idleArc} ${donutC}`}
                     strokeDashoffset={-healthyArc}
@@ -522,7 +522,7 @@ export function OverviewDashboard({
                     cy="56"
                     r={donutR}
                     fill="none"
-                    stroke="#F2542D"
+                    stroke="var(--chart-frozen)"
                     strokeWidth="10"
                     strokeDasharray={`${frozenArc} ${donutC}`}
                     strokeDashoffset={-(healthyArc + idleArc)}
@@ -541,7 +541,7 @@ export function OverviewDashboard({
           <div className="space-y-1.5 text-xs">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-[var(--pe-muted)]">
-                <span className="h-2 w-2 rounded-full bg-[#b7b7c2]" />
+                <span className="h-2 w-2 rounded-full bg-[var(--chart-active)]" />
                 Active
               </span>
               <span className="font-mono font-semibold text-[var(--pe-ink)] tabular-nums">
@@ -550,7 +550,7 @@ export function OverviewDashboard({
             </div>
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-[var(--pe-muted)]">
-                <span className="h-2 w-2 rounded-full bg-[#F0B90B]" />
+                <span className="h-2 w-2 rounded-full bg-[var(--chart-idle)]" />
                 Idle watch
               </span>
               <span className="font-mono font-semibold text-[var(--pe-ink)] tabular-nums">
@@ -559,7 +559,7 @@ export function OverviewDashboard({
             </div>
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-2 text-[var(--pe-muted)]">
-                <span className="h-2 w-2 rounded-full bg-[#F2542D]" />
+                <span className="h-2 w-2 rounded-full bg-[var(--chart-frozen)]" />
                 Frozen
               </span>
               <span className="font-mono font-semibold text-[var(--pe-ink)] tabular-nums">
