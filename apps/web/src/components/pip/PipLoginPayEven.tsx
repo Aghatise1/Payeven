@@ -656,7 +656,7 @@ export function PipLoginPayEven() {
   return (
     <div className={s.pageWrap}>
       <header className={s.topBar}>
-        <Link href="/">&larr; PayEven</Link>
+        <a href="/">&larr; PayEven</a>
         <div className={s.topRight}>
           <Link href="/signup">Sign up</Link>
           <Link href="/dashboard" className={s.vaultPill}>

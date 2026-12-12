@@ -567,7 +567,7 @@ export function OgletSignUpPayEven() {
   return (
     <div className={s.viewport}>
       <header className={s.topBar}>
-        <Link href="/">&larr; PayEven</Link>
+        <a href="/">&larr; PayEven</a>
         <div className={s.topRight}>
           <Link href="/login">Sign in</Link>
           <Link href="/dashboard" className={s.vaultPill}>

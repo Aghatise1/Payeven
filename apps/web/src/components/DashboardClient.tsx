@@ -4,7 +4,6 @@ import { SolPaymentProvider } from "./SolPayment";
 
 import dynamic from "next/dynamic";
 
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -720,7 +719,7 @@ export function DashboardClient() {
               sidebarCollapsed ? "flex-col gap-3" : "justify-between gap-2 px-1"
             }`}
           >
-            <Link
+            <a
               href="/"
               title="PayEven Home"
               className="inline-flex items-center gap-2.5 text-[var(--pe-ink)] transition-opacity duration-150 hover:opacity-80"
@@ -731,7 +730,7 @@ export function DashboardClient() {
                   PayEven
                 </span>
               )}
-            </Link>
+            </a>
 
             <button
               type="button"
@@ -889,12 +888,12 @@ export function DashboardClient() {
                 </p>
               )}
               <div className="mt-3 flex items-center justify-between border-t border-[var(--pe-border)] pt-3">
-                <Link
+                <a
                   href="/"
                   className="text-[11px] text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
                 >
                   Home
-                </Link>
+                </a>
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -925,9 +924,9 @@ export function DashboardClient() {
                 {mobileMenuOpen ? <X size={17} /> : <List size={17} />}
               </button>
 
-              <Link href="/" className="hidden shrink-0 items-center gap-2 sm:inline-flex lg:hidden">
+              <a href="/" className="hidden shrink-0 items-center gap-2 sm:inline-flex lg:hidden">
                 <PayEvenMark />
-              </Link>
+              </a>
 
               <div className="flex min-w-0 items-center gap-1.5 text-xs">
                 <span className="hidden text-[var(--pe-muted)] sm:inline">
@@ -1020,7 +1019,7 @@ export function DashboardClient() {
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 px-1">
-                    <Link
+                    <a
                       href="/"
                       onClick={() => setMobileMenuOpen(false)}
                       className="inline-flex items-center gap-2.5 text-[var(--pe-ink)]"
@@ -1029,7 +1028,7 @@ export function DashboardClient() {
                       <span className="text-[15px] font-semibold tracking-tight">
                         PayEven
                       </span>
-                    </Link>
+                    </a>
 
                     <button
                       type="button"
@@ -1139,13 +1138,13 @@ export function DashboardClient() {
                     </p>
                   )}
                   <div className="mt-3 flex items-center justify-between border-t border-[var(--pe-border)] pt-3">
-                    <Link
+                    <a
                       href="/"
                       onClick={() => setMobileMenuOpen(false)}
                       className="text-[11px] text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
                     >
                       Home
-                    </Link>
+                    </a>
                     <button
                       type="button"
                       onClick={() => {

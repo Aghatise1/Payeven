@@ -41,7 +41,7 @@ export function Navbar() {
     <>
       <header className="sticky top-0 z-40 h-15 border-b border-[var(--pe-border)] bg-[var(--pe-bg)]/92 backdrop-blur-md">
         <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-          <Link
+          <a
             href="/"
             className="inline-flex items-center gap-2.5 text-[var(--pe-ink)] transition-opacity duration-150 hover:opacity-80"
           >
@@ -49,7 +49,7 @@ export function Navbar() {
             <span className="text-[15px] font-semibold tracking-tight">
               PayEven
             </span>
-          </Link>
+          </a>
 
           <nav
             aria-label="Primary navigation"

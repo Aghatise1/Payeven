@@ -576,7 +576,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   return (
     <div className={s.viewport}>
       <header className={s.topBar}>
-        <Link href="/">&larr; PayEven</Link>
+        <a href="/">&larr; PayEven</a>
         <Link href={mode === "login" ? "/signup" : "/login"}>
           {mode === "login" ? "Sign up" : "Sign in"}
         </Link>

@@ -8,6 +8,9 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  async rewrites() {
+    return [{ source: "/", destination: "/payeven.html" }];
+  },
   async headers() {
     return [
       {
