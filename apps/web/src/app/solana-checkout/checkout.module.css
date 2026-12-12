@@ -1,64 +1,55 @@
-.page {
-  min-height: 100dvh;
-  background: radial-gradient(ellipse at 50% 0%, #29292d, #101013 68%);
-  color: #f5f5f7;
-  padding: clamp(1rem, 4vw, 3rem);
-}
-.header, .panel { width: min(100%, 38rem); margin-inline: auto; }
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: clamp(2rem, 4vw, 3rem); }
-.header a { font-size: 1.2rem; font-weight: 750; }
-.header span { color: #d7d7dd; font-size: .85rem; }
-.panel {
-  border: 1px solid #47474d;
-  border-radius: 1.5rem;
-  background: #222227;
-  padding: clamp(1.25rem, 5vw, 2.75rem);
-}
-.panel h1 { font-size: clamp(1.9rem, 6vw, 3rem); line-height: 1.05; letter-spacing: -.055em; margin: 0 0 .75rem; font-weight: 750; }
+.sheet { margin:auto; width:min(94vw,30rem); max-height:92dvh; overflow:auto; overscroll-behavior:contain; background:var(--pe-card-solid); color:var(--pe-ink); border:1px solid var(--pe-border-strong); border-radius:24px; padding:clamp(18px,4vw,28px); }
+.sheet::backdrop { background:#08080bbc; }
+.header { display:flex; align-items:center; justify-content:space-between; font-size:14px; color:var(--pe-muted); }
+.header button { width:40px; height:40px; border-radius:50%; background:var(--pe-subtle); color:var(--pe-ink); font-size:23px; cursor:pointer; }
+.panel .title { font-size:1.7rem; line-height:1.15; letter-spacing:-.035em; overflow-wrap:anywhere; margin-top:.65rem; }
 .panel h2 { font-size: 1rem; font-weight: 700; margin: 0 0 .45rem; }
-.panel p { color: #d1d1d8; margin: .65rem 0; }
+.panel p { color: var(--pe-muted); margin: .65rem 0; }
 .form, .form label { display: grid; gap: .55rem; }
 .form { gap: 1rem; margin-top: 1.75rem; }
-.form input {
+.form :is(input, textarea) {
   box-sizing: border-box;
   min-width: 0;
   width: 100%;
   min-height: 2.8rem;
   padding: .65rem .85rem;
   color: inherit;
-  background: #17171a;
+  background: var(--pe-subtle);
   border: 1px solid #84848d;
   border-radius: .65rem;
 }
 .panel button {
   min-height: 2.8rem;
   padding: .55rem 1rem;
-  background: #f5f5f7;
-  color: #151519;
+  background: var(--pe-invert-bg);
+  color: var(--pe-invert-ink);
   font-weight: 700;
   border-radius: .65rem;
   cursor: pointer;
 }
 .panel button:disabled { opacity: .58; cursor: wait; }
-.panel :is(a, button, input):focus-visible { outline: 2px solid #f8cd72; outline-offset: 3px; }
+.panel :is(a, button, input, textarea):focus-visible { outline: 2px solid var(--pe-ink); outline-offset: 3px; }
 .result { border-top: 1px solid #47474d; margin-top: 1.5rem; padding-top: 1.25rem; }
 .result strong { font-size: 1.7rem; }
-.result a { color: #f8cd72; text-decoration: underline; text-underline-offset: .2em; }
+.result a { color: var(--pe-ink); text-decoration: underline; text-underline-offset: .2em; }
 .quoteHeading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .75rem; }
-.source { color: #c1c1ca; font-size: .8rem; }
+.source { color: var(--pe-muted); font-size: .8rem; }
 .source a { color: inherit; }
 .result button { display: block; margin-top: 1rem; }
 .address { overflow-wrap: anywhere; }
-.panel .error { color: #ffb6ad; }
+.panel .error { color: var(--chart-frozen); }
 
 .form label { min-width:0; font-size:.92rem; font-weight:550; }
-.form input { font-size:1rem; font-weight:400; font-variant-numeric:tabular-nums; }
+.form :is(input, textarea) { font-size:1rem; font-weight:400; font-variant-numeric:tabular-nums; }
 .result strong { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .result button { width:100%; }
-.panel button:hover:enabled { background:#ffdc87; }
+.panel button:hover:enabled { background:#ffdc87; color:#171719; }
 @media(prefers-reduced-motion:no-preference) {
+  .sheet[open] { animation:reveal 180ms ease-out; }
   .panel button { transition:background-color 140ms, transform 140ms; }
   .panel button:active:enabled { transform:scale(.985); }
   .result { animation:reveal 200ms ease-out; }
 }
 @keyframes reveal { from { opacity:.5; transform:translateY(5px); } }
+
+.form textarea { overflow-wrap:anywhere; resize:vertical; line-height:1.4; min-height:4.4rem; }

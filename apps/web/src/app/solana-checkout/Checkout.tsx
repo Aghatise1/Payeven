@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Connection, type PublicKey, type Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { assertQuotedTransfer, createQuote, DEVNET_RPC, formatSol, makeTransfer, MAX_NETWORK_FEE, verifyTransfer, type CheckoutQuote } from "@/lib/solanaCheckout";
+import type { Payment } from "@/components/SolPayment";
 import styles from "./checkout.module.css";
 
 type Wallet = {
@@ -14,11 +15,16 @@ type PendingTransfer = { signature: string; sender: string; lastValidBlockHeight
 type Receipt = NonNullable<Awaited<ReturnType<typeof verifyTransfer>>>;
 
 const rpc = new Connection(DEVNET_RPC, { commitment: "confirmed", disableRetryOnRateLimit: true });
-const PENDING_KEY = "payeven-solana-checkout-pending";
+
 const explorer = (signature: string) => "https://explorer.solana.com/tx/" + signature + "?cluster=devnet";
 
-export default function Checkout() {
-  const [amount, setAmount] = useState("30.00");
+// Match the demo conversion used in multiWalletService.
+const DEMO_NGN_PER_USD = 1550;
+export default function Checkout({ initial, storageKey, onDone }: {
+  initial: Payment; storageKey: string; onDone: () => void;
+}) {
+  const [bill, setBill] = useState(initial.bill);
+  const [amount, setAmount] = useState(initial.bill ? (initial.bill.ngn / DEMO_NGN_PER_USD).toFixed(2) : initial.usd ?? "");
   const [recipient, setRecipient] = useState("");
   const [quote, setQuote] = useState<CheckoutQuote>();
   const [pending, setPending] = useState<PendingTransfer>();
@@ -32,16 +38,18 @@ export default function Checkout() {
     return () => window.clearTimeout(timer);
   }, [quote, pending]);
   const locked = useRef(false);
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
   useEffect(() => {
     try {
-      const saved = sessionStorage.getItem(PENDING_KEY);
-      if (!saved) {
-        const usd = new URLSearchParams(location.search).get("usd");
-        if (usd !== null) setAmount(usd);
-        return;
-      }
-      const previous = JSON.parse(saved) as { transfer: PendingTransfer; quote: CheckoutQuote };
+      const saved = sessionStorage.getItem(storageKey);
+      if (!saved) return;
+      const previous = JSON.parse(saved) as { transfer: PendingTransfer; quote: CheckoutQuote; bill?: Payment["bill"] };
+      setBill(previous.bill);
       setAmount(previous.quote.usd.toFixed(2));
       setRecipient(previous.quote.recipient);
       setQuote(previous.quote);
@@ -49,13 +57,13 @@ export default function Checkout() {
     } catch {
       // The checkout remains usable when browser storage is blocked.
     }
-  }, []);
+  }, [storageKey]);
 
   function clearTransfer() {
     setPending(undefined);
     setQuote(undefined);
     try {
-      sessionStorage.removeItem(PENDING_KEY);
+      sessionStorage.removeItem(storageKey);
     } catch {
       // The current page can still clear its checkout state.
     }
@@ -80,6 +88,7 @@ export default function Checkout() {
     event.preventDefault();
     void run("Getting quote…", async () => {
       setQuote(undefined);
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(recipient)) throw new Error("Enter a valid Solana wallet address.");
       const response = await fetch("/api/solana-checkout/quote", { cache: "no-store" });
       if (!response.ok) throw new Error("CoinGecko pricing is unavailable. A live quote is required to continue.");
       const market = await response.json() as { priceUsd: number; fetchedAt: string };
@@ -114,6 +123,7 @@ export default function Checkout() {
       const block = await rpc.getLatestBlockhash("confirmed");
       const transaction = makeTransfer(currentQuote, publicKey, block.blockhash);
       setBusy("Review and sign the Devnet transfer in Phantom…");
+      if (!active.current) return;
       const signed = await wallet.signTransaction(transaction);
       if (signed.recentBlockhash !== block.blockhash || !signed.signature || !signed.verifySignatures()) {
         throw new Error("Phantom did not return a valid signature for this Devnet transfer.");
@@ -123,6 +133,7 @@ export default function Checkout() {
       if (fee === null) throw new Error("The network fee could not be verified. Get a fresh quote.");
       if (fee > MAX_NETWORK_FEE) throw new Error("The network fee exceeds the checkout limit.");
       if (Date.now() >= currentQuote.expiresAt) throw new Error("The quote expired before submission. Get a fresh quote.");
+      if (!active.current) return;
       const serialized = signed.serialize();
       const transfer = {
         signature: bs58.encode(signed.signature),
@@ -132,7 +143,7 @@ export default function Checkout() {
       setBusy("Submitting to Solana Devnet…");
       setPending(transfer);
       try {
-        sessionStorage.setItem(PENDING_KEY, JSON.stringify({ transfer, quote: currentQuote }));
+        sessionStorage.setItem(storageKey, JSON.stringify({ transfer, quote: currentQuote, bill }));
       } catch {
         // The signature is still available on this page if storage is blocked.
       }
@@ -152,22 +163,18 @@ export default function Checkout() {
   function reset() {
     setReceipt(undefined);
     clearTransfer();
+    onDone();
     setError("");
   }
 
   return (
-    <main className={styles.page} id="main-content">
-      <header className={styles.header}>
-        <a href="/">PayEven</a>
-        <span>Solana Devnet</span>
-      </header>
-      <section className={styles.panel} aria-labelledby="checkout-title">
-        <h1 id="checkout-title">Pay a bill with SOL</h1>
-        <p>Use test SOL from Phantom. Your PayEven balance stays separate.</p>
+    <section className={styles.panel} aria-labelledby="checkout-title">
+        <h2 id="checkout-title" className={styles.title}>{bill ? bill.title : "Send SOL"}</h2>
+        {bill && <p>₦{bill.ngn.toLocaleString("en-NG")} · Demo rate ₦1,550 per dollar. This test transfer leaves the bill scheduled.</p>}
         <form onSubmit={requestQuote} className={styles.form}>
           <label>
-            Bill amount (USD)
-            <input required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" value={amount} disabled={!!busy || !!pending} onChange={event => {
+            Amount (USD)
+            <input readOnly={!!bill} required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" value={amount} disabled={!!busy || !!pending} onChange={event => {
               setError("");
               setAmount(event.target.value);
               setQuote(undefined);
@@ -175,10 +182,10 @@ export default function Checkout() {
           </label>
           <label>
             Recipient Solana wallet
-            <input required minLength={32} autoComplete="off" spellCheck={false} maxLength={44} value={recipient}
+            <textarea required rows={2} autoComplete="off" autoCapitalize="none" spellCheck={false} value={recipient}
               disabled={!!busy || !!pending} onChange={event => {
                 setError("");
-              setRecipient(event.target.value.trim());
+                setRecipient(event.target.value.trim());
                 setQuote(undefined);
               }} />
           </label>
@@ -203,12 +210,12 @@ export default function Checkout() {
             <a href={explorer(pending.signature)} target="_blank" rel="noreferrer">View transaction on Solana Explorer ↗</a>
             <button type="button" disabled={!!busy} onClick={receipt ? reset : () => {
               void run("Checking Solana…", async () => { await checkTransfer(pending, quote); });
-            }}>{receipt ? "Start another checkout" : "Check confirmation"}</button>
+            }}>{receipt ? "Done" : "Check confirmation"}</button>
           </section>
         )}
         {busy && busy !== "Getting quote…" && <p role="status">{busy}</p>}
         {error && <p role="alert" className={styles.error}>{error}</p>}
       </section>
-    </main>
+
   );
 }

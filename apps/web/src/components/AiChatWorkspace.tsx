@@ -1,5 +1,7 @@
 "use client";
 
+import { useSolPayment } from "./SolPayment";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
@@ -222,6 +224,7 @@ export function AiChatWorkspace({
   const [lookAt, setLookAt] = useState<{ x: number; y: number } | null>(null);
   const [thinking, setThinking] = useState(false);
   const [orbPromptsOpen, setOrbPromptsOpen] = useState(true);
+  const openPayment = useSolPayment();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const threadRef = useRef<HTMLDivElement>(null);
@@ -507,7 +510,7 @@ export function AiChatWorkspace({
         id: "a_" + Date.now(), role: "agent", agentId: selectedAgent, timestamp: nowLabel,
         text: conversion
           ? "I can check prices, but this Devnet checkout only transfers SOL. There’s no token swap or bridge connected."
-          : "Review the bill amount and enter the recipient in checkout. Phantom signs with its own Devnet SOL balance. Your PayEven balance stays unchanged.",
+          : "Review the bill amount and enter the recipient. Phantom signs with its own Devnet SOL balance. Your PayEven balance stays unchanged.",
         checkoutUsd: conversion ? undefined : usd || "",
       }]);
       requestRef.current = null;
@@ -886,7 +889,7 @@ export function AiChatWorkspace({
                         >
                           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>
 
-                          {msg.checkoutUsd !== undefined && <a className="mt-2 inline-flex min-h-11 items-center underline" href={"/solana-checkout?usd=" + encodeURIComponent(msg.checkoutUsd)}>Review SOL payment →</a>}
+                          {msg.checkoutUsd !== undefined && <button type="button" className="mt-2 inline-flex min-h-11 cursor-pointer items-center underline" onClick={() => openPayment({ usd: msg.checkoutUsd })}>Review SOL payment →</button>}
                           {msg.actions && msg.actions.length > 0 && (
                             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--pe-border)] pt-2.5">
                               {msg.actions.map((act) => act.kind === "review_wallet" ? (

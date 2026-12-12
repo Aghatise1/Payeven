@@ -1,5 +1,7 @@
 "use client";
 
+import { useSolPayment } from "./SolPayment";
+
 import { useMemo, useState } from "react";
 import {
   ArrowSquareOut,
@@ -85,6 +87,7 @@ export function TaskStudio({
   onCreateBill,
 }: BillsViewProps) {
   const draft = bobAction?.kind === "review_bill" ? bobAction.bill : null;
+  const openPayment = useSolPayment();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(Boolean(draft));
   const [entryMode, setEntryMode] = useState<"single" | "batch">("single");
@@ -281,7 +284,14 @@ export function TaskStudio({
                         {formatNgn(task.totalAmountNgn)}
                       </span>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {task.recipients.length === 1 && (
+                          <button type="button" disabled={busy}
+                            onClick={() => openPayment({ bill: { title: task.title, ngn: task.totalAmountNgn } })}
+                            className="pe-press min-h-10 cursor-pointer rounded-xl border border-[var(--pe-border-strong)] px-3 text-xs font-semibold">
+                            Pay with SOL
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busy}

@@ -1,5 +1,7 @@
 "use client";
 
+import { useSolPayment } from "./SolPayment";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowClockwise,
@@ -156,8 +158,9 @@ export function WalletHub({
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [actionBusy, setActionBusy] = useState(false);
+  const openPayment = useSolPayment();
   const [view, setView] = useState<"main" | "faucet">("main");
-  const [modal, setModal] = useState<"none" | "receive" | "send">("none");
+  const [modal, setModal] = useState<"none" | "receive" | "send" | "choose">("none");
   const [search, setSearch] = useState("");
   const [selectedChain, setSelectedChain] = useState<WalletChainId>("stellar");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -363,7 +366,7 @@ export function WalletHub({
           <h2 className="mt-4 text-xl font-semibold tracking-tight">
             Create your Wallet
           </h2>
-          <a className="inline-flex min-h-11 items-center text-sm underline" href="/solana-checkout">Or pay with Phantom on Devnet ↗</a>
+          <button type="button" className="inline-flex min-h-11 cursor-pointer items-center text-sm underline" onClick={() => openPayment({})}>Send SOL with Phantom</button>
           <div className="mt-4 flex items-center justify-center -space-x-2">
             {(["stellar", "ethereum", "base", "polygon", "solana", "ton", "sui"] as WalletChainId[]).map(
               (cid) => (
@@ -536,7 +539,7 @@ export function WalletHub({
             onClick={() => {
               setSendError("");
               setSelectedChain("stellar");
-              setModal("send");
+              setModal("choose");
             }}
             className="pe-press flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-3 py-2.5 text-xs font-semibold text-[var(--pe-invert-ink)]"
           >
@@ -555,10 +558,6 @@ export function WalletHub({
         </div>
       </section>
 
-      <a href="/solana-checkout" className="pe-glass-panel flex flex-wrap items-center justify-between gap-2 rounded-2xl p-5 text-sm">
-        <strong>Pay a bill with SOL ↗</strong>
-        <span className="text-[var(--pe-muted)]">Phantom · Solana Devnet</span>
-      </a>
 
       {/* Coins Held Section (Shows ONLY owned coins; clean empty state if none) */}
       <section className="pe-glass-panel rounded-2xl p-5">
@@ -631,7 +630,7 @@ export function WalletHub({
           aria-labelledby="receive-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
         >
-          <div className="pe-glass-panel w-full max-w-md rounded-2xl p-5 text-[var(--pe-ink)] shadow-2xl">
+          <div className="pe-glass-panel max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl p-5 text-[var(--pe-ink)] shadow-2xl">
             <div className="flex items-center justify-between gap-3">
               <h3 id="receive-modal-title" className="text-base font-semibold">
                 Receive
@@ -681,7 +680,7 @@ export function WalletHub({
       )}
 
       {/* Floating Send Modal (No Page Shift) */}
-      {modal === "send" && activeSendChain && (
+      {(modal === "send" || modal === "choose") && activeSendChain && (
         <div
           role="dialog"
           aria-modal="true"
@@ -703,7 +702,18 @@ export function WalletHub({
               </button>
             </div>
 
-            <form onSubmit={handleSendSubmit} className="mt-4 space-y-4">
+            {modal === "choose" ? (
+              <div className="mt-4 grid gap-3">
+                <button type="button" onClick={() => setModal("send")}
+                  className="pe-press flex min-h-14 cursor-pointer items-center justify-between rounded-xl border border-[var(--pe-border-strong)] px-4 text-sm font-semibold">
+                  PayEven Wallet <span className="text-xs text-[var(--pe-muted)]">{activeSendChain.name} →</span>
+                </button>
+                <button type="button" onClick={() => { setModal("none"); openPayment({}); }}
+                  className="pe-press flex min-h-14 cursor-pointer items-center justify-between rounded-xl border border-[var(--pe-border-strong)] px-4 text-sm font-semibold">
+                  Phantom <span className="text-xs text-[var(--pe-muted)]">Solana Devnet →</span>
+                </button>
+              </div>
+            ) : <form onSubmit={handleSendSubmit} className="mt-4 space-y-4">
               <label className="block text-xs font-medium">
                 Recipient ({activeSendChain.name})
                 <input
@@ -788,7 +798,7 @@ export function WalletHub({
                   ? "Sending…"
                   : `Send $${Number(sendAmountUsd || 0).toFixed(2)} ${activeSendChain.symbol}`}
               </button>
-            </form>
+            </form>}
           </div>
         </div>
       )}

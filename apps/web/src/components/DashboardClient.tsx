@@ -1,5 +1,7 @@
 "use client";
 
+import { SolPaymentProvider } from "./SolPayment";
+
 import dynamic from "next/dynamic";
 
 import Link from "next/link";
@@ -699,6 +701,7 @@ export function DashboardClient() {
   }
 
   return (
+    <SolPaymentProvider key={vault.id} vaultId={vault.id}>
     <div className="pe-glass-canvas flex min-h-screen flex-col text-[var(--pe-ink)] lg:flex-row">
       {/* Collapsible Apple Liquid Glass Left Sidebar */}
       <motion.aside
@@ -1614,5 +1617,6 @@ export function DashboardClient() {
         }}
       />
     </div>
+    </SolPaymentProvider>
   );
 }
