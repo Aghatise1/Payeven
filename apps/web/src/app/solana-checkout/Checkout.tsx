@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Connection, type PublicKey, type Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { payfairApi } from "@/lib/api";
 import { createQuote, DEVNET_RPC, formatSol, makeTransfer, verifyTransfer, type CheckoutQuote } from "@/lib/solanaCheckout";
 import styles from "./checkout.module.css";
 
@@ -72,10 +71,9 @@ export default function Checkout() {
     event.preventDefault();
     void run("Getting quote…", async () => {
       setQuote(undefined);
-      const market = await payfairApi.lookupCoinGeckoToken("solana");
-      if (market.id !== "solana" || market.source === "fallback" || market.priceUsd === null) {
-        throw new Error("CoinGecko pricing is unavailable. A live quote is required to continue.");
-      }
+      const response = await fetch("/api/solana-checkout/quote", { cache: "no-store" });
+      if (!response.ok) throw new Error("CoinGecko pricing is unavailable. A live quote is required to continue.");
+      const market = await response.json() as { priceUsd: number; fetchedAt: string };
       setQuote(createQuote(amount, recipient, market.priceUsd, market.fetchedAt));
     });
   }
