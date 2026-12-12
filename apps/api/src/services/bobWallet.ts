@@ -150,7 +150,7 @@ export async function bobWalletReply(vaultId: string, message: string, selection
       return reviewBuy(vaultId, intel, intel.priceUsd, amountUsd);
     }
     return {
-      text: "How much would you like to spend to buy " + asset.name + "? Enter 10 for $10, an amount in naira, or a crypto amount like 0.2 SOL.",
+      text: "How much would you like to spend to buy " + asset.name + "? Choose Naira or Crypto below.",
       actions: [{ kind: "buy_coin", label: "Buy " + asset.symbol, contract: "",
         token: seal(vaultId, { type: "selection", contract: asset.symbol, coinName: asset.name }) }],
     };
