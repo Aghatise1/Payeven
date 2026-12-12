@@ -236,7 +236,31 @@ export function AiChatWorkspace({
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const vaultId = snapshot.vault.id;
   const storageKey = "bob-current-"+vaultId;
-  const [currency,setCurrency] = useState("USD");
+  const [currency,setCurrency] = useState("NGN");
+  const [buySymbol,setBuySymbol] = useState("");
+  const [balances,setBalances] = useState<NonNullable<DashboardSnapshot["simulatedAssets"]>>([]);
+  const [scan,setScan] = useState<"idle"|"loading"|"ready"|"error">("idle");
+  const scanId=useRef(0);
+  function selectNaira(){
+    scanId.current++;
+    setScan("idle");
+    setCurrency("NGN");
+    setChatError("");
+  }
+  async function scanWallet(){
+    const id=++scanId.current;
+    setCurrency("");
+    setScan("loading");
+    setChatError("");
+    try{
+      const latest=await payfairApi.getVault(vaultId);
+      if(id!==scanId.current)return;
+      if(!latest.simulatedAssets)throw Error("Wallet unavailable");
+      setBalances(latest.simulatedAssets.filter(a=>!a.contract && a.units>0 && a.symbol!==buySymbol &&
+        /^(BTC|ETH|SOL|XLM|POL|USDC|USDT|JUP|WIF|PYTH|BONK|TON|SUI)$/.test(a.symbol)));
+      setScan("ready");
+    }catch{if(id===scanId.current)setScan("error")}
+  }
   const [historyError,setHistoryError] = useState("");
   const [clearing,setClearing] = useState(false);
   const currentId = useRef("");
@@ -248,7 +272,7 @@ export function AiChatWorkspace({
     try {sessionStorage.setItem(storageKey,currentId.current)} catch {}
     setInput("");
     setWalletSelection(undefined);
-    setCurrency("USD");
+    selectNaira();
   }
   useEffect(()=>{
     let cancelled=false;
@@ -458,7 +482,7 @@ export function AiChatWorkspace({
         behavior: "smooth",
       });
     }
-  }, [messages.length]);
+  }, [messages.length,scan]);
 
 
   function inferMoodFromText(text: string): BobMood {
@@ -510,7 +534,16 @@ export function AiChatWorkspace({
   }
 
   async function sendPrompt(raw: string) {
-    const text = walletSelection && currency !== "USD" && /^[\d,.]+$/.test(raw.trim()) ? raw.trim()+" "+currency : raw.trim();
+    const numeric=/^[\d,.]+$/.test(raw.trim());
+    if(walletSelection && numeric && currency==="NGN" && Number(raw.replaceAll(",","")) < 15.5){
+      setChatError("Enter at least ₦15.50. For a dollar amount, include $.");
+      return;
+    }
+    if(walletSelection && numeric && !currency){
+      setChatError("Select an asset or switch to Naira.");
+      return;
+    }
+    const text = walletSelection && numeric ? raw.trim()+" "+currency : raw.trim();
     if (!text || requestRef.current) return;
     const request = new AbortController();
     requestRef.current = request;
@@ -587,7 +620,7 @@ export function AiChatWorkspace({
       const reply = await payfairApi.chatWithBob(snapshot.vault.id, text, request.signal, undefined, isAmount ? walletSelection : undefined);
       if (request.signal.aborted) return;
       const buy = reply.actions.find(action=>action.kind==="buy_coin");
-      if(buy?.kind==="buy_coin" && !buy.contract){setWalletSelection(buy.token);setCurrency("USD")}
+      if(buy?.kind==="buy_coin" && !buy.contract){setBuySymbol(buy.label.replace(/^Buy /i,"").toUpperCase());setWalletSelection(buy.token);selectNaira()}
       if (reply.actions.some(action => action.kind === "review_wallet") || /quote expired/i.test(reply.text)) setWalletSelection(undefined);
       const agentMsg: ChatMessage = {
         id: `a_${Date.now() + 1}`,
@@ -635,10 +668,10 @@ export function AiChatWorkspace({
 
   async function executeAction(action: ChatAction) {
     if (action.kind === "buy_coin") {
-      setCurrency("USD"); setWalletSelection(action.token);
+      selectNaira(); setBuySymbol(action.label.replace(/^Buy /i,"").toUpperCase()); setWalletSelection(action.token);
       setMessages(previous => [...previous, {
         id: "wallet-amount-" + Date.now(), role: "agent", agentId: selectedAgent,
-        text: "How much would you like to spend? Try $10, ₦15,500 or 10 USDC.",
+        text: "How much would you like to spend?",
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       }]);
       return;
@@ -1034,13 +1067,27 @@ export function AiChatWorkspace({
                 </AnimatePresence>
 
                 {walletSelection && !thinking && (
-                  <div className="flex flex-wrap items-center gap-3 text-sm">
-                  <label>Pay with <select className="min-h-10 rounded-lg bg-[var(--pe-card-solid)] px-2" value={currency} onChange={e=>setCurrency(e.target.value)}>
-                    <optgroup label="Demo cash"><option>USD</option><option>NGN</option></optgroup>
-                    <optgroup label="Simulated crypto">{["USDC","USDT","SOL","BTC","ETH"].map(v=><option key={v}>{v}</option>)}</optgroup>
-                  </select></label>
-                  <button type="button" className="self-start rounded-lg border border-[var(--pe-border)] px-3 py-1.5 text-xs"
-                    onClick={() => setWalletSelection(undefined)}>Cancel purchase draft</button></div>
+                  <section className="pe-funding" aria-label="Payment source">
+                    <div className="flex items-center gap-2">
+                      <div className="pe-switch grow" role="group" aria-label="Pay with">
+                        <button type="button" aria-pressed={currency==="NGN"} onClick={selectNaira}>Naira</button>
+                        <button type="button" aria-pressed={currency!=="NGN"} onClick={scanWallet}>Crypto</button>
+                      </div>
+                      <button type="button" className="grid size-11 place-items-center rounded-full hover:bg-[var(--pe-subtle)]" aria-label="Cancel purchase draft"
+                        onClick={()=>{selectNaira();setWalletSelection(undefined)}}><X size={17}/></button>
+                    </div>
+                    <div role="status" className="text-sm">
+                      {scan==="loading" && <p>Checking wallet…</p>}
+                      {scan==="error" && <button type="button" onClick={scanWallet}>Couldn’t load balances. Retry</button>}
+                      {scan==="ready" && (balances.length ? <p>Which asset would you like to use?</p> : <p>No other supported assets in your simulated wallet. Try Naira.</p>)}
+                    </div>
+                    {scan==="ready" && !!balances.length && <div className="pe-assets">
+                      {balances.map(a=><button key={a.symbol} type="button" aria-pressed={a.symbol===currency}
+                        onClick={()=>{setCurrency(a.symbol);setChatError("");composerRef.current?.focus()}}>
+                        <strong>{a.symbol}</strong><span>{a.units.toLocaleString("en-US",{maximumSignificantDigits:10})}</span>
+                      </button>)}
+                    </div>}
+                  </section>
                 )}
                 {thinking && (
                   <div className="flex items-center gap-3 text-xs text-[var(--pe-muted)]">
@@ -1082,7 +1129,7 @@ export function AiChatWorkspace({
                 value={input}
                 maxLength={MAX_BOB_MESSAGE_LENGTH}
                 aria-label={`Message ${profile.name}`}
-                placeholder={`Ask ${profile.name} anything…`}
+                placeholder={walletSelection ? (currency ? "Amount in "+(currency==="NGN"?"naira (₦)":currency) : "Choose an asset") : `Ask ${profile.name} anything…`}
                 className="text-[16px] sm:text-sm"
                 onChange={(e) => {
                   setInput(e.target.value);

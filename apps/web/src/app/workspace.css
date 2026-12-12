@@ -182,3 +182,11 @@
 .pe-flow button > span { height:128px; display:flex; justify-content:center; gap:2px; border-bottom:1px solid var(--pe-muted); margin-bottom:6px; }
 .pe-flow button i { width:min(34%,18px); height:100%; transform-origin:bottom; border-radius:4px 4px 0 0; }
 @media (prefers-reduced-motion:no-preference) { .pe-flow button i { transition:transform 180ms ease-out; } }
+
+.pe-funding { width:min(100%,25rem); align-self:flex-start; color:var(--pe-ink) }
+.pe-funding .pe-switch,.pe-funding .pe-switch button { border-radius:999px }
+.pe-funding .pe-switch { min-width:0 }
+.pe-funding [role=status]:not(:empty) { margin:14px 6px 10px }
+.pe-assets { display:grid; gap:6px; max-height: min(28dvh,220px); overflow:auto; padding:4px }
+.pe-assets button { cursor:pointer; display:flex; justify-content:space-between; padding:12px 18px; min-height:44px; border:1px solid var(--pe-border); background:var(--pe-card); border-radius:99px; font-size:14px; font-variant-numeric:tabular-nums }
+.pe-assets button[aria-pressed=true] { background:var(--pe-blue); color:#101012 }
