@@ -1,10 +1,10 @@
 .viewport {
   --paper: #efebe4;
   --ink: #141218;
-  --muted: rgba(20, 18, 24, 0.56);
-  --placeholder: rgba(20, 18, 24, 0.34);
+  --muted: #59565e;
+  --placeholder: #6c6872;
   --ok: #d6d6df;
-  --error: #e5383b;
+  --error: #b32131;
   --weak: #f59e0b;
   --font: var(--font-outfit), "Outfit", ui-sans-serif, sans-serif;
 

@@ -363,6 +363,7 @@ export function WalletHub({
           <h2 className="mt-4 text-xl font-semibold tracking-tight">
             Create your Wallet
           </h2>
+          <a className="inline-flex min-h-11 items-center text-sm underline" href="/solana-checkout">Or pay with Phantom on Devnet ↗</a>
           <div className="mt-4 flex items-center justify-center -space-x-2">
             {(["stellar", "ethereum", "base", "polygon", "solana", "ton", "sui"] as WalletChainId[]).map(
               (cid) => (
@@ -476,15 +477,17 @@ export function WalletHub({
                         >
                           <ArrowSquareOut size={13} />
                         </a>
-                        <button
+                        {c.chainId === "solana" ? (
+                          <a href="https://faucet.solana.com/" target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center text-sm underline">Devnet faucet ↗</a>
+                        ) : <button
                           type="button"
                           disabled={actionBusy}
                           onClick={() => void handleFaucet(c.chainId)}
                           className="pe-press inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-3.5 py-1.5 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-50"
                         >
                           <Drop size={13} weight="fill" />
-                          <span>{c.chainId === "stellar" || c.chainId === "solana" ? `Get ${c.symbol}` : "Simulate funding"}</span>
-                        </button>
+                          <span>{c.chainId === "stellar" ? `Get ${c.symbol}` : "Simulate funding"}</span>
+                        </button>}
                       </div>
                     </div>
                   ))}
@@ -551,6 +554,11 @@ export function WalletHub({
           </button>
         </div>
       </section>
+
+      <a href="/solana-checkout" className="pe-glass-panel flex flex-wrap items-center justify-between gap-2 rounded-2xl p-5 text-sm">
+        <strong>Pay a bill with SOL ↗</strong>
+        <span className="text-[var(--pe-muted)]">Phantom · Solana Devnet</span>
+      </a>
 
       {/* Coins Held Section (Shows ONLY owned coins; clean empty state if none) */}
       <section className="pe-glass-panel rounded-2xl p-5">

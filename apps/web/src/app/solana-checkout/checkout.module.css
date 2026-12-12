@@ -5,7 +5,7 @@
   padding: clamp(1rem, 4vw, 3rem);
 }
 .header, .panel { width: min(100%, 38rem); margin-inline: auto; }
-.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: clamp(2rem, 7vw, 5rem); }
+.header { display: flex; justify-content: space-between; align-items: center; margin-bottom: clamp(2rem, 4vw, 3rem); }
 .header a { font-size: 1.2rem; font-weight: 750; }
 .header span { color: #d7d7dd; font-size: .85rem; }
 .panel {
@@ -21,12 +21,13 @@
 .form { gap: 1rem; margin-top: 1.75rem; }
 .form input {
   box-sizing: border-box;
+  min-width: 0;
   width: 100%;
   min-height: 2.8rem;
   padding: .65rem .85rem;
   color: inherit;
   background: #17171a;
-  border: 1px solid #57575e;
+  border: 1px solid #84848d;
   border-radius: .65rem;
 }
 .panel button {
@@ -49,3 +50,15 @@
 .result button { display: block; margin-top: 1rem; }
 .address { overflow-wrap: anywhere; }
 .panel .error { color: #ffb6ad; }
+
+.form label { min-width:0; font-size:.92rem; font-weight:550; }
+.form input { font-size:1rem; font-weight:400; font-variant-numeric:tabular-nums; }
+.result strong { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.result button { width:100%; }
+.panel button:hover:enabled { background:#ffdc87; }
+@media(prefers-reduced-motion:no-preference) {
+  .panel button { transition:background-color 140ms, transform 140ms; }
+  .panel button:active:enabled { transform:scale(.985); }
+  .result { animation:reveal 200ms ease-out; }
+}
+@keyframes reveal { from { opacity:.5; transform:translateY(5px); } }

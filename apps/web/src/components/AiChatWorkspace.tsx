@@ -34,6 +34,7 @@ interface ChatMessage {
   text: string;
   timestamp: string;
   actions?: ChatAction[];
+  checkoutUsd?: string;
 }
 
 interface ChatSession {
@@ -497,6 +498,21 @@ export function AiChatWorkspace({
       }
     }
 
+    const bill = /\b(?:pay|send|checkout)\b/i.test(text) && /\bsol(?:ana)?\b/i.test(text);
+    const conversion = /\b(?:convert|swap|exchange|bridge)\b/i.test(text) && /\b(?:btc|bitcoin|sol|solana|usdt|usdc)\b/i.test(text);
+    if (conversion || bill) {
+      setWalletSelection(undefined);
+      const usd = text.match(/(?:\$|\bUSD\s*)(\d+(?:\.\d{1,2})?)(?!\d|[.,]\d)/i)?.[1];
+      setMessages(prev => [...prev, {
+        id: "a_" + Date.now(), role: "agent", agentId: selectedAgent, timestamp: nowLabel,
+        text: conversion
+          ? "I can check prices, but this Devnet checkout only transfers SOL. There’s no token swap or bridge connected."
+          : "Review the bill amount and enter the recipient in checkout. Phantom signs with its own Devnet SOL balance. Your PayEven balance stays unchanged.",
+        checkoutUsd: conversion ? undefined : usd || "",
+      }]);
+      requestRef.current = null;
+      return;
+    }
     setThinking(true);
 
     try {
@@ -870,6 +886,7 @@ export function AiChatWorkspace({
                         >
                           <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>
 
+                          {msg.checkoutUsd !== undefined && <a className="mt-2 inline-flex min-h-11 items-center underline" href={"/solana-checkout?usd=" + encodeURIComponent(msg.checkoutUsd)}>Review SOL payment →</a>}
                           {msg.actions && msg.actions.length > 0 && (
                             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--pe-border)] pt-2.5">
                               {msg.actions.map((act) => act.kind === "review_wallet" ? (
@@ -891,9 +908,9 @@ export function AiChatWorkspace({
                                       {act.draft.recipients.map(recipient => <li key={recipient}>{recipient}</li>)}
                                     </ol>
                                   )}
-                                  <p>Balance debit · {act.amountNgn.toLocaleString("en-NG", { style: "currency", currency: "NGN" })}</p>
+                                  <p>PayEven debit · {act.amountNgn.toLocaleString("en-NG", { style: "currency", currency: "NGN" })}</p>
                                   {walletReviews[act.token]?.status === "saved" ? (
-                                    <p role="status" className="font-semibold">Approved. Saved to your activity.</p>
+                                    <p role="status" className="font-semibold">Simulation saved to your activity.</p>
                                   ) : walletReviews[act.token]?.status === "dismissed" ? (
                                     <p role="status">Dismissed</p>
                                   ) : (

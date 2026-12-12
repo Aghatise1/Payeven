@@ -106,38 +106,27 @@ export function OverviewDashboard({
     Math.round((allocatedCardsTotal / Math.max(1, totalTreasury)) * 100)
   );
 
-  // Chart data (6M / 12M Yield + Swept Savings) — strictly grounded in real vault balances (no fake minimums)
-  const hasYieldOrSavings = vault.yieldBalanceNgn > 0 || vault.totalSavedNgn > 0;
+
   const chartData = useMemo(() => {
-    const baseYield = vault.yieldBalanceNgn;
-    const baseSaved = vault.totalSavedNgn;
-    const monthlyRate = vault.yieldApy / 100 / 12;
-    const months = chartRange === "6m" ? 6 : 12;
+    const count = chartRange === "6m" ? 6 : 12;
     const now = new Date();
-
-    return Array.from({ length: months }, (_, i) => {
-      const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
-      const label = d.toLocaleDateString("en-US", { month: "short" });
-      const yieldVal = hasYieldOrSavings
-        ? Math.round(baseYield * Math.pow(1 + monthlyRate, i))
-        : 0;
-      const sweptVal = hasYieldOrSavings
-        ? Math.round(baseSaved * (0.35 + i * 0.16))
-        : 0;
-      return {
-        label,
-        fullMonth: d.toLocaleDateString("en-US", {
-          month: "long",
-          year: "numeric",
-        }),
-        yieldVal,
-        sweptVal,
-        total: yieldVal + sweptVal,
-      };
+    return Array.from({ length: count }, (_, index) => {
+      const month = new Date(now.getFullYear(), now.getMonth() - count + index + 1, 1);
+      let incoming = 0, outgoing = 0;
+      for (const tx of snapshot.transactions) {
+        const date = new Date(tx.createdAt);
+        if (tx.status !== "SETTLED" || date.getFullYear() !== month.getFullYear() ||
+            date.getMonth() !== month.getMonth()) continue;
+        if (tx.kind === "VAULT_FUND") incoming += tx.amountNgn;
+        if (tx.kind === "CARD_CHARGE" || tx.kind === "TASK_BATCH_PAYOUT") outgoing += tx.amountNgn;
+      }
+      return { incoming, outgoing, total: incoming - outgoing,
+        label: month.toLocaleDateString("en-US", { month: "short" }),
+        fullMonth: month.toLocaleDateString("en-US", { month: "long", year: "numeric" }) };
     });
-  }, [chartRange, hasYieldOrSavings, vault.yieldBalanceNgn, vault.totalSavedNgn, vault.yieldApy]);
+  }, [chartRange, snapshot.transactions]);
 
-  const maxChartTotal = Math.max(1, ...chartData.map((d) => d.total));
+  const peak = Math.max(1, ...chartData.flatMap(d => [d.incoming, d.outgoing]));
   const activePoint =
     hoveredBar !== null && chartData[hoveredBar]
       ? chartData[hoveredBar]
@@ -405,10 +394,10 @@ export function OverviewDashboard({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold text-[var(--pe-ink)]">
-                Yield &amp; savings trend
+                Cash flow · latest {snapshot.transactions.length} records
               </h3>
               <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--pe-ink)] tabular-nums">
-                {formatNgn(activePoint.total)}{" "}
+                Net {formatNgn(activePoint.total)}{" "}
                 <span className="text-[11px] font-normal text-[var(--pe-muted)]">
                   · {activePoint.fullMonth}
                 </span>
@@ -424,13 +413,13 @@ export function OverviewDashboard({
                 const active = chartRange === range;
                 return (
                   <button
-                    key={range}
+                    key={range} aria-pressed={active}
                     type="button"
                     onClick={() => {
                       setChartRange(range);
                       setHoveredBar(null);
                     }}
-                    className={`relative cursor-pointer rounded-lg px-2 py-1 font-mono font-semibold uppercase ${
+                    className={`relative cursor-pointer min-h-9 min-w-9 rounded-lg px-2 py-1 font-mono font-semibold uppercase ${
                       active
                         ? "text-[var(--pe-invert-ink)]"
                         : "text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
@@ -450,62 +439,30 @@ export function OverviewDashboard({
             </div>
           </div>
 
-          <div className="mt-5">
-            <div
-              className="flex h-36 items-end gap-2"
-              onMouseLeave={() => setHoveredBar(null)}
-            >
-              {chartData.map((item, idx) => {
-                const pct = Math.max(
-                  14,
-                  Math.round((item.total / maxChartTotal) * 100)
-                );
-                const focused =
-                  hoveredBar === idx ||
-                  (hoveredBar === null && idx === chartData.length - 1);
-                return (
-                  <button
-                    key={`${chartRange}-${item.label}-${idx}`}
-                    type="button"
-                    onMouseEnter={() => setHoveredBar(idx)}
-                    onFocus={() => setHoveredBar(idx)}
-                    aria-label={`${item.fullMonth}: ${formatNgn(item.total)}`}
-                    className="group flex h-full flex-1 cursor-pointer flex-col items-center justify-end focus:outline-none"
-                  >
-                    <div className="flex h-full w-full items-end">
-                      <motion.div
-                        initial={reduceMotion ? false : { height: 0 }}
-                        animate={{ height: `${pct}%` }}
-                        transition={{
-                          duration: 0.28,
-                          delay: idx * 0.02,
-                          ease: EASE_OUT,
-                        }}
-                        className="w-full rounded-t-lg transition-opacity"
-                        style={{
-                          opacity: focused ? 1 : 0.62,
-                          background:
-                            "linear-gradient(180deg, #d4d4dc 0%, rgba(160, 160, 175, 0.25) 100%)",
-                        }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
+          <div className="pe-flow mt-5">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+              <span><i className="pe-in" /> In {formatNgn(activePoint.incoming)}</span>
+              <span><i className="pe-out" /> Out {formatNgn(activePoint.outgoing)}</span>
             </div>
-
-            <div className="mt-2 flex items-center gap-2">
+            <div className="mt-3 flex" role="group" aria-label="Monthly deposits and payments">
               {chartData.map((item, idx) => (
-                <span
-                  key={`xl-${idx}`}
-                  className={`flex-1 text-center font-mono text-[10px] ${
-                    hoveredBar === idx
-                      ? "font-semibold text-[var(--pe-ink)]"
-                      : "text-[var(--pe-muted)]"
-                  }`}
-                >
-                  {item.label}
-                </span>
+                <button type="button" key={item.fullMonth}
+                  aria-pressed={item === activePoint}
+                  aria-label={item.fullMonth + ", in " + formatNgn(item.incoming) + ", out " + formatNgn(item.outgoing)}
+                  onMouseEnter={() => setHoveredBar(idx)} onClick={() => setHoveredBar(idx)}
+                  onFocus={() => setHoveredBar(idx)}
+                  onKeyDown={e => {
+                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+                    e.preventDefault();
+                    const target = e.key === "ArrowLeft" ? e.currentTarget.previousElementSibling : e.currentTarget.nextElementSibling;
+                    if (target instanceof HTMLElement) target.focus();
+                  }}>
+                  <span aria-hidden="true">
+                    <i className="pe-in" style={{transform: "scaleY(" + item.incoming / peak + ")"}} />
+                    <i className="pe-out" style={{transform: "scaleY(" + item.outgoing / peak + ")"}} />
+                  </span>
+                  {chartRange === "12m" ? item.label[0] : item.label}
+                </button>
               ))}
             </div>
           </div>

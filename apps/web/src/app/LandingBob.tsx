@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { OgletFace } from "../components/OgletAgentCrew";
+import { OgletFace } from "../components/OgletFace";
 import styles from "./landing.module.css";
 
 export default function LandingBob() {

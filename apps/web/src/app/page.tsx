@@ -24,13 +24,13 @@ export default function HomePage() {
       <main id="main-content">
         <section className={styles.hero} aria-labelledby="bob-title">
           <div>
-            <p className={styles.kicker}>PayEven</p>
-            <h1 id="bob-title">AI agents for managing your money</h1>
-            <p className={styles.lede}>Meet Bob, your personal AI financial assistant. Ask him to review subscriptions, schedule bills, or prepare a transfer for your approval.</p>
-            <a className={styles.action} href={hasDemo ? demoUrl : "#how-it-works"}
+            <h1 id="bob-title">Meet Bob, your AI money assistant.</h1>
+            <p className={styles.lede}>Ask Bob what’s due, spot subscriptions you no longer use and plan your next payment. You decide what goes out.</p>
+            <a className={styles.action} href={hasDemo ? demoUrl : "/signup"}
               target={hasDemo ? "_blank" : undefined} rel={hasDemo ? "noopener noreferrer" : undefined}>
-              {hasDemo ? "Watch the demo" : "See how it works"} <span aria-hidden="true">{hasDemo ? "↗" : "↓"}</span>
+              {hasDemo ? "Watch the demo" : "Get started"} <span aria-hidden="true">↗</span>
             </a>
+            <a className={styles.trySol} href="/solana-checkout">Try SOL checkout →</a>
           </div>
           <LandingBob />
         </section>
@@ -39,7 +39,7 @@ export default function HomePage() {
           <div>
             <h2 id="work-title">From a message to a plan</h2>
             <ol className={styles.steps}>
-              <li><div><strong>Ask in plain English</strong><p>“Draft my monthly Airtel bill.”</p></div></li>
+              <li><div><strong>Ask in plain English</strong><p>“Plan my monthly music subscription.”</p></div></li>
               <li><div><strong>Check the details</strong><p>Review the amount, date, or recipients together.</p></div></li>
               <li><div><strong>Give the go-ahead</strong><p>Save the bill or approve the transfer.</p></div></li>
             </ol>

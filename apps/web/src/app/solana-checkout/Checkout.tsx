@@ -25,12 +25,22 @@ export default function Checkout() {
   const [receipt, setReceipt] = useState<Receipt>();
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!quote || pending) return;
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, quote.expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [quote, pending]);
   const locked = useRef(false);
 
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem(PENDING_KEY);
-      if (!saved) return;
+      if (!saved) {
+        const usd = new URLSearchParams(location.search).get("usd");
+        if (usd !== null) setAmount(usd);
+        return;
+      }
       const previous = JSON.parse(saved) as { transfer: PendingTransfer; quote: CheckoutQuote };
       setAmount(previous.quote.usd.toFixed(2));
       setRecipient(previous.quote.recipient);
@@ -73,6 +83,7 @@ export default function Checkout() {
       const response = await fetch("/api/solana-checkout/quote", { cache: "no-store" });
       if (!response.ok) throw new Error("CoinGecko pricing is unavailable. A live quote is required to continue.");
       const market = await response.json() as { priceUsd: number; fetchedAt: string };
+      setExpired(false);
       setQuote(createQuote(amount, recipient, market.priceUsd, market.fetchedAt));
     });
   }
@@ -152,37 +163,40 @@ export default function Checkout() {
       </header>
       <section className={styles.panel} aria-labelledby="checkout-title">
         <h1 id="checkout-title">Pay a bill with SOL</h1>
-        <p>Convert a sample household bill into SOL and approve a test transfer in Phantom.</p>
+        <p>Use test SOL from Phantom. Your PayEven balance stays separate.</p>
         <form onSubmit={requestQuote} className={styles.form}>
           <label>
             Bill amount (USD)
-            <input required inputMode="decimal" value={amount} disabled={!!busy || !!pending} onChange={event => {
+            <input required inputMode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" value={amount} disabled={!!busy || !!pending} onChange={event => {
+              setError("");
               setAmount(event.target.value);
               setQuote(undefined);
             }} />
           </label>
           <label>
             Recipient Solana wallet
-            <input required autoComplete="off" spellCheck={false} maxLength={44} value={recipient}
+            <input required minLength={32} autoComplete="off" spellCheck={false} maxLength={44} value={recipient}
               disabled={!!busy || !!pending} onChange={event => {
-                setRecipient(event.target.value);
+                setError("");
+              setRecipient(event.target.value.trim());
                 setQuote(undefined);
               }} />
           </label>
-          {!pending && <button disabled={!!busy} type="submit">{busy === "Getting quote…" ? busy : "Get SOL quote"}</button>}
+          {!pending && <button disabled={!!busy} type="submit" aria-live="polite">{busy === "Getting quote…" ? busy : "Get SOL quote"}</button>}
         </form>
         {quote && (
-          <section className={styles.result} aria-label="CoinGecko quote">
+          <section className={styles.result} aria-label="CoinGecko quote" aria-live="polite">
             <div className={styles.quoteHeading}>
               <h2>Payment quote</h2>
               <span className={styles.source}>Source: <a href="https://www.coingecko.com/" target="_blank" rel="noreferrer">CoinGecko</a></span>
             </div>
             <strong>{formatSol(quote.lamports)} SOL</strong>
-            {!pending && <button type="button" disabled={!!busy} onClick={() => pay(quote)}>Approve in Phantom</button>}
+            {!pending && expired && <p role="status">Quote expired. Get a new SOL quote.</p>}
+            {!pending && !expired && <button type="button" disabled={!!busy} onClick={() => pay(quote)}>Approve in Phantom</button>}
           </section>
         )}
         {pending && quote && (
-          <section className={styles.result} aria-label="Solana receipt">
+          <section className={styles.result} aria-label="Solana receipt" aria-live="polite">
             <h2>{receipt ? "Transfer confirmed" : "Waiting for Solana confirmation"}</h2>
             {receipt && <p>{formatSol(receipt.lamports)} SOL sent · {formatSol(receipt.fee)} SOL network fee</p>}
             <p className={styles.address}>To {quote.recipient}</p>
@@ -192,7 +206,7 @@ export default function Checkout() {
             }}>{receipt ? "Start another checkout" : "Check confirmation"}</button>
           </section>
         )}
-        {busy && <p role="status">{busy}</p>}
+        {busy && busy !== "Getting quote…" && <p role="status">{busy}</p>}
         {error && <p role="alert" className={styles.error}>{error}</p>}
       </section>
     </main>

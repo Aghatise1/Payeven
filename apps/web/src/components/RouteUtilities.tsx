@@ -9,7 +9,7 @@ const PwaInstallPrompt = dynamic(() => import("./PwaInstallPrompt").then(module 
 
 export function RouteUtilities() {
   const path = usePathname();
-  if (path === "/" || path === "/login" || path === "/signup") return null;
+  if (path === "/" || path === "/login" || path === "/signup" || path === "/solana-checkout") return null;
   return <>
     <CookieBanner />
     {path.startsWith("/dashboard") ? <PwaInstallPrompt /> : <FloatingUtilities />}

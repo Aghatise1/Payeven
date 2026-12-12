@@ -606,6 +606,7 @@ export function DashboardClient() {
   if (loading || !snapshot) {
     return (
       <div className="flex min-h-screen bg-[var(--pe-bg)]">
+        <span role="status" className="sr-only">Loading your dashboard…</span>
         <div className="hidden w-60 shrink-0 border-r border-[var(--pe-border)] bg-[var(--pe-rail)] lg:block" />
         <div className="flex-1 p-6 sm:p-8">
           <div className="h-7 w-44 rounded-lg bg-[var(--pe-border)]" />

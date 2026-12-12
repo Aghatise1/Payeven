@@ -4,7 +4,7 @@
   --muted: #aaaab2;
   --surface: #19191c;
   --line: #ffffff21;
-  background: var(--base);
+  background: radial-gradient(ellipse 48% 34% at 74% 21%, #393240 0%, #211f27 48%, transparent 100%), var(--base);
   color: var(--ink);
   font-family: system-ui, sans-serif;
   overflow: clip;
@@ -26,13 +26,12 @@
 .hero .action { margin-top: 24px; }
 
 .hero, .work { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); align-items: center; gap: clamp(32px, 5vw, 80px); padding-block: clamp(64px, 9vw, 112px); }
-.kicker { margin: 0 0 16px; color: var(--muted); font-size: 14px; font-weight: 550; }
-.hero h1, .work h2, .footer h2 { margin: 0; font-weight: 600; line-height: 1.03; letter-spacing: -.055em; text-wrap: balance; }
+.hero h1, .work h2, .footer h2 { margin: 0; font-weight: 600; line-height: 1.03; letter-spacing: -.04em; text-wrap: balance; }
 .hero h1 { max-width: 13ch; font-size: clamp(48px, 6vw, 76px); }
 .lede { max-width: 36ch; margin: 20px 0 0; color: var(--muted); font-size: clamp(16px, 1.4vw, 19px); line-height: 1.55; }
 
 
-.bobStage { margin: 0; min-height: clamp(296px, 36vw, 460px); display: grid; justify-items: center; align-content: center; gap: 12px; overflow: hidden; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); }
+.bobStage { margin: 0; min-height: clamp(296px, 36vw, 460px); display: grid; justify-items: center; align-content: center; gap: 12px; position:relative; isolation:isolate; }
 .bobStage figcaption { min-height: 24px; color: var(--muted); font-size: 14px; }
 .bobButton { display: grid; place-items: center; width: clamp(192px, 26vw, 304px); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
 .bobButton:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
@@ -42,9 +41,17 @@
   .bobFace { transition: transform 240ms ease-out; }
   .bobButton:hover .bobFace, .bobButton:focus-visible .bobFace { transform: translateY(-6px) rotate(-4deg); }
   .bobLaugh { animation: bob-laugh 520ms ease-out both; }
-  .hero > div { animation: bob-intro 460ms ease-out both; }
+  .bobStage::after { animation: bob-intro 800ms ease-out both; }
 }
-@keyframes bob-intro { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+.trySol { display:inline-flex; align-items:center; min-height:44px; padding-inline:14px; font-size:14px; color:#ffdb80; }
+.trySol:hover { text-decoration:underline; }
+.bobStage::before,.bobStage::after { content:""; position:absolute; pointer-events:none; z-index:-1; }
+.bobStage::before { width:96%; height:45%; top:22%; border:1px solid #ffe0ad52; border-radius:50%; transform:rotate(-23deg); }
+.bobStage::after { width:13%; aspect-ratio:1; top:10%; right:9%; border-radius:50%; background:radial-gradient(circle at 25% 28%,#fff1c4,#c7935b 32%,#443337 65%,#1b1920); box-shadow:inset -5px -5px 12px #0c081299; }
+@keyframes bob-intro { from { transform:translate(-28px,14px); } to { transform:translate(0); } }
+@media(max-width:740px) { .page { background:radial-gradient(ellipse 90% 18% at 52% 36%, #352f3c,transparent),var(--base); } .hero { padding-block:36px 20px; gap:12px; } }
+
 @keyframes bob-laugh {
   0%, 100% { transform: translateY(0) rotate(0); }
   28% { transform: translateY(-12px) rotate(-5deg) scale(1.04); }
