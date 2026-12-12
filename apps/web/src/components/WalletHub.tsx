@@ -1,5 +1,6 @@
 "use client";
 
+import {describeRate,useNairaRate} from "../lib/useNairaRate";
 import { useSolPayment } from "./SolPayment";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -159,6 +160,7 @@ export function WalletHub(props:WalletHubProps) {
   const [error, setError] = useState("");
   const openPayment = useSolPayment();
   const cash = snapshot.vault.mainBalanceNgn;
+  const fx = useNairaRate(simulation);
   const history = [...(snapshot.simulatedHistory ?? snapshot.transactions.filter(t=>t.kind==="BOB_WALLET_SIMULATION")),
     ...snapshot.transactions.filter(t=>t.kind==="VAULT_FUND")].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
   async function fund(amount:number){
@@ -178,10 +180,10 @@ export function WalletHub(props:WalletHubProps) {
       <section className="pe-book pe-cash">
         <span className="font-mono text-xs uppercase tracking-widest">Demo cash</span>
         <h2 className="my-3 break-all text-3xl font-semibold tracking-tight sm:text-5xl">{ngn(cash)}</h2>
-        <p className="mb-6 text-sm">${(cash/1550).toFixed(2)} · Demo rate ₦1,550 per dollar</p>
+        <p className="mb-6 text-sm">{fx && "$"+(cash/fx.rate).toFixed(2)+" · "}{describeRate(fx)}</p>
         <div className="flex flex-wrap gap-2">
           <button onClick={askBob}>Ask Bob to buy</button>
-          <button disabled={adding} onClick={()=>fund(155000)}>+ $100</button>
+          <button disabled={adding || !fx} onClick={()=>fx && fund(Math.round(fx.rate*10000)/100)}>+ $100</button>
           <button disabled={adding} onClick={()=>fund(100000)}>+ ₦100,000</button>
         </div>
         {error && <p role="alert">{error}</p>}

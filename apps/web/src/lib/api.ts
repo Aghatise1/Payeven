@@ -115,7 +115,9 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export type NairaRate = { rate:number; date:string; source:string; cached:boolean };
 export const payfairApi = {
+  nairaRate() { return apiFetch<NairaRate>("/api/market/usd-ngn"); },
   get baseUrl() { return resolveApiBase(); },
 
   verifyUtility(serviceId: string, billersCode: string, signal?: AbortSignal) {

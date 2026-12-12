@@ -535,10 +535,6 @@ export function AiChatWorkspace({
 
   async function sendPrompt(raw: string) {
     const numeric=/^[\d,.]+$/.test(raw.trim());
-    if(walletSelection && numeric && currency==="NGN" && Number(raw.replaceAll(",","")) < 15.5){
-      setChatError("Enter at least ₦15.50. For a dollar amount, include $.");
-      return;
-    }
     if(walletSelection && numeric && !currency){
       setChatError("Select an asset or switch to Naira.");
       return;

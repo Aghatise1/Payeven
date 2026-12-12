@@ -18,13 +18,12 @@ const rpc = new Connection(DEVNET_RPC, { commitment: "confirmed", disableRetryOn
 
 const explorer = (signature: string) => "https://explorer.solana.com/tx/" + signature + "?cluster=devnet";
 
-// Match the demo conversion used in multiWalletService.
-const DEMO_NGN_PER_USD = 1550;
+import {describeRate,useNairaRate} from "@/lib/useNairaRate";
 export default function Checkout({ initial, storageKey, onDone }: {
   initial: Payment; storageKey: string; onDone: () => void;
 }) {
   const [bill, setBill] = useState(initial.bill);
-  const [amount, setAmount] = useState(initial.bill ? (initial.bill.ngn / DEMO_NGN_PER_USD).toFixed(2) : initial.usd ?? "");
+  const [amount, setAmount] = useState(initial.usd ?? "");
   const [recipient, setRecipient] = useState("");
   const [quote, setQuote] = useState<CheckoutQuote>();
   const [pending, setPending] = useState<PendingTransfer>();
@@ -37,6 +36,10 @@ export default function Checkout({ initial, storageKey, onDone }: {
     const timer = window.setTimeout(() => setExpired(true), Math.max(0, quote.expiresAt - Date.now()));
     return () => window.clearTimeout(timer);
   }, [quote, pending]);
+  const fx=useNairaRate(!!bill && !pending && (!quote || expired));
+  useEffect(()=>{
+    if(bill && !pending && (!quote || expired)) setAmount(fx ? (bill.ngn/fx.rate).toFixed(2) : "");
+  },[fx,bill,pending,quote,expired]);
   const locked = useRef(false);
   const active = useRef(true);
   useEffect(() => {
@@ -170,7 +173,7 @@ export default function Checkout({ initial, storageKey, onDone }: {
   return (
     <section className={styles.panel} aria-labelledby="checkout-title">
         <h2 id="checkout-title" className={styles.title}>{bill ? bill.title : "Send SOL"}</h2>
-        {bill && <p>₦{bill.ngn.toLocaleString("en-NG")} · Demo rate ₦1,550 per dollar. This test transfer leaves the bill scheduled.</p>}
+        {bill && <p>₦{bill.ngn.toLocaleString("en-NG")}{!pending && " · "+describeRate(fx)}. This test transfer leaves the bill scheduled.</p>}
         <form onSubmit={requestQuote} className={styles.form}>
           <label>
             Amount (USD)
@@ -189,7 +192,7 @@ export default function Checkout({ initial, storageKey, onDone }: {
                 setQuote(undefined);
               }} />
           </label>
-          {!pending && <button disabled={!!busy} type="submit" aria-live="polite">{busy === "Getting quote…" ? busy : "Get SOL quote"}</button>}
+          {!pending && <button disabled={!!busy || (!!bill && !fx)} type="submit" aria-live="polite">{busy === "Getting quote…" ? busy : "Get SOL quote"}</button>}
         </form>
         {quote && (
           <section className={styles.result} aria-label="CoinGecko quote" aria-live="polite">
