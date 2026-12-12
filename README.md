@@ -76,3 +76,21 @@ npm test
 - **Market Data:** Live mainnet token prices, 24h changes, and liquidity metrics are powered by **[CoinGecko](https://www.coingecko.com)**.
 - **Blockchain Tooling:** Built with `@stellar/stellar-sdk`, Stellar Horizon Testnet, Soroban, and public Testnet RPCs.
 - **AI Assistance:** Built with AI-assisted engineering and reviewed/tested end-to-end locally.
+
+## Long Tail demo · Solana bill checkout
+
+Open `/solana-checkout` in a browser with Phantom. Enable Solana Devnet in
+Phantom, fund a test wallet with Devnet SOL, and enter a second Solana wallet
+address as the recipient. Request a quote and review the amount before signing.
+Use the receipt's explorer link to check the recipient and the confirmed transfer.
+
+The checkout is a standalone hackathon feature. It uses the existing backend's
+CoinGecko SOL/USD lookup to calculate a short-lived SOL quote from a sample USD
+bill. Configure `COINGECKO_PRO_API_KEY` (Analyst or another paid plan) or
+`COINGECKO_API_KEY` (Demo plan) on the API server. A provider error blocks new
+quotes. The key stays on the server.
+
+Phantom signs the exact quoted transfer. The app broadcasts to Solana Devnet
+and compares the confirmed transfer's sender, recipient and lamports with the
+quote before showing a receipt. The mainnet price is a reference and the demo
+does not settle a real bill. Devnet SOL has no monetary value.

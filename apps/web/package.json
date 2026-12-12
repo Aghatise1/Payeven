@@ -11,7 +11,9 @@
   "dependencies": {
     "@payfair/shared": "*",
     "@phosphor-icons/react": "^2.1.7",
+    "@solana/web3.js": "^1.99.0",
     "@stellar/freighter-api": "^3.0.0",
+    "bs58": "^6.0.0",
     "lucide-react": "^1.88.0",
     "motion": "^12.4.7",
     "next": "^15.2.0",
