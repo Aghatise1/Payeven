@@ -34,7 +34,7 @@
 .result a { color: var(--pe-ink); text-decoration: underline; text-underline-offset: .2em; }
 .quoteHeading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .75rem; }
 .source { color: var(--pe-muted); font-size: .8rem; }
-.source a { color: inherit; }
+.source a { color: inherit; text-decoration:underline; text-underline-offset:3px; }
 .result button { display: block; margin-top: 1rem; }
 .address { overflow-wrap: anywhere; }
 .panel .error { color: var(--chart-frozen); }
@@ -43,7 +43,7 @@
 .form :is(input, textarea) { font-size:1rem; font-weight:400; font-variant-numeric:tabular-nums; }
 .result strong { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .result button { width:100%; }
-.panel button:hover:enabled { background:#ffdc87; color:#171719; }
+.panel button:hover:enabled { background:#81d3ef; color:#171719; }
 @media(prefers-reduced-motion:no-preference) {
   .sheet[open] { animation:reveal 180ms ease-out; }
   .panel button { transition:background-color 140ms, transform 140ms; }

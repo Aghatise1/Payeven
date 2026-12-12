@@ -831,7 +831,7 @@ function NetworkWallet({
                     rel="noreferrer"
                     className="font-mono text-[10px] text-[var(--pe-muted)] underline hover:text-[var(--pe-ink)]"
                   >
-                    {marketIntel?.attribution ?? "Market data"}
+                    {marketIntel?.attribution === "Market data by CoinGecko" ? "Price data by CoinGecko" : marketIntel?.attribution ?? "Market data"}
                   </a>
                 </div>
                 <div className="mt-2 flex gap-1.5">

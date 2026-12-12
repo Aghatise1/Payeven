@@ -7,7 +7,7 @@ import type {
 import type { PayFairDatabase } from "../db/database.js";
 import type { PayFairService } from "./payfairService.js";
 
-const NGN_PER_USD = 1_550;
+import {getRate} from "./naira.js";
 
 interface ChainSpec {
   chainId: WalletChainId;
@@ -182,7 +182,7 @@ async function fetchOnChainNativeBalance(
         signal: AbortSignal.timeout(6_000),
       });
       if (!r.ok) return 0;
-      const data = (await r.json()) as {
+      const data = await r.json() as {
         balances?: Array<{ asset_type: string; balance: string }>;
       };
       const native = data.balances?.find((b) => b.asset_type === "native");
@@ -202,7 +202,7 @@ async function fetchOnChainNativeBalance(
         signal: AbortSignal.timeout(6_000),
       });
       if (!r.ok) return null;
-      const data = (await r.json()) as { result?: string };
+      const data = await r.json() as { result?: string };
       if (!data.result) return null;
       return Number(BigInt(data.result)) / 1e18;
     }
@@ -220,7 +220,7 @@ async function fetchOnChainNativeBalance(
         signal: AbortSignal.timeout(6_000),
       });
       if (!r.ok) return null;
-      const data = (await r.json()) as { result?: { value?: number } };
+      const data = await r.json() as { result?: { value?: number } };
       return typeof data.result?.value === "number" ? data.result.value / 1e9 : null;
     }
 
@@ -237,7 +237,7 @@ async function fetchOnChainNativeBalance(
         signal: AbortSignal.timeout(6_000),
       });
       if (!r.ok) return null;
-      const data = (await r.json()) as { result?: { totalBalance?: string } };
+      const data = await r.json() as { result?: { totalBalance?: string } };
       return data.result?.totalBalance ? Number(data.result.totalBalance) / 1e9 : 0;
     }
 
@@ -247,7 +247,7 @@ async function fetchOnChainNativeBalance(
         { signal: AbortSignal.timeout(6_000) }
       );
       if (!r.ok) return null;
-      const data = (await r.json()) as { ok?: boolean; result?: string };
+      const data = await r.json() as { ok?: boolean; result?: string };
       return data.ok && data.result ? Number(data.result) / 1e9 : 0;
     }
   } catch {
@@ -270,18 +270,14 @@ export class MultiWalletService {
     private readonly payfair: PayFairService
   ) {}
 
-  public getPortfolio(vaultId: string): MultiWalletPortfolio {
-    const snap = this.payfair.getDashboardSnapshot(vaultId);
-    const rows = this.db.db
-      .prepare(
-        "SELECT chain_id, address, balance_native, usd_rate, balance_usd FROM wallet_chains WHERE vault_id = ?"
-      )
-      .all(vaultId) as unknown as WalletChainRow[];
-
-    const byChain = new Map<WalletChainId, WalletChainRow>();
-    for (const r of rows) byChain.set(r.chain_id, r);
-
-    const stellarAddress = snap.vault.stellarPublicKey || byChain.get("stellar")?.address || "";
+  public async getPortfolio(vaultId: string): Promise<MultiWalletPortfolio> {
+    const records = await this.db.db.prepare(
+      "SELECT v.stellar_public_key, c.chain_id, c.address, c.balance_native, c.usd_rate, c.balance_usd FROM vaults v LEFT JOIN wallet_chains c ON c.vault_id = v.id WHERE v.id = ?"
+    ).all(vaultId) as unknown as Array<{ stellar_public_key: string | null; chain_id: null } | (WalletChainRow & { stellar_public_key: string | null })>;
+    if (records.length === 0) throw new Error("Vault not found.");
+    const rows = records.filter((row): row is WalletChainRow & { stellar_public_key: string | null } => row.chain_id !== null);
+    const byChain = new Map(rows.map(row => [row.chain_id, row]));
+    const stellarAddress = records[0].stellar_public_key || byChain.get("stellar")?.address || "";
     const hasWallet = Boolean(stellarAddress) || rows.length > 0;
 
     const chains: ChainWalletAccount[] = CHAIN_SPECS.map((spec) => {
@@ -318,19 +314,19 @@ export class MultiWalletService {
       primaryStellarAddress: stellarAddress,
       primaryEvmAddress: evmRow?.address || "",
       totalUsd,
-      totalNgn: Math.round(totalUsd * NGN_PER_USD),
+      totalNgn: totalUsd ? await getRate().then(fx=>fx ? Math.round(totalUsd*fx.rate*100)/100 : null) : 0,
       chains,
     };
   }
 
-  public createUnifiedWallet(vaultId: string): MultiWalletPortfolio {
-    let snap = this.payfair.getDashboardSnapshot(vaultId);
+  public async createUnifiedWallet(vaultId: string): Promise<MultiWalletPortfolio> {
+    let snap = await this.payfair.getDashboardSnapshot(vaultId);
     if (!snap.vault.stellarPublicKey) {
-      snap = this.payfair.createTestnetWallet(vaultId);
+      snap = await this.payfair.createTestnetWallet(vaultId);
     }
 
     const now = new Date().toISOString();
-    const existingRows = this.db.db
+    const existingRows = await this.db.db
       .prepare("SELECT chain_id, address, secret_key FROM wallet_chains WHERE vault_id = ?")
       .all(vaultId) as unknown as Array<{
       chain_id: string;
@@ -348,10 +344,11 @@ export class MultiWalletService {
       : generateChainAddress("EVM");
 
     const insert = this.db.db.prepare(
-      `INSERT OR IGNORE INTO wallet_chains (
+      `INSERT INTO wallet_chains (
         id, vault_id, chain_id, family, network_name, symbol,
         address, secret_key, balance_native, usd_rate, balance_usd, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(vault_id, chain_id) DO NOTHING`
     );
 
     for (const spec of CHAIN_SPECS) {
@@ -369,7 +366,7 @@ export class MultiWalletService {
         addr = gen.address;
         sec = gen.secretKey;
       }
-      insert.run(
+      await insert.run(
         this.db.generateId("wc"),
         vaultId,
         spec.chainId,
@@ -385,7 +382,7 @@ export class MultiWalletService {
       );
     }
 
-    return this.getPortfolio(vaultId);
+    return await this.getPortfolio(vaultId);
   }
 
   /**
@@ -395,7 +392,7 @@ export class MultiWalletService {
     portfolio: MultiWalletPortfolio;
     syncedChains: WalletChainId[];
   }> {
-    const portfolio = this.getPortfolio(vaultId);
+    const portfolio = await this.getPortfolio(vaultId);
     if (!portfolio.hasWallet) {
       return { portfolio, syncedChains: [] };
     }
@@ -403,8 +400,8 @@ export class MultiWalletService {
     const syncedChains: WalletChainId[] = [];
     const update = this.db.db.prepare(
       `UPDATE wallet_chains
-       SET balance_native = MAX(balance_native, ?),
-           balance_usd = MAX(balance_usd, ?)
+       SET balance_native = CASE WHEN chain_id = 'stellar' OR balance_native < ? THEN ? ELSE balance_native END,
+           balance_usd = CASE WHEN chain_id = 'stellar' OR balance_usd < ? THEN ? ELSE balance_usd END
        WHERE vault_id = ? AND chain_id = ?`
     );
 
@@ -415,16 +412,14 @@ export class MultiWalletService {
         const liveNative = await fetchOnChainNativeBalance(spec, chain.address);
         if (liveNative !== null) {
           syncedChains.push(spec.chainId);
-          if (liveNative > 0) {
-            const liveUsd = Number((liveNative * spec.usdRate).toFixed(2));
-            update.run(liveNative, liveUsd, vaultId, spec.chainId);
-          }
+          const liveUsd = Number((liveNative * spec.usdRate).toFixed(2));
+          await update.run(liveNative, liveNative, liveUsd, liveUsd, vaultId, spec.chainId);
         }
       })
     );
 
     return {
-      portfolio: this.getPortfolio(vaultId),
+      portfolio: await this.getPortfolio(vaultId),
       syncedChains,
     };
   }
@@ -435,36 +430,25 @@ export class MultiWalletService {
   ): Promise<{
     portfolio: MultiWalletPortfolio;
     note: string;
-    mode: "ON_CHAIN" | "SANDBOX_FALLBACK";
+    mode: "ON_CHAIN" | "PENDING" | "SANDBOX_FALLBACK";
     txHash: string | null;
   }> {
     const spec = CHAIN_SPECS.find((c) => c.chainId === chainId);
     if (!spec) throw new Error("Unsupported blockchain network.");
 
-    const current = this.createUnifiedWallet(vaultId);
+    const current = await this.createUnifiedWallet(vaultId);
     const chain = current.chains.find((c) => c.chainId === chainId);
     const address = chain?.address || "";
 
     // 1. Stellar Testnet — real on-chain Friendbot
     if (chainId === "stellar") {
-      try {
-        const funded = await this.payfair.requestTestnetFunds(vaultId);
-        const liveXlm = Number(funded.balance || 10_000);
-        const liveUsd = Number((liveXlm * spec.usdRate).toFixed(2));
-        this.db.db
-          .prepare(
-            `UPDATE wallet_chains SET balance_native = ?, balance_usd = ? WHERE vault_id = ? AND chain_id = 'stellar'`
-          )
-          .run(liveXlm, liveUsd, vaultId);
-        return {
-          portfolio: this.getPortfolio(vaultId),
-          note: `Stellar Friendbot funded ${liveXlm.toLocaleString()} XLM on-chain ($${liveUsd.toFixed(2)}).`,
-          mode: "ON_CHAIN",
-          txHash: null,
-        };
-      } catch {
-        // Fall through to sandbox fallback below
+      const funded = await this.payfair.requestTestnetFunds(vaultId);
+      if (funded.balance === null) {
+        return { portfolio: current, note: "Friendbot accepted the request. Sync to check for XLM.", mode: "PENDING", txHash: null };
       }
+      const portfolio = await this.updateStellarBalance(vaultId, funded.balance);
+      const note = funded.status === "already-funded" ? "This wallet already has Testnet XLM." : "Stellar Friendbot funded your wallet.";
+      return { portfolio, note, mode: "ON_CHAIN", txHash: null };
     }
 
     // 2. Solana Devnet — real on-chain requestAirdrop JSON-RPC
@@ -481,17 +465,17 @@ export class MultiWalletService {
           }),
           signal: AbortSignal.timeout(10_000),
         });
-        const data = (await r.json()) as { result?: string; error?: { message?: string } };
+        const data = await r.json() as { result?: string; error?: { message?: string } };
         if (r.ok && data.result) {
           const addedSol = 0.1;
           const addedUsd = Number((addedSol * spec.usdRate).toFixed(2));
-          this.db.db
+          await this.db.db
             .prepare(
               `UPDATE wallet_chains SET balance_native = balance_native + ?, balance_usd = balance_usd + ? WHERE vault_id = ? AND chain_id = 'solana'`
             )
             .run(addedSol, addedUsd, vaultId);
           return {
-            portfolio: this.getPortfolio(vaultId),
+            portfolio: await this.getPortfolio(vaultId),
             note: `Solana Devnet airdropped 0.1 SOL on-chain (tx ${data.result.slice(0, 10)}…).`,
             mode: "ON_CHAIN",
             txHash: data.result,
@@ -514,13 +498,13 @@ export class MultiWalletService {
         if (r.ok) {
           const addedSui = 1;
           const addedUsd = Number((addedSui * spec.usdRate).toFixed(2));
-          this.db.db
+          await this.db.db
             .prepare(
               `UPDATE wallet_chains SET balance_native = balance_native + ?, balance_usd = balance_usd + ? WHERE vault_id = ? AND chain_id = 'sui'`
             )
             .run(addedSui, addedUsd, vaultId);
           return {
-            portfolio: this.getPortfolio(vaultId),
+            portfolio: await this.getPortfolio(vaultId),
             note: `Sui Testnet faucet sent 1 SUI on-chain to ${address.slice(0, 10)}….`,
             mode: "ON_CHAIN",
             txHash: null,
@@ -534,7 +518,7 @@ export class MultiWalletService {
     // 4. Sandbox fallback (when EVM/TON public faucets require CAPTCHA or Devnet rate-limits)
     const faucetUsd = 10;
     const faucetNative = Number((faucetUsd / spec.usdRate).toFixed(6));
-    this.db.db
+    await this.db.db
       .prepare(
         `UPDATE wallet_chains
          SET balance_native = balance_native + ?,
@@ -544,53 +528,39 @@ export class MultiWalletService {
       .run(faucetNative, faucetUsd, vaultId, chainId);
 
     return {
-      portfolio: this.getPortfolio(vaultId),
+      portfolio: await this.getPortfolio(vaultId),
       note: `Credited $${faucetUsd.toFixed(2)} (${faucetNative} ${spec.symbol}) on ${spec.name} ${spec.network} (sandbox fallback — use Sync On-Chain after funding via official faucet).`,
       mode: "SANDBOX_FALLBACK",
       txHash: null,
     };
   }
 
-  public sendFromChain(
+  private async updateStellarBalance(vaultId: string, balance: string): Promise<MultiWalletPortfolio> {
+    const stellar = CHAIN_SPECS[0];
+    const native = Number(balance);
+    const usd = Number((native * stellar.usdRate).toFixed(2));
+    await this.db.db.prepare(
+      "UPDATE wallet_chains SET balance_native = ?, balance_usd = ? WHERE vault_id = ? AND chain_id = 'stellar'"
+    ).run(native, usd, vaultId);
+    return this.getPortfolio(vaultId);
+  }
+
+  public async sendFromChain(
     vaultId: string,
     chainId: WalletChainId,
     input: { destination: string; amountUsd: number; memo?: string }
-  ): { portfolio: MultiWalletPortfolio; txRef: string } {
-    const spec = CHAIN_SPECS.find((c) => c.chainId === chainId);
-    if (!spec) throw new Error("Unsupported blockchain network.");
-
-    const row = this.db.db
-      .prepare(
-        "SELECT balance_native, balance_usd, address FROM wallet_chains WHERE vault_id = ? AND chain_id = ?"
-      )
-      .get(vaultId, chainId) as
-      | { balance_native: number; balance_usd: number; address: string }
-      | undefined;
-
-    if (!row || !row.address) {
-      throw new Error(`Create your PayEven wallet before sending on ${spec.name}.`);
+  ): Promise<{ portfolio: MultiWalletPortfolio; txRef: string; mode: "ON_CHAIN" }> {
+    if (chainId !== "stellar") {
+      throw new Error("On-chain sending is currently available on Stellar Testnet.");
     }
-    if (input.amountUsd > row.balance_usd) {
-      throw new Error(
-        `Insufficient ${spec.name} balance ($${row.balance_usd.toFixed(2)} available). Request Testnet tokens from the faucet first.`
-      );
-    }
-
-    const nativeAmount = Number((input.amountUsd / spec.usdRate).toFixed(6));
-    const txRef = `${chainId}_tx_${crypto.randomBytes(6).toString("hex")}`;
-
-    this.db.db
-      .prepare(
-        `UPDATE wallet_chains
-         SET balance_native = MAX(0, balance_native - ?),
-             balance_usd = MAX(0, balance_usd - ?)
-         WHERE vault_id = ? AND chain_id = ?`
-      )
-      .run(nativeAmount, input.amountUsd, vaultId, chainId);
-
-    return {
-      portfolio: this.getPortfolio(vaultId),
-      txRef,
-    };
+    const portfolio = await this.getPortfolio(vaultId);
+    if (!portfolio.hasWallet) throw new Error("Create your PayEven wallet before sending.");
+    const amount = (input.amountUsd / CHAIN_SPECS[0].usdRate).toFixed(7);
+    if (Number(amount) <= 0) throw new Error("Amount is below the smallest supported XLM unit.");
+    const txRef = await this.payfair.sendTestnetXlm(vaultId, input.destination, amount, input.memo);
+    const updated = await this.payfair.getTestnetWalletBalance(vaultId)
+      .then((balance) => balance === null ? portfolio : this.updateStellarBalance(vaultId, balance))
+      .catch(() => portfolio);
+    return { portfolio: updated, txRef, mode: "ON_CHAIN" };
   }
 }

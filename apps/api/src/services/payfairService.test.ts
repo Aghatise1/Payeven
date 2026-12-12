@@ -15,9 +15,11 @@ import {
   type StellarSettlementResult,
 } from "../providers/stellar.js";
 import { LocalStorageProvider } from "../providers/storage.js";
-import { LocalSqliteAuthService } from "./authService.js";
+import { LocalAuthService } from "./authService.js";
 import { AuthEmailCodes } from "./authEmailCodes.js";
-import { buildBobReply } from "./bobChat.js";
+import { buildBobReply, buildBobReplyAsync } from "./bobChat.js";
+import { bobWalletReply, readWalletApproval } from "./bobWallet.js";
+import { lookupCoinGeckoToken } from "./coingeckoService.js";
 import { PayFairService } from "./payfairService.js";
 
 class MockStellarProvider extends StellarTestnetProvider {
@@ -98,6 +100,110 @@ function createTestService() {
 }
 
 describe("PayFairService core treasury engine", () => {
+  it("recognizes conversational buy requests, market research, and conflicting trade verbs", async (t) => {
+    t.mock.method(globalThis, "fetch", async () =>
+      Response.json({ bitcoin: { usd: 47000, usd_24h_change: -4.25 } }));
+    for (const message of ["I want to buy BTC", "I would like to buy some Bitcoin", "Can I buy some Bitcoin?",
+      "Bitcoin is the coin I'd like to buy today"]) {
+      const result = await bobWalletReply("demo", message);
+      assert.match(result?.text ?? "", /buy Bitcoin/i);
+      assert.equal(result?.actions[0]?.kind, "buy_coin");
+    }
+    const research = await bobWalletReply("demo", "Is it a good time to buy Bitcoin?");
+    assert.match(research?.text ?? "", /down 4.25%/);
+    assert.deepEqual(research?.actions, []);
+    const ambiguous = await bobWalletReply("demo", "I might buy or sell Bitcoin");
+    assert.match(ambiguous?.text ?? "", /buy Bitcoin, sell it/);
+    assert.deepEqual(ambiguous?.actions, []);
+    const decline = await bobWalletReply("demo", "I don't want to buy Bitcoin");
+    assert.match(decline?.text ?? "", /leave Bitcoin alone/);
+    assert.deepEqual(decline?.actions, []);
+  });
+
+  it("fetches CoinGecko market data and requires a vault-bound approval for a wallet debit", async (t) => {
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("frankfurter.dev")) return Response.json({base:"USD",quote:"NGN",rate:1550,date:new Date().toISOString().slice(0,10)});
+      if (url.includes("/simple/price?ids=bitcoin")) {
+        return Response.json({ bitcoin: { usd: 47000 } });
+      }
+      if (url.includes("/coins/base/contract/")) {
+        return Response.json({ id: "usd-coin", name: "USD Coin", symbol: "usdc", market_data: { current_price: { usd: 1 } } });
+      }
+      return new Response(null, { status: 404 });
+    });
+    assert.equal((await lookupCoinGeckoToken("BTC")).priceUsd, 47000);
+    const wallet = "0x" + "a".repeat(40);
+    const other = "0x" + "b".repeat(40);
+    const lookup = await bobWalletReply("alice", "Base " + wallet);
+    const buy = lookup?.actions[0];
+    assert.equal(buy?.kind, "buy_coin");
+    if (buy?.kind !== "buy_coin") assert.fail("Expected a purchase button");
+    const purchase = (await bobWalletReply("alice", "10", buy.token))?.actions[0];
+    assert.equal(purchase?.kind, "review_wallet");
+    if (purchase?.kind !== "review_wallet") assert.fail("Expected a review card");
+    assert.equal(purchase.draft.kind, "buy");
+    assert.equal(purchase.amountNgn, 15500);
+    assert.equal(readWalletApproval("bob", purchase.token), null);
+    assert.equal(readWalletApproval("alice", purchase.token.replace(/^./, "X")), null);
+
+    const service = createTestService();
+    const start = await service.createEmptyVault("Demo");
+    const snapshot = await service.fundMainVault(start.vault.id, 50000);
+    const ask = "Send $10 each on Base to " + wallet + " " + other;
+    const action = (await bobWalletReply(start.vault.id, ask))?.actions[0];
+    if (action?.kind !== "review_wallet") assert.fail("Expected a batch review");
+    const approval = readWalletApproval(start.vault.id, action.token);
+    assert.ok(approval);
+    assert.equal((await service.getDashboardSnapshot(start.vault.id)).vault.mainBalanceNgn, snapshot.vault.mainBalanceNgn);
+    assert.equal(await service.recordBobWalletSimulation(start.vault.id, approval.id, action.draft, action.amountNgn), true);
+    assert.equal(await service.recordBobWalletSimulation(start.vault.id, approval.id, action.draft, action.amountNgn), true);
+    assert.equal(await service.recordBobWalletSimulation(start.vault.id, "different-id", action.draft, action.amountNgn), false);
+    const updated = await service.getDashboardSnapshot(start.vault.id);
+    assert.equal(updated.vault.mainBalanceNgn, snapshot.vault.mainBalanceNgn - 31000);
+    assert.equal(updated.transactions.filter(row => row.kind === "BOB_WALLET_SIMULATION").length, 1);
+  });
+
+  it("replays simulated holdings, spends crypto once, and isolates chat history", async t => {
+    t.mock.method(globalThis, "fetch", async (url:string) => url.includes("frankfurter.dev") ? Response.json({base:"USD",quote:"NGN",rate:1550,date:new Date().toISOString().slice(0,10)}) : Response.json({
+      bitcoin: { usd: 47000 }, tether: { usd: 1 }, "usd-coin": { usd: 1 }, solana: { usd: 50 }
+    }));
+    const service = createTestService();
+    const id = (await service.createEmptyVault("Test")).vault.id;
+    await service.fundMainVault(id, 50000);
+    const select = (await bobWalletReply(id, "Please buy BTC"))?.actions[0];
+    if (select?.kind !== "buy_coin") assert.fail();
+    for (const raw of ["10", "10 USD", "10 USDT", "10 USDC", "₦15,500", "0.2 SOL"]) {
+      const action = (await bobWalletReply(id, raw, select.token))?.actions[0];
+      if (action?.kind !== "review_wallet" || action.draft.kind !== "buy") assert.fail(raw);
+      assert.equal(action.draft.amountUsd, 10);
+      assert.equal(action.draft.symbol, "BTC");
+    }
+    const stable = (await bobWalletReply(id, "Buy 10 USDT"))?.actions[0];
+    if (stable?.kind !== "review_wallet" || stable.draft.kind !== "buy") assert.fail();
+    assert.equal(stable.draft.units,10);
+    assert.equal(stable.draft.symbol,"USDT");
+    const cash = (await bobWalletReply(id, "Buy $10 worth of USDC"))?.actions[0];
+    const swap = (await bobWalletReply(id, "Buy BTC with 10 USDC"))?.actions[0];
+    if (cash?.kind !== "review_wallet" || swap?.kind !== "review_wallet") assert.fail();
+    const spend = (key:string) => service.recordBobWalletSimulation(id,key,swap.draft,swap.amountNgn);
+    assert.equal(await spend("early"),false);
+    await service.recordBobWalletSimulation(id,"cash",cash.draft,cash.amountNgn);
+    assert.equal((await service.getDashboardSnapshot(id)).simulatedAssets?.[0].units,10);
+    assert.deepEqual(await Promise.all([spend("swap"),spend("swap")]), [true,true]);
+    assert.equal(await spend("again"),false);
+    const snapshot = await service.getDashboardSnapshot(id);
+    assert.equal(snapshot.vault.mainBalanceNgn,34500);
+    assert.equal(snapshot.simulatedAssets?.length,1);
+    assert.equal(snapshot.simulatedAssets?.[0].symbol,"BTC");
+    assert.equal(snapshot.simulatedHistory?.length,2);
+    await service.saveThread(id,"one",["Hi","Hello"]);
+    await service.saveThread(id,"one",["Hi"]);
+    assert.deepEqual((await service.chatHistory(id))[0].messages,["Hi","Hello"]);
+    assert.deepEqual(await service.chatHistory("another"),[]);
+    await service.clearChatHistory(id);
+    assert.deepEqual(await service.chatHistory(id),[]);
+  });
+
   it("requires a valid signup code and revokes old sessions after a single-use password reset", async () => {
     const db = new PayFairDatabase(":memory:");
     const service = new PayFairService({
@@ -108,37 +214,86 @@ describe("PayFairService core treasury engine", () => {
       storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-email")),
     });
     const secret = "synthetic-test-email-code-secret-32";
-    const auth = new LocalSqliteAuthService(db, service, secret);
+    const auth = new LocalAuthService(db, service, secret);
     const codes = new AuthEmailCodes(db, secret);
     const email = "verified@example.test";
     const input = { name: "Email Test", email, password: "example-password-old" };
     await assert.rejects(auth.signUp(input), /verification code/);
-    const signup = codes.issue(email, "signup");
+    const signup = await codes.issue(email, "signup");
     assert.ok(signup);
-    assert.equal(codes.issue(email, "signup"), null);
-    assert.equal(codes.consume(email, "reset", signup), false);
+    assert.equal(await codes.issue(email, "signup"), null);
+    assert.equal(await codes.consume(email, "reset", signup), false);
     const session = await auth.signUp({ ...input, code: signup });
-    assert.equal(auth.emailVerified(session.user.id), true);
-    assert.equal(codes.consume(email, "signup", signup), false);
+    assert.equal(await auth.emailVerified(session.user.id), true);
+    assert.equal(await codes.consume(email, "signup", signup), false);
 
-    const reset = codes.issue(email, "reset");
+    const reset = await codes.issue(email, "reset");
     assert.ok(reset);
-    auth.resetPassword(email, reset, "example-password-new");
-    assert.equal(auth.getSessionUser(session.token), null);
-    assert.throws(() => auth.resetPassword(email, reset, "another-test-password"), /Invalid or expired/);
+    await auth.resetPassword(email, reset, "example-password-new");
+    assert.equal(await auth.getSessionUser(session.token), null);
+    await assert.rejects(auth.resetPassword(email, reset, "another-test-password"), /Invalid or expired/);
     await assert.rejects(auth.login(input), /incorrect password/i);
     assert.equal((await auth.login({ email, password: "example-password-new" })).user.id, session.user.id);
 
-    const throttled = codes.issue("ratelimit@example.test", "signup");
+    const throttled = await codes.issue("ratelimit@example.test", "signup");
     assert.ok(throttled);
     const wrong = throttled === "000000" ? "111111" : "000000";
-    for (let attempt = 0; attempt < 5; attempt++) assert.equal(codes.consume("ratelimit@example.test", "signup", wrong), false);
-    assert.equal(codes.consume("ratelimit@example.test", "signup", throttled), false);
-    const expired = codes.issue("expired@example.test", "reset");
+    for (let attempt = 0; attempt < 5; attempt++) assert.equal(await codes.consume("ratelimit@example.test", "signup", wrong), false);
+    assert.equal(await codes.consume("ratelimit@example.test", "signup", throttled), false);
+    const expired = await codes.issue("expired@example.test", "reset");
     assert.ok(expired);
-    db.db.prepare("UPDATE auth_email_codes SET expires_at = 1 WHERE email = ?").run("expired@example.test");
-    assert.equal(codes.consume("expired@example.test", "reset", expired), false);
+    await db.db.prepare("UPDATE auth_email_codes SET expires_at = 1 WHERE email = ?").run("expired@example.test");
+    assert.equal(await codes.consume("expired@example.test", "reset", expired), false);
   });
+  it("links verified Google sign-in to the same password account and retains its PIN and recovery", async (t) => {
+    const db = new PayFairDatabase(":memory:");
+    const service = new PayFairService({
+      db,
+      cardIssuer: new SandboxCardIssuerProvider(),
+      stellar: new MockStellarProvider(),
+      ai: new AIAgentProvider(),
+      storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-google")),
+    });
+    const secret = "synthetic-test-google-code-secret-32";
+    const auth = new LocalAuthService(db, service, secret);
+    const codes = new AuthEmailCodes(db, secret);
+    for (const [name, value] of Object.entries({ SUPABASE_URL: "https://example.test", SUPABASE_ANON_KEY: "synthetic-key" })) {
+      const old = process.env[name];
+      process.env[name] = value;
+      t.after(() => {
+        if (old === undefined) delete process.env[name];
+        else process.env[name] = old;
+      });
+    }
+    const email = "link-test@example.test";
+    const password = "synthetic-verified-password";
+    const code = await codes.issue(email, "signup");
+    assert.ok(code);
+    const session = await auth.signUp({ name: "Google Test", email, password, code });
+    const user = await auth.setupPin(session.user.id, "2468");
+    let googleEmail = "different@example.test";
+    t.mock.method(globalThis, "fetch", async () => Response.json({
+      user: { id: "synthetic-google-id", email: googleEmail, email_confirmed_at: "2026-01-01", identities: [{ provider: "google" }] },
+    }));
+    await assert.rejects(auth.linkSupabaseGoogleCode(user, "code", "verifier", password), /matches your PayEven email/);
+    googleEmail = email;
+    await assert.rejects(auth.exchangeSupabaseGoogleCode("code", "verifier"), /Connect Google in Settings/);
+    await assert.rejects(auth.linkSupabaseGoogleCode(user, "code", "verifier", "wrong-password"), /Incorrect PayEven password/);
+    await auth.linkSupabaseGoogleCode(user, "code", "verifier", password);
+    const googleSession = await auth.exchangeSupabaseGoogleCode("code", "verifier");
+    assert.equal(googleSession.user.id, user.id);
+    assert.equal(googleSession.user.vaultId, user.vaultId);
+    assert.equal(await auth.pinAccess(googleSession.token, googleSession.user), "unlock");
+    assert.equal((await auth.login({ email, password })).user.id, user.id);
+    const reset = await codes.issue(email, "reset");
+    assert.ok(reset);
+    const newPassword = "synthetic-replacement-password";
+    await auth.resetPassword(email, reset, newPassword);
+    assert.equal((await auth.login({ email, password: newPassword })).user.id, user.id);
+    assert.equal((await auth.exchangeSupabaseGoogleCode("code", "verifier")).user.id, user.id);
+    await db.close();
+  });
+
   it("requires PIN enrolment, relocks idle and fresh sessions, and creates a wallet on the same vault", async () => {
     const db = new PayFairDatabase(":memory:");
     const receiptsDir = path.join(os.tmpdir(), "payfair-test-pin-wallet");
@@ -149,7 +304,7 @@ describe("PayFairService core treasury engine", () => {
       ai: new AIAgentProvider(),
       storage: new LocalStorageProvider(receiptsDir),
     });
-    const auth = new LocalSqliteAuthService(db, service);
+    const auth = new LocalAuthService(db, service);
     const account = { name: "PIN Check", email: "pin@test.invalid", password: "test-password-987" };
     const user = await auth.signUp(account);
     const app = express().use(express.json()).use("/api", createPayFairRouter(service, receiptsDir, auth));
@@ -189,12 +344,12 @@ describe("PayFairService core treasury engine", () => {
       assert.equal(recoveryKey.publicKey, created.stellarPublicKey);
       assert.match(recoveryKey.secretKey, /^S[A-Z2-7]{55}$/);
 
-      db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
+      await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
       assert.equal((await request("/vault")).status, 423);
       assert.equal((await request("/auth/pin/unlock", { pin: "9204" })).status, 403);
       assert.equal((await request("/auth/pin/unlock", { pin: "5829" })).status, 200);
       assert.equal((await request("/auth/pin/settings", { timeoutMinutes: 0 })).status, 200);
-      db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
+      await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
       assert.equal((await request("/vault")).status, 200);
       const fresh = await auth.login(account);
       assert.equal((await request("/vault", undefined, fresh.token)).status, 423);
@@ -208,7 +363,7 @@ describe("PayFairService core treasury engine", () => {
     assert.equal(initial.cards.length, 5);
 
     for (let i = 6; i <= MAX_SUB_CARDS; i++) {
-      service.createSubCard(initial.vault.id, {
+      await service.createSubCard(initial.vault.id, {
         label: `Card ${i}`,
         category: "SUBSCRIPTION",
         linkedService: `Service ${i}`,
@@ -220,11 +375,11 @@ describe("PayFairService core treasury engine", () => {
       });
     }
 
-    const atCap = service.getDashboardSnapshot(initial.vault.id);
+    const atCap = await service.getDashboardSnapshot(initial.vault.id);
     assert.equal(atCap.cards.length, MAX_SUB_CARDS);
 
-    assert.throws(() => {
-      service.createSubCard(initial.vault.id, {
+    await assert.rejects(async () => {
+      await service.createSubCard(initial.vault.id, {
         label: "Card 11",
         category: "SUBSCRIPTION",
         linkedService: "Overflow",
@@ -262,7 +417,7 @@ describe("PayFairService core treasury engine", () => {
       beforeYield + spotifyCard.allocatedBalanceNgn
     );
 
-    const blockedCharge = service.simulateCardCharge(
+    const blockedCharge = await service.simulateCardCharge(
       initial.vault.id,
       spotifyCard.id,
       "Spotify Recurring",
@@ -368,7 +523,7 @@ describe("PayFairService core treasury engine", () => {
       ai: new AIAgentProvider(),
       storage: new LocalStorageProvider(path.join(os.tmpdir(), "payfair-test-auth")),
     });
-    const auth = new LocalSqliteAuthService(db, service);
+    const auth = new LocalAuthService(db, service);
 
     const created = await auth.signUp({
       name: "Adaeze Okonkwo",
@@ -380,7 +535,7 @@ describe("PayFairService core treasury engine", () => {
     assert.ok(created.user.vaultId.startsWith("vault_"));
 
     // New real users MUST start with a clean empty vault (no demo cards, ₦0 balance, no auto-wallet)
-    const freshSnap = service.getDashboardSnapshot(created.user.vaultId);
+    const freshSnap = await service.getDashboardSnapshot(created.user.vaultId);
     assert.equal(freshSnap.cards.length, 0);
     assert.equal(freshSnap.tasks.length, 0);
     assert.equal(freshSnap.proposals.length, 0);
@@ -394,30 +549,30 @@ describe("PayFairService core treasury engine", () => {
       password: "secret-password-2",
     });
     assert.notEqual(userB.user.vaultId, created.user.vaultId);
-    assert.equal(service.getDashboardSnapshot(userB.user.vaultId).cards.length, 0);
+    assert.equal((await service.getDashboardSnapshot(userB.user.vaultId)).cards.length, 0);
 
     // Session resolves user
-    const me = auth.getSessionUser(created.token);
+    const me = await auth.getSessionUser(created.token);
     assert.equal(me?.id, created.user.id);
 
     // Duplicate email rejected
     await assert.rejects(
-      () =>
-        auth.signUp({
+      async () =>
+        (await auth.signUp({
           name: "Duplicate",
           email: "adaeze@payeven.ng",
           password: "secret-password",
-        }),
+        })),
       /already exists/i
     );
 
     // Wrong password rejected
     await assert.rejects(
-      () =>
-        auth.login({
+      async () =>
+        (await auth.login({
           email: "adaeze@payeven.ng",
           password: "wrong-password",
-        }),
+        })),
       /incorrect password/i
     );
 
@@ -429,15 +584,95 @@ describe("PayFairService core treasury engine", () => {
     assert.equal(loggedIn.user.vaultId, created.user.vaultId);
 
     // Logout revokes token
-    auth.logout(loggedIn.token);
-    assert.equal(auth.getSessionUser(loggedIn.token), null);
+    await auth.logout(loggedIn.token);
+    assert.equal(await auth.getSessionUser(loggedIn.token), null);
+  });
+
+  it("understands greetings, mixed greetings and finance questions without a provider", async (t) => {
+    const snapshot = await createTestService().createEmptyVault("Demo User");
+    const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("No provider expected"); });
+    for (const greeting of ["hi Bob", "HI, Bob!", "Good morning Bob.", "Bob, hello"]) {
+      const answer = await buildBobReplyAsync(greeting, snapshot);
+      assert.match(answer.text, /Hi Demo! I’m Bob/);
+    }
+    assert.match((await buildBobReplyAsync("Hi Bob, calculate 24 x 4!", snapshot)).text, /96/);
+    assert.match((await buildBobReplyAsync("calculate 24 check", snapshot)).text, /operation/);
+    assert.match((await buildBobReplyAsync("Bob, what is 15% of ₦24,000?", snapshot)).text, /3,600/);
+    const finance = await buildBobReplyAsync("Hi Bob, what is the difference between APR and APY?", snapshot);
+    assert.match(finance.text, /borrowing cost.*compounding/);
+    assert.deepEqual(finance.actions, []);
+    assert.match((await buildBobReplyAsync("What is compound interest?", snapshot)).text, /interest already earned/);
+    assert.match((await buildBobReplyAsync("How can I start saving?", snapshot)).text, /income/);
+    assert.match((await buildBobReplyAsync("Review my subscriptions", snapshot)).text, /no active prepaid cards/);
+    assert.match((await buildBobReplyAsync("Hi Bob what's my balance?", snapshot)).text, /available/);
+    assert.equal(network.mock.callCount(), 0);
+  });
+
+  it("answers Bob’s coin capability and arithmetic questions without an AI provider", async () => {
+    const service = createTestService();
+    const snapshot = await service.createDemoVault("Chat Test");
+    const purchase = await buildBobReplyAsync("Can u buy coins for me", snapshot);
+    assert.match(purchase.text, /Yes, I can help you get started/i);
+    assert.match(purchase.text, /Testnet tokens from a faucet/);
+    assert.deepEqual(purchase.actions, []);
+
+    const math = await buildBobReplyAsync("What is 12 times 4?", snapshot);
+    assert.equal(math.text, "12 × 4 = 48.");
+    assert.match(buildBobReply("Can birds sleep while flying?", snapshot).text, /budget, a fee, or a savings goal/i);
+    assert.match(buildBobReply("What is my vault balance?", snapshot).text, /your vault holds/i);
+  });
+
+  it("offers an introduction, an airtime preview and an editable bill review", async () => {
+    const service = createTestService();
+    const snapshot = await service.createDemoVault("Bob Action Test");
+    const intro = await buildBobReplyAsync("What’s your name and what can you help me with?", snapshot);
+    assert.match(intro.text, /I’m Bob/);
+    assert.ok(intro.actions.some((action) => action.kind === "cards"));
+    const airtime = await buildBobReplyAsync("Can you pay for airtime?", snapshot);
+    assert.match(airtime.text, /won’t send real airtime/);
+    assert.deepEqual(airtime.actions, [{ label: "Preview airtime", kind: "airtime" }]);
+    assert.equal(airtime.draft, undefined);
+    const before = snapshot.tasks.length;
+    const draft = await buildBobReplyAsync("Schedule a monthly bill of ₦25,000 for Airtel Home Wi-Fi", snapshot);
+    assert.deepEqual(draft.actions, [{
+      label: "Review bill draft", kind: "review_bill",
+      bill: { title: "Airtel Home Wi-Fi", amountNgn: "25000", schedule: null },
+    }]);
+    const dated = await buildBobReplyAsync("Schedule a monthly bill of ₦25,000 for Airtel Home Wi-Fi on the 28th", snapshot);
+    assert.deepEqual(dated.actions, [{
+      label: "Review bill draft", kind: "review_bill",
+      bill: { title: "Airtel Home Wi-Fi", amountNgn: "25000", schedule: "MONTHLY_28TH" },
+    }]);
+    assert.equal((await service.getDashboardSnapshot(snapshot.vault.id)).tasks.length, before);
+  });
+
+  it("routes ordinary questions to the model without attaching account data", async (t) => {
+    const service = createTestService();
+    const snapshot = await service.createDemoVault("Private Test Name");
+    const previous = process.env.OPENAI_API_KEY;
+    process.env.OPENAI_API_KEY = "synthetic-test-key";
+    t.after(() => {
+      if (previous === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previous;
+    });
+    const request = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      assert.match(url, /api\.openai\.com/);
+      const input = JSON.parse(String(init.body));
+      assert.equal(input.messages.at(-1).content, "What is the capital of Nigeria?");
+      assert.doesNotMatch(init.body as string, /Private Test Name|availableMainBalanceNgn|cardAllocationsNgn/);
+      return Response.json({ choices: [{ message: { content: "Abuja is the capital of Nigeria." } }] });
+    });
+    const reply = await buildBobReplyAsync("What is the capital of Nigeria?", snapshot);
+    assert.equal(reply.text, "Abuja is the capital of Nigeria.");
+    assert.deepEqual(reply.actions, []);
+    assert.equal(request.mock.callCount(), 1);
   });
 
   it("supports multiple approved merchants per prepaid card and answers timezone-grounded Bob date queries", async () => {
     const service = createTestService();
     const initial = await service.createDemoVault("Test Builder");
 
-    const afterCreate = service.createSubCard(initial.vault.id, {
+    const afterCreate = await service.createSubCard(initial.vault.id, {
       label: "Entertainment",
       category: "SUBSCRIPTION",
       linkedService: "Netflix",
@@ -453,7 +688,7 @@ describe("PayFairService core treasury engine", () => {
     assert.ok(entCard);
     assert.deepEqual(entCard.allowedMerchants, ["Netflix", "Spotify"]);
 
-    const afterUpdate = service.updateCardMerchants(
+    const afterUpdate = await service.updateCardMerchants(
       initial.vault.id,
       entCard.id,
       ["Netflix", "Spotify", "YouTube Premium"]

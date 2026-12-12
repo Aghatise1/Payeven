@@ -987,7 +987,9 @@ export function AiChatWorkspace({
                               : "border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-ink)]"
                           }`}
                         >
-                          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.text}</p>
+                          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.role === "agent" ? msg.text.split(/(Market data by CoinGecko)/g).map((part,i) =>
+                            part === "Market data by CoinGecko" ? <a key={i} className="underline underline-offset-2" href="https://www.coingecko.com/" target="_blank" rel="noreferrer">Price data by CoinGecko</a> : part
+                          ) : msg.text}</p>
 
                           {msg.checkoutUsd !== undefined && <button type="button" className="mt-2 inline-flex min-h-11 cursor-pointer items-center underline" onClick={() => openPayment({ usd: msg.checkoutUsd })}>Review SOL payment →</button>}
                           {msg.actions && msg.actions.length > 0 && (

@@ -201,6 +201,8 @@ export default function Checkout({ initial, storageKey, onDone }: {
               <span className={styles.source}>Source: <a href="https://www.coingecko.com/" target="_blank" rel="noreferrer">CoinGecko</a></span>
             </div>
             <strong>{formatSol(quote.lamports)} SOL</strong>
+            <p className={styles.source}>${quote.usd.toFixed(2)} ÷ ${quote.rate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 8 })} per SOL · before fees</p>
+            {!pending && <p className={styles.source}>Devnet only · No real bill is paid.</p>}
             {!pending && expired && <p role="status">Quote expired. Get a new SOL quote.</p>}
             {!pending && !expired && <button type="button" disabled={!!busy} onClick={() => pay(quote)}>Approve in Phantom</button>}
           </section>

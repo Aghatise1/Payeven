@@ -1,3 +1,4 @@
+import type { BobWalletDraft } from "@payfair/shared";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import {
   MAX_SUB_CARDS,
@@ -9,6 +10,7 @@ import {
   type CardCategory,
   type CardStatus,
   type DashboardSnapshot,
+  type SimulatedAsset,
   type LedgerTransaction,
   type TaskRecipient,
   type TaskSchedule,
@@ -47,15 +49,15 @@ export class PayFairService {
   }
 
   public async getOrCreateDefaultDemoVault(): Promise<DashboardSnapshot> {
-    const existing = this.db.db
+    const existing = await this.db.db
       .prepare("SELECT * FROM vaults ORDER BY created_at DESC LIMIT 1")
-      .get() as VaultRow | undefined;
+      .get() as unknown as VaultRow | undefined;
 
     if (existing) {
-      return this.getDashboardSnapshot(existing.id);
+      return await this.getDashboardSnapshot(existing.id);
     }
 
-    return this.createDemoVault("Adaeze Okonkwo");
+    return await this.createDemoVault("Adaeze Okonkwo");
   }
 
   public async createDemoVault(
@@ -70,7 +72,7 @@ export class PayFairService {
     const mainPub = externalFreighterPublicKey || provisioned.mainPublicKey;
     const mainSec = externalFreighterPublicKey ? null : provisioned.mainSecretKey;
 
-    this.db.db
+    await this.db.db
       .prepare(
         `INSERT INTO vaults (
           id, display_name, wallet_mode, stellar_public_key, stellar_secret_key,
@@ -96,7 +98,7 @@ export class PayFairService {
         now
       );
 
-    this.recordLedger({
+    await this.recordLedger({
       vaultId,
       kind: "VAULT_FUND",
       title: provisioned.fundedOnTestnet
@@ -207,7 +209,7 @@ export class PayFairService {
     ];
 
     const createdCardIds: Record<string, string> = {};
-    starterCards.forEach((sc, index) => {
+    for (const [index, sc] of starterCards.entries()) {
       const slotIndex = index + 1;
       const issued = this.cardIssuer.issueVirtualSubCard(sc.label, slotIndex);
       const cardId = this.db.generateId("card");
@@ -231,7 +233,7 @@ export class PayFairService {
         source: "CONNECTED_MONITOR",
       };
 
-      this.db.db
+      await this.db.db
         .prepare(
           `INSERT INTO sub_cards (
             id, vault_id, slot_index, label, category, linked_service, tag,
@@ -270,7 +272,7 @@ export class PayFairService {
           JSON.stringify(activity),
           now
         );
-    });
+    }
 
     // Seed 3 tagged tasks matching the user's exact scenarios: Airtel WiFi, Monthly Salary, JAMB Batch
     const starterTasks: Array<{
@@ -360,7 +362,7 @@ export class PayFairService {
 
     for (const task of starterTasks) {
       const total = task.recipients.reduce((sum, r) => sum + r.amountNgn, 0);
-      this.db.db
+      await this.db.db
         .prepare(
           `INSERT INTO agent_tasks (
             id, vault_id, title, tag, task_type, linked_card_id, schedule,
@@ -386,18 +388,18 @@ export class PayFairService {
 
     // Run initial AI scan so the Approval Queue immediately displays live waste alerts
     await this.runAgentScan(vaultId);
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
   /**
    * Creates a clean, empty, strictly isolated vault for real user signups:
    * ₦0 balance, 0 pre-created cards, 0 bills, 0 proposals, and NO auto-provisioned wallet.
    */
-  public createEmptyVault(displayName: string): DashboardSnapshot {
+  public async createEmptyVault(displayName: string): Promise<DashboardSnapshot> {
     const vaultId = this.db.generateId("vault");
     const now = new Date().toISOString();
 
-    this.db.db
+    await this.db.db
       .prepare(
         `INSERT INTO vaults (
           id, display_name, wallet_mode, stellar_public_key, stellar_secret_key,
@@ -423,15 +425,18 @@ export class PayFairService {
         now
       );
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public getDashboardSnapshot(vaultId: string): DashboardSnapshot {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
-    const cards = this.listCards(vaultId);
-    const tasks = this.listTasks(vaultId);
-    const proposals = this.listProposals(vaultId);
-    const transactions = this.listTransactions(vaultId);
+  public async getDashboardSnapshot(vaultId: string): Promise<DashboardSnapshot> {
+    const { vaultRow, cards, tasks, proposals, transactions, simulatedHistory } = await this.db.db.transaction(async () => ({
+      vaultRow: await this.getVaultRowOrThrow(vaultId),
+      cards: await this.listCards(vaultId),
+      tasks: await this.listTasks(vaultId),
+      proposals: await this.listProposals(vaultId),
+      transactions: await this.listTransactions(vaultId),
+      simulatedHistory: await this.listTransactions(vaultId, true),
+    }));
 
     const turboPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
       ? (JSON.parse(vaultRow.turbo_policy_json) as TurboPolicy)
@@ -463,6 +468,8 @@ export class PayFairService {
       tasks,
       proposals,
       transactions,
+      simulatedHistory: simulatedHistory.slice(0, 100),
+      simulatedAssets: this.holdings(simulatedHistory),
       systemMeta: {
         stellarNetwork: "TESTNET",
         cardIssuerProvider: this.cardIssuer.name,
@@ -474,21 +481,21 @@ export class PayFairService {
     };
   }
 
-  public createTestnetWallet(vaultId: string): DashboardSnapshot {
-    const vault = this.getVaultRowOrThrow(vaultId);
+  public async createTestnetWallet(vaultId: string): Promise<DashboardSnapshot> {
+    const vault = await this.getVaultRowOrThrow(vaultId);
     if (!vault.stellar_public_key) {
       const main = Keypair.random();
       const yieldWallet = Keypair.random();
-      this.db.db.prepare(`UPDATE vaults SET wallet_mode = 'DEMO_FRIENDBOT',
+      await this.db.db.prepare(`UPDATE vaults SET wallet_mode = 'DEMO_FRIENDBOT',
         stellar_public_key = ?, stellar_secret_key = ?, yield_vault_public_key = ?,
         yield_vault_secret_key = ? WHERE id = ? AND stellar_public_key = ''`)
         .run(main.publicKey(), main.secret(), yieldWallet.publicKey(), yieldWallet.secret(), vaultId);
     }
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public getTestnetWalletRecovery(vaultId: string) {
-    const vault = this.getVaultRowOrThrow(vaultId);
+  public async getTestnetWalletRecovery(vaultId: string) {
+    const vault = await this.getVaultRowOrThrow(vaultId);
     if (vault.wallet_mode !== "DEMO_FRIENDBOT" || !vault.stellar_secret_key ||
         !StrKey.isValidEd25519SecretSeed(vault.stellar_secret_key) ||
         Keypair.fromSecret(vault.stellar_secret_key).publicKey() !== vault.stellar_public_key) {
@@ -498,12 +505,27 @@ export class PayFairService {
   }
 
   public async getTestnetWalletBalance(vaultId: string): Promise<string | null> {
-    const { stellar_public_key: address } = this.getVaultRowOrThrow(vaultId);
+    const { stellar_public_key: address } = await this.getVaultRowOrThrow(vaultId);
     return StrKey.isValidEd25519PublicKey(address) ? this.stellar.getTestnetXlmBalance(address) : null;
   }
 
+  public async sendTestnetXlm(vaultId: string, destination: string, amount: string, memo?: string) {
+    if (!StrKey.isValidEd25519PublicKey(destination)) {
+      throw new Error("Enter a valid Stellar Testnet address.");
+    }
+    if (memo && Buffer.byteLength(memo, "utf8") > 28) {
+      throw new Error("Stellar memos must be 28 bytes or fewer.");
+    }
+    const { secretKey } = await this.getTestnetWalletRecovery(vaultId);
+    const balance = await this.getTestnetWalletBalance(vaultId);
+    if (balance === null || Number(balance) < Number(amount)) {
+      throw new Error("Insufficient on-chain XLM. Fund your wallet before sending.");
+    }
+    return this.stellar.sendTestnetXlm(secretKey, destination, amount, memo);
+  }
+
   public async requestTestnetFunds(vaultId: string): Promise<{ status: "funded" | "already-funded" | "pending"; balance: string | null }> {
-    const vault = this.getVaultRowOrThrow(vaultId);
+    const vault = await this.getVaultRowOrThrow(vaultId);
     if (!StrKey.isValidEd25519PublicKey(vault.stellar_public_key)) {
       throw new Error("Create or link a Stellar Testnet wallet first.");
     }
@@ -525,32 +547,32 @@ export class PayFairService {
     vaultId: string,
     publicKey: string
   ): Promise<DashboardSnapshot> {
-    const vault = this.getVaultRowOrThrow(vaultId);
+    const vault = await this.getVaultRowOrThrow(vaultId);
     if (!StrKey.isValidEd25519PublicKey(publicKey)) throw new Error("Invalid Stellar address.");
     if (vault.stellar_public_key && vault.stellar_public_key !== publicKey) {
       throw new Error("This vault already has a wallet. Replacing it could detach its funds.");
     }
-    if (vault.stellar_secret_key) return this.getDashboardSnapshot(vaultId);
-    this.db.db
+    if (vault.stellar_secret_key) return await this.getDashboardSnapshot(vaultId);
+    await this.db.db
       .prepare(
         "UPDATE vaults SET wallet_mode = 'FREIGHTER', stellar_public_key = ? WHERE id = ?"
       )
       .run(publicKey, vaultId);
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
   public async fundMainVault(
     vaultId: string,
     amountNgn: number
   ): Promise<DashboardSnapshot> {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
-    this.db.db
+    const vaultRow = await this.getVaultRowOrThrow(vaultId);
+    await this.db.db
       .prepare(
         "UPDATE vaults SET main_balance_ngn = main_balance_ngn + ? WHERE id = ?"
       )
       .run(amountNgn, vaultId);
 
-    this.recordLedger({
+    await this.recordLedger({
       vaultId,
       kind: "VAULT_FUND",
       title: `Topped up Main Vault (+${amountNgn.toLocaleString("en-NG")} NGN)`,
@@ -561,10 +583,73 @@ export class PayFairService {
       metadata: { stellarPublicKey: vaultRow.stellar_public_key },
     });
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public createSubCard(
+  async chatHistory(vaultId: string) {
+    const rows = await this.db.db.prepare(
+      "SELECT thread_id, messages_json, updated_at FROM bob_threads WHERE vault_id = ? ORDER BY updated_at DESC LIMIT 30"
+    ).all(vaultId);
+    return rows.map(row => ({id: row.thread_id, updatedAt: row.updated_at, messages: JSON.parse(String(row.messages_json))}));
+  }
+
+  async saveThread(vaultId: string, id: string, messages: unknown[]) {
+    await this.db.db.prepare(`INSERT INTO bob_threads (vault_id,thread_id,messages_json,revision,updated_at)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(vault_id,thread_id) DO UPDATE SET
+      messages_json = excluded.messages_json, revision = excluded.revision, updated_at = excluded.updated_at
+      WHERE excluded.revision >= bob_threads.revision`).run(vaultId, id, JSON.stringify(messages), messages.length, new Date().toISOString());
+  }
+
+  async clearChatHistory(vaultId: string) {
+    await this.db.db.prepare("DELETE FROM bob_threads WHERE vault_id = ?").run(vaultId);
+  }
+
+  private holdings(rows: LedgerTransaction[]): SimulatedAsset[] {
+    const assets = new Map<string, SimulatedAsset>();
+    const add = (symbol: string, name: string, contract: string, units: number) => {
+      const key = symbol + ":" + contract;
+      const item = assets.get(key) ?? {symbol, name, contract, units: 0};
+      item.units += units;
+      if (name !== symbol) item.name = name;
+      assets.set(key, item);
+    };
+    for (const row of rows.slice().reverse()) {
+      const d = row.metadata as BobWalletDraft | undefined;
+      if (d?.kind !== "buy" || !Number.isFinite(d.units) || d.units <= 0) continue;
+      add(d.symbol.toUpperCase(), d.coin, d.contract || "", d.units);
+      if (d.funding) add(d.funding.symbol, d.funding.symbol, "", -d.funding.units);
+    }
+    return [...assets.values()].filter(a => a.units > 1e-14);
+  }
+
+  public async recordBobWalletSimulation(
+    vaultId: string, approvalId: string, draft: BobWalletDraft, amountNgn: number
+  ): Promise<boolean> {
+    return this.db.db.transaction(async () => {
+      await this.db.db.lockRow("vaults", vaultId);
+      const id = "bob_" + approvalId;
+      const existing = await this.db.db.prepare("SELECT id FROM ledger_transactions WHERE id = ? AND vault_id = ?").get(id, vaultId);
+      if (existing) return true;
+      const balance = await this.getVaultRowOrThrow(vaultId);
+      if (draft.kind === "buy" && draft.funding) {
+        const {symbol, units} = draft.funding;
+        const source = this.holdings(await this.listTransactions(vaultId, true))
+          .find(a => !a.contract && a.symbol === symbol);
+        if (!source || !Number.isFinite(units) || units <= 0 || source.units < units || amountNgn !== 0) return false;
+      } else {
+        if (!(amountNgn > 0) || Number(balance.main_balance_ngn) < amountNgn) return false;
+        await this.db.db.prepare("UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?").run(amountNgn, vaultId);
+      }
+      await this.recordLedger({
+        id, vaultId, amountNgn, kind: "BOB_WALLET_SIMULATION", tag: "Bob", status: "SIMULATED",
+        title: draft.kind === "buy" ? "Bought " + draft.symbol : "Sent to " + draft.recipients.length + " wallet(s)",
+        stellarTxHash: null, metadata: { ...draft },
+      });
+      return true;
+    });
+  }
+
+  public async createSubCard(
     vaultId: string,
     input: {
       label: string;
@@ -580,152 +665,155 @@ export class PayFairService {
       trialDaysTotal?: number | null;
       trialDaysRemaining?: number | null;
     }
-  ): DashboardSnapshot {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
-    const existingCards = this.listCards(vaultId);
+  ): Promise<DashboardSnapshot> {
+    await this.db.db.transaction(async () => {
+      await this.db.db.lockRow("vaults", vaultId);
+      const vaultRow = await this.getVaultRowOrThrow(vaultId);
+      const existingCards = await this.listCards(vaultId);
 
-    if (existingCards.length >= MAX_SUB_CARDS) {
-      throw new Error(
-        `Sub-card limit reached: maximum ${MAX_SUB_CARDS} virtual sub-cards per PayEven account.`
-      );
-    }
-    if (input.initialAllocationNgn > vaultRow.main_balance_ngn) {
-      throw new Error("Insufficient Main Vault balance for initial card allocation.");
-    }
+      if (existingCards.length >= MAX_SUB_CARDS) {
+        throw new Error(
+          `Sub-card limit reached: maximum ${MAX_SUB_CARDS} virtual sub-cards per PayEven account.`
+        );
+      }
+      if (input.initialAllocationNgn > vaultRow.main_balance_ngn) {
+        throw new Error("Insufficient Main Vault balance for initial card allocation.");
+      }
 
-    const usedSlots = new Set(existingCards.map((c) => c.slotIndex));
-    let slotIndex = 1;
-    while (usedSlots.has(slotIndex) && slotIndex <= MAX_SUB_CARDS) slotIndex++;
+      const usedSlots = new Set(existingCards.map((c) => c.slotIndex));
+      let slotIndex = 1;
+      while (usedSlots.has(slotIndex) && slotIndex <= MAX_SUB_CARDS) slotIndex++;
 
-    const issued = this.cardIssuer.issueVirtualSubCard(input.label, slotIndex);
-    const cardId = this.db.generateId("card");
-    const now = new Date().toISOString();
-    const nextBilling = new Date(Date.now() + 28 * 86_400_000)
-      .toISOString()
-      .slice(0, 10);
+      const issued = this.cardIssuer.issueVirtualSubCard(input.label, slotIndex);
+      const cardId = this.db.generateId("card");
+      const now = new Date().toISOString();
+      const nextBilling = new Date(Date.now() + 28 * 86_400_000)
+        .toISOString()
+        .slice(0, 10);
 
-    const tones: Array<VirtualSubCard["accentTone"]> = [
-      "emerald",
-      "slate",
-      "zinc",
-      "amber",
-      "rose",
-    ];
-    const accentTone = tones[(slotIndex - 1) % tones.length];
+      const tones: Array<VirtualSubCard["accentTone"]> = [
+        "emerald",
+        "slate",
+        "zinc",
+        "amber",
+        "rose",
+      ];
+      const accentTone = tones[(slotIndex - 1) % tones.length];
 
-    const activity: ActivitySignal = {
-      serviceName: input.linkedService,
-      daysInactive: 0,
-      sessionsLast30d: 8,
-      lastActiveAt: now,
-      connected: true,
-      source: "CONNECTED_MONITOR",
-    };
+      const activity: ActivitySignal = {
+        serviceName: input.linkedService,
+        daysInactive: 0,
+        sessionsLast30d: 8,
+        lastActiveAt: now,
+        connected: true,
+        source: "CONNECTED_MONITOR",
+      };
 
-    if (input.initialAllocationNgn > 0) {
-      this.db.db
-        .prepare(
-          "UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?"
+      if (input.initialAllocationNgn > 0) {
+        await this.db.db
+          .prepare(
+            "UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?"
+          )
+          .run(input.initialAllocationNgn, vaultId);
+      }
+
+      const isFreeTrial = Boolean(input.isFreeTrial);
+      const trialDaysTotal = isFreeTrial ? (input.trialDaysTotal ?? 7) : null;
+      const trialDaysRemaining = isFreeTrial
+        ? (input.trialDaysRemaining ?? Math.min(2, trialDaysTotal ?? 3))
+        : null;
+      const initialStatus: CardStatus =
+        isFreeTrial && (trialDaysRemaining ?? 9) <= 2 ? "AT_RISK" : "ACTIVE";
+
+      const normalizedMerchants = Array.from(
+        new Set(
+          [
+            input.linkedService.trim(),
+            ...(input.allowedMerchants ?? []).map((m) => m.trim()),
+          ].filter(Boolean)
         )
-        .run(input.initialAllocationNgn, vaultId);
-    }
-
-    const isFreeTrial = Boolean(input.isFreeTrial);
-    const trialDaysTotal = isFreeTrial ? (input.trialDaysTotal ?? 7) : null;
-    const trialDaysRemaining = isFreeTrial
-      ? (input.trialDaysRemaining ?? Math.min(2, trialDaysTotal ?? 3))
-      : null;
-    const initialStatus: CardStatus =
-      isFreeTrial && (trialDaysRemaining ?? 9) <= 2 ? "AT_RISK" : "ACTIVE";
-
-    const normalizedMerchants = Array.from(
-      new Set(
-        [
-          input.linkedService.trim(),
-          ...(input.allowedMerchants ?? []).map((m) => m.trim()),
-        ].filter(Boolean)
-      )
-    );
-
-    this.db.db
-      .prepare(
-        `INSERT INTO sub_cards (
-          id, vault_id, slot_index, label, category, linked_service, tag,
-          masked_pan, full_pseudo_pan, last4, expiry, cvv, accent_tone,
-          monthly_budget_ngn, allocated_balance_ngn, spent_this_month_ngn,
-          status, inactivity_threshold_days, next_billing_date,
-          auto_sweep_enabled, is_free_trial, trial_days_total,
-          trial_days_remaining, cancellation_memo, allowed_merchants_json, activity_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        cardId,
-        vaultId,
-        slotIndex,
-        input.label,
-        input.category,
-        input.linkedService,
-        input.tag,
-        issued.maskedPan,
-        issued.fullPseudoPan,
-        issued.last4,
-        issued.expiry,
-        issued.cvv,
-        accentTone,
-        input.monthlyBudgetNgn,
-        input.initialAllocationNgn,
-        0,
-        initialStatus,
-        input.inactivityThresholdDays,
-        nextBilling,
-        input.autoSweepEnabled ? 1 : 0,
-        isFreeTrial ? 1 : 0,
-        trialDaysTotal,
-        trialDaysRemaining,
-        null,
-        JSON.stringify(normalizedMerchants),
-        JSON.stringify(activity),
-        now
       );
 
-    this.recordLedger({
-      vaultId,
-      kind: "CARD_ALLOCATE",
-      title: `Issued Prepaid Card #${slotIndex}: ${input.label} (•••• ${issued.last4})`,
-      amountNgn: input.initialAllocationNgn,
-      tag: input.tag,
-      status: "SETTLED",
-      stellarTxHash: null,
-      metadata: {
-        cardId,
-        slotIndex,
-        provider: issued.provider,
-        allowedMerchants: normalizedMerchants,
-      },
+      await this.db.db
+        .prepare(
+          `INSERT INTO sub_cards (
+            id, vault_id, slot_index, label, category, linked_service, tag,
+            masked_pan, full_pseudo_pan, last4, expiry, cvv, accent_tone,
+            monthly_budget_ngn, allocated_balance_ngn, spent_this_month_ngn,
+            status, inactivity_threshold_days, next_billing_date,
+            auto_sweep_enabled, is_free_trial, trial_days_total,
+            trial_days_remaining, cancellation_memo, allowed_merchants_json, activity_json, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          cardId,
+          vaultId,
+          slotIndex,
+          input.label,
+          input.category,
+          input.linkedService,
+          input.tag,
+          issued.maskedPan,
+          issued.fullPseudoPan,
+          issued.last4,
+          issued.expiry,
+          issued.cvv,
+          accentTone,
+          input.monthlyBudgetNgn,
+          input.initialAllocationNgn,
+          0,
+          initialStatus,
+          input.inactivityThresholdDays,
+          nextBilling,
+          input.autoSweepEnabled ? 1 : 0,
+          isFreeTrial ? 1 : 0,
+          trialDaysTotal,
+          trialDaysRemaining,
+          null,
+          JSON.stringify(normalizedMerchants),
+          JSON.stringify(activity),
+          now
+        );
+
+      await this.recordLedger({
+        vaultId,
+        kind: "CARD_ALLOCATE",
+        title: `Issued Prepaid Card #${slotIndex}: ${input.label} (•••• ${issued.last4})`,
+        amountNgn: input.initialAllocationNgn,
+        tag: input.tag,
+        status: "SETTLED",
+        stellarTxHash: null,
+        metadata: {
+          cardId,
+          slotIndex,
+          provider: issued.provider,
+          allowedMerchants: normalizedMerchants,
+        },
+      });
     });
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public updateCardMerchants(
+  public async updateCardMerchants(
     vaultId: string,
     cardId: string,
     allowedMerchants: string[]
-  ): DashboardSnapshot {
-    const card = this.getCardOrThrow(vaultId, cardId);
+  ): Promise<DashboardSnapshot> {
+    const card = await this.getCardOrThrow(vaultId, cardId);
     const cleaned = Array.from(
       new Set(allowedMerchants.map((m) => m.trim()).filter(Boolean))
     );
     if (cleaned.length === 0) {
       throw new Error("Assign at least one approved merchant or service.");
     }
-    this.db.db
+    await this.db.db
       .prepare(
         "UPDATE sub_cards SET allowed_merchants_json = ?, linked_service = ? WHERE id = ? AND vault_id = ?"
       )
       .run(JSON.stringify(cleaned), cleaned[0], cardId, vaultId);
 
-    this.recordLedger({
+    await this.recordLedger({
       vaultId,
       kind: "CARD_ALLOCATE",
       title: `Updated approved merchants on ${card.label} (${cleaned.join(", ")})`,
@@ -736,16 +824,16 @@ export class PayFairService {
       metadata: { cardId, allowedMerchants: cleaned },
     });
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public updateCardActivity(
+  public async updateCardActivity(
     vaultId: string,
     cardId: string,
     daysInactive: number,
     sessionsLast30d?: number
-  ): DashboardSnapshot {
-    const card = this.getCardOrThrow(vaultId, cardId);
+  ): Promise<DashboardSnapshot> {
+    const card = await this.getCardOrThrow(vaultId, cardId);
     const updatedActivity: ActivitySignal = {
       ...card.activity,
       daysInactive,
@@ -765,11 +853,11 @@ export class PayFairService {
           : "ACTIVE";
     }
 
-    this.db.db
+    await this.db.db
       .prepare("UPDATE sub_cards SET activity_json = ?, status = ? WHERE id = ?")
       .run(JSON.stringify(updatedActivity), nextStatus, cardId);
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
   public async freezeCardAndOptionalSweep(
@@ -778,15 +866,15 @@ export class PayFairService {
     sweepToYield: boolean,
     cancellationMemo?: string
   ): Promise<{ snapshot: DashboardSnapshot; stellarTxHash: string | null }> {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
-    const card = this.getCardOrThrow(vaultId, cardId);
+    const vaultRow = await this.getVaultRowOrThrow(vaultId);
+    const card = await this.getCardOrThrow(vaultId, cardId);
     const memoText =
       cancellationMemo?.trim() ||
       (card.isFreeTrial
         ? `Canceled ${card.trialDaysTotal ?? 7}-day free trial before debit`
         : "Canceled inactive subscription plan");
 
-    this.db.db
+    await this.db.db
       .prepare(
         "UPDATE sub_cards SET status = 'FROZEN', cancellation_memo = ? WHERE id = ?"
       )
@@ -806,11 +894,11 @@ export class PayFairService {
 
       stellarTxHash = settlement.txHash;
 
-      this.db.db
+      await this.db.db
         .prepare("UPDATE sub_cards SET allocated_balance_ngn = 0 WHERE id = ?")
         .run(cardId);
 
-      this.db.db
+      await this.db.db
         .prepare(
           `UPDATE vaults
            SET yield_balance_ngn = yield_balance_ngn + ?,
@@ -837,7 +925,7 @@ export class PayFairService {
         }
       );
 
-      this.recordLedger({
+      await this.recordLedger({
         vaultId,
         kind: "YIELD_SWEEP",
         title: `Canceled ${card.label} & swept idle funds to Yield`,
@@ -857,13 +945,13 @@ export class PayFairService {
         },
       });
     } else {
-      this.db.db
+      await this.db.db
         .prepare(
           "UPDATE vaults SET total_saved_ngn = total_saved_ngn + ? WHERE id = ?"
         )
         .run(card.monthlyBudgetNgn, vaultId);
 
-      this.recordLedger({
+      await this.recordLedger({
         vaultId,
         kind: "YIELD_SWEEP",
         title: `Canceled ${card.label} (saved ₦${card.monthlyBudgetNgn.toLocaleString("en-NG")}/mo)`,
@@ -883,7 +971,7 @@ export class PayFairService {
     }
 
     // Auto-resolve any pending freeze/sweep alerts targeting this card
-    this.db.db
+    await this.db.db
       .prepare(
         `UPDATE agent_proposals
          SET status = 'APPROVED',
@@ -894,52 +982,52 @@ export class PayFairService {
       .run(stellarTxHash, new Date().toISOString(), vaultId, cardId);
 
     return {
-      snapshot: this.getDashboardSnapshot(vaultId),
+      snapshot: await this.getDashboardSnapshot(vaultId),
       stellarTxHash,
     };
   }
 
-  public unfreezeCard(vaultId: string, cardId: string): DashboardSnapshot {
-    this.getCardOrThrow(vaultId, cardId);
-    this.db.db
+  public async unfreezeCard(vaultId: string, cardId: string): Promise<DashboardSnapshot> {
+    await this.getCardOrThrow(vaultId, cardId);
+    await this.db.db
       .prepare("UPDATE sub_cards SET status = 'ACTIVE' WHERE id = ?")
       .run(cardId);
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public deleteSubCard(vaultId: string, cardId: string): DashboardSnapshot {
-    const card = this.getCardOrThrow(vaultId, cardId);
+  public async deleteSubCard(vaultId: string, cardId: string): Promise<DashboardSnapshot> {
+    const card = await this.getCardOrThrow(vaultId, cardId);
     if (card.allocatedBalanceNgn > 0) {
-      this.db.db
+      await this.db.db
         .prepare(
           "UPDATE vaults SET main_balance_ngn = main_balance_ngn + ? WHERE id = ?"
         )
         .run(card.allocatedBalanceNgn, vaultId);
     }
-    this.db.db.prepare("DELETE FROM sub_cards WHERE id = ?").run(cardId);
-    return this.getDashboardSnapshot(vaultId);
+    await this.db.db.prepare("DELETE FROM sub_cards WHERE id = ?").run(cardId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public simulateCardCharge(
+  public async simulateCardCharge(
     vaultId: string,
     cardId: string,
     merchant: string,
     amountNgn: number
-  ): {
+  ): Promise<{
     approved: boolean;
     reason: string;
     snapshot: DashboardSnapshot;
-  } {
-    const card = this.getCardOrThrow(vaultId, cardId);
+  }> {
+    const card = await this.getCardOrThrow(vaultId, cardId);
 
     if (card.status === "FROZEN") {
-      this.db.db
+      await this.db.db
         .prepare(
           "UPDATE vaults SET total_saved_ngn = total_saved_ngn + ? WHERE id = ?"
         )
         .run(amountNgn, vaultId);
 
-      this.recordLedger({
+      await this.recordLedger({
         vaultId,
         kind: "CARD_CHARGE_BLOCKED",
         title: `Blocked ${merchant} charge on frozen card ${card.label} (•••• ${card.last4})`,
@@ -953,12 +1041,12 @@ export class PayFairService {
       return {
         approved: false,
         reason: `Charge declined: ${card.label} (•••• ${card.last4}) is FROZEN by PayEven. Your Main Vault was untouched.`,
-        snapshot: this.getDashboardSnapshot(vaultId),
+        snapshot: await this.getDashboardSnapshot(vaultId),
       };
     }
 
     if (amountNgn > card.allocatedBalanceNgn) {
-      this.recordLedger({
+      await this.recordLedger({
         vaultId,
         kind: "CARD_CHARGE_BLOCKED",
         title: `Blocked over-cap ${merchant} charge on ${card.label}`,
@@ -972,11 +1060,11 @@ export class PayFairService {
       return {
         approved: false,
         reason: `Charge declined: exceeds sub-card isolated balance (${card.allocatedBalanceNgn.toLocaleString("en-NG")} NGN). Main Vault protected.`,
-        snapshot: this.getDashboardSnapshot(vaultId),
+        snapshot: await this.getDashboardSnapshot(vaultId),
       };
     }
 
-    this.db.db
+    await this.db.db
       .prepare(
         `UPDATE sub_cards
          SET allocated_balance_ngn = allocated_balance_ngn - ?,
@@ -985,7 +1073,7 @@ export class PayFairService {
       )
       .run(amountNgn, amountNgn, cardId);
 
-    this.recordLedger({
+    await this.recordLedger({
       vaultId,
       kind: "CARD_CHARGE",
       title: `Approved ${merchant} on ${card.label} (•••• ${card.last4})`,
@@ -999,7 +1087,7 @@ export class PayFairService {
     return {
       approved: true,
       reason: `Approved on isolated sub-card ${card.label} (•••• ${card.last4}).`,
-      snapshot: this.getDashboardSnapshot(vaultId),
+      snapshot: await this.getDashboardSnapshot(vaultId),
     };
   }
 
@@ -1008,9 +1096,9 @@ export class PayFairService {
     autoExecutedCount: number;
     snapshot: DashboardSnapshot;
   }> {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
-    const cards = this.listCards(vaultId);
-    const existingPending = this.listProposals(vaultId).filter(
+    const vaultRow = await this.getVaultRowOrThrow(vaultId);
+    const cards = await this.listCards(vaultId);
+    const existingPending = (await this.listProposals(vaultId)).filter(
       (p) => p.status === "PENDING_APPROVAL"
     );
 
@@ -1053,7 +1141,7 @@ export class PayFairService {
             ? "Auto-canceled by PayEven Turbo before free trial expired"
             : "Auto-canceled by PayEven Turbo due to inactivity"
         );
-        this.db.db
+        await this.db.db
           .prepare(
             `INSERT INTO agent_proposals (
               id, vault_id, action_type, title, reasoning, card_id, task_id,
@@ -1078,7 +1166,7 @@ export class PayFairService {
           );
         autoExecutedCount++;
       } else {
-        this.db.db
+        await this.db.db
           .prepare(
             `INSERT INTO agent_proposals (
               id, vault_id, action_type, title, reasoning, card_id, task_id,
@@ -1108,7 +1196,7 @@ export class PayFairService {
     return {
       newProposalsCount,
       autoExecutedCount,
-      snapshot: this.getDashboardSnapshot(vaultId),
+      snapshot: await this.getDashboardSnapshot(vaultId),
     };
   }
 
@@ -1117,12 +1205,12 @@ export class PayFairService {
     proposalId: string,
     cancellationMemo?: string
   ): Promise<DashboardSnapshot> {
-    const proposal = this.listProposals(vaultId).find(
+    const proposal = (await this.listProposals(vaultId)).find(
       (p) => p.id === proposalId
     );
     if (!proposal) throw new Error("Proposal not found.");
     if (proposal.status !== "PENDING_APPROVAL") {
-      return this.getDashboardSnapshot(vaultId);
+      return await this.getDashboardSnapshot(vaultId);
     }
 
     let txHash: string | null = null;
@@ -1145,29 +1233,29 @@ export class PayFairService {
       txHash = res.stellarTxHash;
     }
 
-    this.db.db
+    await this.db.db
       .prepare(
         "UPDATE agent_proposals SET status = 'APPROVED', stellar_tx_hash = ?, resolved_at = ? WHERE id = ?"
       )
       .run(txHash, new Date().toISOString(), proposalId);
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public rejectProposal(
+  public async rejectProposal(
     vaultId: string,
     proposalId: string
-  ): DashboardSnapshot {
-    this.getVaultRowOrThrow(vaultId);
-    this.db.db
+  ): Promise<DashboardSnapshot> {
+    await this.getVaultRowOrThrow(vaultId);
+    await this.db.db
       .prepare(
         "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE id = ? AND vault_id = ?"
       )
       .run(new Date().toISOString(), proposalId, vaultId);
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public createTask(
+  public async createTask(
     vaultId: string,
     input: {
       title: string;
@@ -1177,12 +1265,12 @@ export class PayFairService {
       schedule: TaskSchedule;
       recipients: TaskRecipient[];
     }
-  ): DashboardSnapshot {
-    this.getVaultRowOrThrow(vaultId);
+  ): Promise<DashboardSnapshot> {
+    await this.getVaultRowOrThrow(vaultId);
     const total = input.recipients.reduce((sum, r) => sum + r.amountNgn, 0);
     const now = new Date().toISOString();
 
-    this.db.db
+    await this.db.db
       .prepare(
         `INSERT INTO agent_tasks (
           id, vault_id, title, tag, task_type, linked_card_id, schedule,
@@ -1205,15 +1293,15 @@ export class PayFairService {
         now
       );
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  public deleteTask(vaultId: string, taskId: string): DashboardSnapshot {
-    this.getVaultRowOrThrow(vaultId);
-    this.db.db
+  public async deleteTask(vaultId: string, taskId: string): Promise<DashboardSnapshot> {
+    await this.getVaultRowOrThrow(vaultId);
+    await this.db.db
       .prepare("DELETE FROM agent_tasks WHERE id = ? AND vault_id = ?")
       .run(taskId, vaultId);
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
   public async parseRawBatchList(
@@ -1233,8 +1321,8 @@ export class PayFairService {
     receiptUrl: string | null;
     snapshot: DashboardSnapshot;
   }> {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
-    const task = this.listTasks(vaultId).find((t) => t.id === taskId);
+    const vaultRow = await this.getVaultRowOrThrow(vaultId);
+    const task = (await this.listTasks(vaultId)).find((t) => t.id === taskId);
     if (!task) throw new Error("Task not found.");
 
     const turboPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
@@ -1249,7 +1337,7 @@ export class PayFairService {
 
     if (!turboAllows) {
       const now = new Date().toISOString();
-      this.db.db
+      await this.db.db
         .prepare(
           `INSERT INTO agent_proposals (
             id, vault_id, action_type, title, reasoning, card_id, task_id,
@@ -1277,7 +1365,7 @@ export class PayFairService {
         mode: "QUEUED_FOR_APPROVAL",
         stellarTxHash: null,
         receiptUrl: null,
-        snapshot: this.getDashboardSnapshot(vaultId),
+        snapshot: await this.getDashboardSnapshot(vaultId),
       };
     }
 
@@ -1299,8 +1387,8 @@ export class PayFairService {
     receiptUrl: string | null;
     snapshot: DashboardSnapshot;
   }> {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
-    const task = this.listTasks(vaultId).find((t) => t.id === taskId);
+    const vaultRow = await this.getVaultRowOrThrow(vaultId);
+    const task = (await this.listTasks(vaultId)).find((t) => t.id === taskId);
     if (!task) throw new Error("Task not found.");
 
     if (task.totalAmountNgn > vaultRow.main_balance_ngn) {
@@ -1318,13 +1406,13 @@ export class PayFairService {
 
     const now = new Date().toISOString();
 
-    this.db.db
+    await this.db.db
       .prepare(
         "UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?"
       )
       .run(task.totalAmountNgn, vaultId);
 
-    this.db.db
+    await this.db.db
       .prepare(
         `UPDATE agent_tasks
          SET last_run_at = ?, last_tx_hash = ?,
@@ -1356,7 +1444,7 @@ export class PayFairService {
       }
     );
 
-    this.recordLedger({
+    await this.recordLedger({
       vaultId,
       kind: "TASK_BATCH_PAYOUT",
       title: `Executed "${task.title}" (${task.recipients.length} ops · ${task.tag})`,
@@ -1375,7 +1463,7 @@ export class PayFairService {
     return {
       stellarTxHash: settlement.txHash,
       receiptUrl: receipt.url,
-      snapshot: this.getDashboardSnapshot(vaultId),
+      snapshot: await this.getDashboardSnapshot(vaultId),
     };
   }
 
@@ -1388,7 +1476,7 @@ export class PayFairService {
       allowedTags: string[];
     }
   ): Promise<DashboardSnapshot> {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const vaultRow = await this.getVaultRowOrThrow(vaultId);
     const signedAt = new Date().toISOString();
 
     const canonicalPayload = JSON.stringify({
@@ -1417,13 +1505,13 @@ export class PayFairService {
       killSwitchActive: false,
     };
 
-    this.db.db
+    await this.db.db
       .prepare(
         "UPDATE vaults SET autonomy_mode = 'TURBO', turbo_policy_json = ? WHERE id = ?"
       )
       .run(JSON.stringify(policy), vaultId);
 
-    this.recordLedger({
+    await this.recordLedger({
       vaultId,
       kind: "TURBO_AGREEMENT_ANCHOR",
       title: `Signed Turbo Autonomy Agreement (cap ₦${input.maxPerTxNgn.toLocaleString("en-NG")}/tx)`,
@@ -1434,11 +1522,11 @@ export class PayFairService {
       metadata: { agreementHash, signerName: input.signerName },
     });
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
   public async triggerKillSwitch(vaultId: string): Promise<DashboardSnapshot> {
-    const vaultRow = this.getVaultRowOrThrow(vaultId);
+    const vaultRow = await this.getVaultRowOrThrow(vaultId);
     const existingPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
       ? (JSON.parse(vaultRow.turbo_policy_json) as TurboPolicy)
       : null;
@@ -1451,13 +1539,13 @@ export class PayFairService {
       ? { ...existingPolicy, killSwitchActive: true }
       : null;
 
-    this.db.db
+    await this.db.db
       .prepare(
         "UPDATE vaults SET autonomy_mode = 'ASK_FIRST', turbo_policy_json = ? WHERE id = ?"
       )
       .run(updatedPolicy ? JSON.stringify(updatedPolicy) : null, vaultId);
 
-    this.recordLedger({
+    await this.recordLedger({
       vaultId,
       kind: "KILL_SWITCH_REVOKE",
       title: "Emergency Kill Switch activated — Autonomous Turbo Mode revoked",
@@ -1468,25 +1556,25 @@ export class PayFairService {
       metadata: { note: settlement.note },
     });
 
-    return this.getDashboardSnapshot(vaultId);
+    return await this.getDashboardSnapshot(vaultId);
   }
 
-  private getVaultRowOrThrow(vaultId: string): VaultRow {
-    const row = this.db.db
+  private async getVaultRowOrThrow(vaultId: string): Promise<VaultRow> {
+    const row = await this.db.db
       .prepare("SELECT * FROM vaults WHERE id = ?")
-      .get(vaultId) as VaultRow | undefined;
+      .get(vaultId) as unknown as VaultRow | undefined;
     if (!row) throw new Error(`Vault ${vaultId} not found.`);
     return row;
   }
 
-  private getCardOrThrow(vaultId: string, cardId: string): VirtualSubCard {
-    const card = this.listCards(vaultId).find((c) => c.id === cardId);
+  private async getCardOrThrow(vaultId: string, cardId: string): Promise<VirtualSubCard> {
+    const card = (await this.listCards(vaultId)).find((c) => c.id === cardId);
     if (!card) throw new Error(`Sub-card ${cardId} not found.`);
     return card;
   }
 
-  private listCards(vaultId: string): VirtualSubCard[] {
-    const rows = this.db.db
+  private async listCards(vaultId: string): Promise<VirtualSubCard[]> {
+    const rows = await this.db.db
       .prepare(
         "SELECT * FROM sub_cards WHERE vault_id = ? ORDER BY slot_index ASC"
       )
@@ -1553,8 +1641,8 @@ export class PayFairService {
     });
   }
 
-  private listTasks(vaultId: string): AgentTask[] {
-    const rows = this.db.db
+  private async listTasks(vaultId: string): Promise<AgentTask[]> {
+    const rows = await this.db.db
       .prepare(
         "SELECT * FROM agent_tasks WHERE vault_id = ? ORDER BY created_at DESC"
       )
@@ -1577,14 +1665,14 @@ export class PayFairService {
     }));
   }
 
-  private listProposals(vaultId: string): AgentProposal[] {
-    const rows = this.db.db
+  private async listProposals(vaultId: string): Promise<AgentProposal[]> {
+    const rows = await this.db.db
       .prepare(
         "SELECT * FROM agent_proposals WHERE vault_id = ? ORDER BY created_at DESC LIMIT 30"
       )
       .all(vaultId) as Array<Record<string, unknown>>;
 
-    const cardsById = new Map(this.listCards(vaultId).map((c) => [c.id, c]));
+    const cardsById = new Map((await this.listCards(vaultId)).map((c) => [c.id, c]));
 
     return rows.map((r) => {
       const cardId = r.card_id ? String(r.card_id) : null;
@@ -1612,10 +1700,12 @@ export class PayFairService {
     });
   }
 
-  private listTransactions(vaultId: string): LedgerTransaction[] {
-    const rows = this.db.db
+  private async listTransactions(vaultId: string, simulations = false): Promise<LedgerTransaction[]> {
+    const rows = await this.db.db
       .prepare(
-        "SELECT * FROM ledger_transactions WHERE vault_id = ? ORDER BY created_at DESC LIMIT 40"
+        simulations
+          ? "SELECT * FROM ledger_transactions WHERE vault_id = ? AND kind = 'BOB_WALLET_SIMULATION' ORDER BY created_at DESC"
+          : "SELECT * FROM ledger_transactions WHERE vault_id = ? ORDER BY created_at DESC LIMIT 40"
       )
       .all(vaultId) as Array<Record<string, unknown>>;
 
@@ -1639,7 +1729,8 @@ export class PayFairService {
     }));
   }
 
-  private recordLedger(entry: {
+  private async recordLedger(entry: {
+    id?: string;
     vaultId: string;
     kind: LedgerTransaction["kind"];
     title: string;
@@ -1648,8 +1739,8 @@ export class PayFairService {
     status: LedgerTransaction["status"];
     stellarTxHash: string | null;
     metadata?: Record<string, unknown>;
-  }): void {
-    this.db.db
+  }): Promise<void> {
+    await this.db.db
       .prepare(
         `INSERT INTO ledger_transactions (
           id, vault_id, kind, title, amount_ngn, amount_xlm, tag,
@@ -1657,7 +1748,7 @@ export class PayFairService {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
-        this.db.generateId("tx"),
+        entry.id ?? this.db.generateId("tx"),
         entry.vaultId,
         entry.kind,
         entry.title,
