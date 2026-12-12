@@ -13,7 +13,10 @@ import type {
 
 function resolveApiBase(): string {
   if (process.env.NEXT_PUBLIC_API_URL) {
-    return process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
+    const localDevelopment = process.env.NODE_ENV === "development" &&
+      typeof window !== "undefined" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+    return localDevelopment ? "/api/dev-backend" : process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "");
   }
   if (typeof window !== "undefined" && window.location.hostname) {
     return `${window.location.protocol}//${window.location.hostname}:4000`;
@@ -27,7 +30,7 @@ let healthyUntil = 0;
 let pendingHealth: Promise<void> | undefined;
 
 async function awaitHostedApi(base: string): Promise<void> {
-  if (typeof window === "undefined" || !new URL(base, window.location.href).hostname.endsWith(".onrender.com")) return;
+  if (typeof window === "undefined" || !new URL(process.env.NEXT_PUBLIC_API_URL || base, window.location.href).hostname.endsWith(".onrender.com")) return;
   if (Date.now() < healthyUntil) return;
   pendingHealth ??= (async () => {
     const deadline = Date.now() + WAKE_TIMEOUT_MS;
@@ -42,7 +45,7 @@ async function awaitHostedApi(base: string): Promise<void> {
           return;
         }
       } catch {
-        // Render's startup page and responses during spin-up may not have CORS headers.
+        // Render can respond with a startup page before the API is ready.
       }
       const pause = Math.min(2_000, deadline - Date.now());
       if (pause > 0) await new Promise<void>((resolve) => setTimeout(resolve, pause));
