@@ -17,9 +17,9 @@ export function PayEvenMark() {
   return (
     <span
       aria-hidden="true"
-      className="pe-wordmark flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
+      className="pe-wordmark flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-black text-[#81d3ef]"
     >
-      <svg viewBox="0 0 28 28" width="28" height="28"><path fill="#ffca28" d="M8 9h14l-2 4H6zm5 7h9l-2 4h-9z"/></svg>
+      <svg viewBox="0 0 28 28" width="28" height="28"><path fill="#81d3ef" d="M8 9h14l-2 4H6zm5 7h9l-2 4h-9z"/></svg>
     </span>
   );
 }

@@ -64,7 +64,7 @@
 }
 .pe-workspace main { min-width: 0; }
 .pe-workspace .pe-wordmark, .pe-wordmark {
-  background:#191919;
+  background:#000;
   transform:rotate(-5deg);
   border-radius:9px;
   box-shadow:0 0 0 1px #ffffff30;
