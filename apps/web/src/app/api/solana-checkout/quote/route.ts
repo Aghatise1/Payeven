@@ -7,7 +7,8 @@ export async function GET() {
     });
     if (response.ok) {
       const market = await response.json();
-      if (market.id === "solana" && market.source !== "fallback" &&
+      const fromCoinGecko = market.source === "coingecko_pro" || market.source === "coingecko_public";
+      if (market.id === "solana" && fromCoinGecko &&
           typeof market.priceUsd === "number" && Number.isFinite(market.priceUsd) && market.priceUsd > 0) {
         return Response.json({ priceUsd: market.priceUsd, fetchedAt: market.fetchedAt }, {
           headers: { "Cache-Control": "no-store" },
