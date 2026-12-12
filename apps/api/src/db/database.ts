@@ -148,6 +148,15 @@ const tablesSql = `
         PRIMARY KEY (email, purpose)
       );
 
+      CREATE TABLE IF NOT EXISTS bob_threads (
+        vault_id TEXT NOT NULL REFERENCES vaults(id) ON DELETE CASCADE,
+        thread_id TEXT NOT NULL,
+        messages_json TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(vault_id, thread_id)
+      );
+
       CREATE TABLE IF NOT EXISTS wallet_chains (
         id TEXT PRIMARY KEY,
         vault_id TEXT NOT NULL,

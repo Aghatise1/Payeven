@@ -496,6 +496,30 @@ export function createPayFairRouter(
     })
   );
 
+  // The vault middleware above checks the session, ownership and PIN.
+  router.get("/vault/:vaultId/threads", asyncHandler(async (req, res) => {
+    if (!auth) return void res.sendStatus(401);
+    res.set("Cache-Control", "no-store").json(await service.chatHistory(String(req.params.vaultId)));
+  }));
+  router.post("/vault/:vaultId/threads", asyncHandler(async (req, res) => {
+    if (!auth) return void res.sendStatus(401);
+    const body = z.object({
+      id: z.string().uuid(),
+      messages: z.array(z.object({
+        id: z.string().max(100), role: z.enum(["user", "agent"]),
+        agentId: z.enum(["cookie","bean","pebble","sun","wobble"]),
+        text: z.string().max(32000), timestamp: z.string().max(64)
+      })).min(1).max(200)
+    }).parse(req.body);
+    await service.saveThread(String(req.params.vaultId), body.id, body.messages);
+    res.json({saved:true});
+  }));
+  router.delete("/vault/:vaultId/threads", asyncHandler(async (req, res) => {
+    if (!auth) return void res.sendStatus(401);
+    await service.clearChatHistory(String(req.params.vaultId));
+    res.json({cleared:true});
+  }));
+
   router.post("/vault/:vaultId/chat", asyncHandler(async (req, res) => {
     const user = await auth?.getSessionUser(extractBearerToken(req));
     if (!user) {
@@ -541,7 +565,7 @@ export function createPayFairRouter(
     const { draft, amountNgn } = approval.details;
     const saved = await service.recordBobWalletSimulation(user.vaultId, approval.id, draft, amountNgn);
     if (!saved) {
-      res.status(409).json({ error: "There is not enough available balance to approve this operation." });
+      res.status(409).json({ error: draft.kind === "buy" && draft.funding ? "Not enough simulated " + draft.funding.symbol + ". Buy it with demo cash first or choose another payment asset." : "There is not enough available balance to approve this operation." });
       return;
     }
     res.json({ snapshot: await service.getDashboardSnapshot(user.vaultId) });

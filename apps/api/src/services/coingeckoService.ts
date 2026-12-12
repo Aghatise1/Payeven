@@ -29,6 +29,7 @@ const KNOWN_IDS: Record<string, { id: string; symbol: string; name: string; netw
   polygon: { id: "polygon-ecosystem-token", symbol: "POL", name: "Polygon", network: "Polygon Mainnet" },
   ton: { id: "the-open-network", symbol: "TON", name: "Toncoin", network: "TON Mainnet" },
   sui: { id: "sui", symbol: "SUI", name: "Sui", network: "Sui Mainnet" },
+  usdt: { id: "tether", symbol: "USDT", name: "Tether", network: "Multi-Chain" },
   usdc: { id: "usd-coin", symbol: "USDC", name: "USD Coin", network: "Multi-Chain" },
   bonk: { id: "bonk", symbol: "BONK", name: "Bonk", network: "Solana Mainnet" },
   jup: { id: "jupiter-exchange-solana", symbol: "JUP", name: "Jupiter", network: "Solana Mainnet" },
@@ -83,7 +84,7 @@ async function requestCoinGecko<T>(endpoint: string): Promise<{ data: T; source:
 }
 
 const coinMarketCapIds = new Map([
-  ["bitcoin", 1], ["ethereum", 1027], ["solana", 5426], ["stellar", 512], ["usd-coin", 3408],
+  ["bitcoin", 1], ["ethereum", 1027], ["solana", 5426], ["stellar", 512], ["usd-coin", 3408], ["tether", 825],
 ]);
 
 async function lookupCoinMarketCapPrice(coinId: string): Promise<number | undefined> {

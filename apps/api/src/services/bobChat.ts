@@ -215,7 +215,7 @@ function answerBasicPrompt(prompt: string): BobChatReply | null {
     return { text: "What would you like me to calculate? Include the operation and any other number, such as 24 × 4.", actions: [] };
   }
   const trade = /\b(?:buy|sell|swap|purchase)\b/i.test(prompt)
-    && /\b(?:coins?|cryptocurrency|crypto|tokens?|btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|usdc)\b/i.test(prompt)
+    && /\b(?:coins?|cryptocurrency|crypto|tokens?|btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|usdc|usdt)\b/i.test(prompt)
     && !/\b(?:difference between|what does|definition of|what is a|how does)\b/i.test(prompt);
   if (trade) {
     return {
@@ -561,7 +561,7 @@ function extractCoinGeckoQuery(prompt: string): string | null {
   const explicitMarket = trimmed.match(/\b(?:price|market cap|liquidity|trading volume)\s+(?:of|for)\s+\$?([a-z0-9-]{2,24})\b/i);
   if (explicitMarket && !/^(my|the|this|that|a|an)$/i.test(explicitMarket[1])) return explicitMarket[1];
 
-  const knownCoin = "(btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|wif|pyth|usdc)";
+  const knownCoin = "(btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|wif|pyth|usdc|usdt)";
   const shorthand = trimmed.match(new RegExp("^\\s*(?:(?:check|look up|lookup|price of)\\s+)?\\$?" + knownCoin + "[?!. ]*$", "i"));
   if (shorthand) return shorthand[1];
   const priceQuestion = trimmed.match(new RegExp("\\bhow much is\\s+\\$?" + knownCoin + "\\b", "i"));

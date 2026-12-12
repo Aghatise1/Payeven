@@ -39,6 +39,10 @@ function isAllowedOrigin(origin: string | undefined): boolean {
 
 function createRateLimiter(windowMs: number, maxRequests: number) {
   const hits = new Map<string, { count: number; resetAt: number }>();
+  setInterval(() => {
+    const now = Date.now();
+    for (const [ip, bucket] of hits) if (bucket.resetAt <= now) hits.delete(ip);
+  }, windowMs).unref();
   return (req: Request, res: Response, next: NextFunction) => {
     const ip = req.ip || "local";
     const now = Date.now();
@@ -104,6 +108,8 @@ export async function createApp(dbPath = DB_PATH) {
 
   // Rate limiting (stricter on auth & PIN endpoints)
   app.use("/api/auth", createRateLimiter(60_000, 30));
+  app.use("/api/vault/:vaultId/chat", createRateLimiter(60_000, 45));
+  app.use("/api/market", createRateLimiter(60_000, 60));
   app.use("/api", createRateLimiter(60_000, 200));
 
   app.use(express.json({ limit: "512kb" }));

@@ -26,7 +26,7 @@ export function readWalletApproval<T>(vaultId: string, token: string): Approval<
 }
 
 function review(vaultId: string, draft: BobWalletDraft): BobChatReply {
-  const amountNgn = Math.round(draft.amountUsd * (draft.kind === "send" ? draft.recipients.length : 1) * demoNgnPerUsd * 100) / 100;
+  const amountNgn = draft.kind === "buy" && draft.funding ? 0 : Math.round(draft.amountUsd * (draft.kind === "send" ? draft.recipients.length : 1) * demoNgnPerUsd * 100) / 100;
   return {
     text: "Here are the details for your approval.",
     actions: [{ kind: "review_wallet", label: "Approve", draft, amountNgn,
@@ -34,9 +34,9 @@ function review(vaultId: string, draft: BobWalletDraft): BobChatReply {
   };
 }
 
-function reviewBuy(vaultId: string, intel: CoinGeckoTokenIntel, priceUsd: number, amountUsd: number, contract = ""): BobChatReply {
+function reviewBuy(vaultId: string, intel: CoinGeckoTokenIntel, priceUsd: number, amountUsd: number, contract = "", funding?: {symbol: string; units: number}): BobChatReply {
   const units = amountUsd / priceUsd;
-  const draft = review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network, contract, amountUsd, units });
+  const draft = review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network, contract, amountUsd, units, funding });
   const price = priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 });
   return {
     ...draft,
@@ -45,20 +45,47 @@ ${intel.attribution} · Estimate before fees. Simulated buy preview.`,
   };
 }
 
+const spendPattern = /^(?:\$\s*|₦\s*)?(\d+(?:\.\d{1,9})?)\s*([a-z]+)?$/i;
+
+async function quoteSpend(vaultId: string, raw: string, target: string, coinId?: string): Promise<BobChatReply> {
+  const error = (text: string): BobChatReply => ({text, actions: []});
+  const input = raw.trim().replace(/^(?:use|spend|with)\s+/i, "").replace(/^(?:₦|NGN\s*)([\d,.]+)$/i, "$1 NGN")
+    .replace(/^(\d{1,3}(?:,\d{3})+)(?=\.|\s|$)/, v => v.replaceAll(",", ""));
+  const match = input.match(spendPattern);
+  const units = Number(match?.[1]);
+  const currency = (match?.[2] || "USD").toUpperCase();
+  const naira = ["NGN","NAIRA"].includes(currency);
+  const fiat = naira || ["USD","DOLLAR","DOLLARS"].includes(currency);
+  if (!match || !(units > 0) || (input.startsWith("$") && match[2] && currency !== "USD") ||
+      (fiat && (match[1].split(".")[1]?.length ?? 0) > 2)) {
+    return error("Enter a positive amount like 10, $10, ₦15,500, 10 USDC or 0.2 SOL.");
+  }
+  const source = coinAliases.find(([aliases]) => new RegExp("^(?:" + aliases + ")$", "i").test(currency));
+  if (!fiat && !source) return error("That payment asset isn’t supported. Try USD, NGN, USDC, USDT or SOL.");
+  const intel = await lookupCoinGeckoToken(target);
+  if (!intel.priceUsd || (coinId && intel.id !== coinId)) return error("I couldn’t verify this price. Try again shortly.");
+  let usd = naira ? units / demoNgnPerUsd : units;
+  let funding;
+  let note = naira ? "Demo rate ₦1,550 per dollar. " : "";
+  if (source) {
+    if (source[2] === intel.symbol.toUpperCase()) return error("Choose a different payment asset or enter a dollar amount like $10.");
+    const payment = await lookupCoinGeckoToken(source[2]);
+    if (!payment.priceUsd) return error("I couldn’t verify the " + source[2] + " price. Try again shortly.");
+    usd = units * payment.priceUsd;
+    funding = {symbol: source[2], units};
+    note = "Spend " + units + " " + source[2] + " from your simulated holdings. " + payment.attribution + ". ";
+  }
+  if (!(usd >= 0.01 && usd <= 10000)) return error("Enter an amount worth $0.01 to $10,000.");
+  const result = reviewBuy(vaultId, intel, intel.priceUsd, usd, /^[a-z0-9-]{2,24}$/i.test(target) ? "" : target, funding);
+  return {...result, text: note + result.text};
+}
+
 export async function bobWalletReply(vaultId: string, message: string, selection?: string): Promise<BobChatReply | null> {
   const reply = (text: string): BobChatReply => ({ text, actions: [] });
   if (selection) {
     const pending = readWalletApproval<{ type: string; contract: string; coinId?: string; coinName?: string }>(vaultId, selection);
     if (pending?.details.type !== "selection") return reply("That quote expired. Paste the contract again to refresh it.");
-    const amount = message.trim().match(/^\$?(\d+(?:\.\d{1,2})?)\s*(?:USD|dollars?)?$/i);
-    const amountUsd = Number(amount?.[1]);
-    if (!(amountUsd >= 0.01 && amountUsd <= 10_000)) return reply("Enter an amount in USD between $0.01 and $10,000, such as 10.");
-    const intel = await lookupCoinGeckoToken(pending.details.contract);
-    if (!intel.priceUsd || (pending.details.coinId && intel.id !== pending.details.coinId)) {
-      return reply("I couldn’t load a market price" + (pending.details.coinName ? " for " + pending.details.coinName : "") + ". Try again shortly.");
-    }
-    const contract = /^[a-z0-9-]{2,24}$/i.test(pending.details.contract) ? "" : pending.details.contract;
-    return reviewBuy(vaultId, intel, intel.priceUsd, amountUsd, contract);
+    return quoteSpend(vaultId, message, pending.details.contract, pending.details.coinId);
   }
 
   const addresses = [...message.matchAll(WRAPPED_ADDRESS)].map(match => match[0]);
@@ -79,6 +106,15 @@ export async function bobWalletReply(vaultId: string, message: string, selection
     return review(vaultId, { kind: "send", network: chainMatches[0], recipients: addresses, amountUsd });
   }
 
+  // Keep source and destination separate before looking for a single named asset.
+  const direct = message.trim().match(/^(?:please[, ]+)?(?:i (?:want|would like) to )?buy\s+([a-z]+)\s+(?:with|for|using)\s+([₦$]?\s*[\d,.]+\s*[a-z]*)[!?]?$/i);
+  const worth = message.trim().match(/^(?:please[, ]+)?(?:i (?:want|would like) to )?buy\s+([₦$]?\s*[\d,.]+\s*(?:usdt|usdc|ngn|usd|naira|sol|eth|btc)?)\s+(?:worth of |of )?([a-z]+)[!?]?$/i);
+  if (direct || worth) {
+    const target = direct?.[1] ?? worth![2];
+    const raw = direct?.[2] ?? worth![1];
+    const match = coinAliases.find(([aliases]) => new RegExp("^(?:" + aliases + ")$", "i").test(target));
+    if (match && (direct || /[a-z₦$]/i.test(raw))) return quoteSpend(vaultId, raw, match[2]);
+  }
   const named = parseCoinIntent(message);
   if (named) {
     const { asset, intent, amountUsd } = named;
@@ -103,7 +139,7 @@ export async function bobWalletReply(vaultId: string, message: string, selection
       return reviewBuy(vaultId, intel, intel.priceUsd, amountUsd);
     }
     return {
-      text: "Would you like to buy " + asset.name + " (" + asset.symbol + ")?",
+      text: "How much would you like to spend to buy " + asset.name + "? Enter 10 for $10, an amount in naira, or a crypto amount like 0.2 SOL.",
       actions: [{ kind: "buy_coin", label: "Buy " + asset.symbol, contract: "",
         token: seal(vaultId, { type: "selection", contract: asset.symbol, coinName: asset.name }) }],
     };
@@ -131,7 +167,8 @@ export async function bobWalletReply(vaultId: string, message: string, selection
 const coinAliases = [
   ["bitcoin|btc", "Bitcoin", "BTC"], ["ethereum|eth", "Ethereum", "ETH"],
   ["solana|sol", "Solana", "SOL"], ["stellar|xlm", "Stellar", "XLM"],
-  ["polygon|pol", "Polygon", "POL"], ["usdc", "USD Coin", "USDC"],
+  ["polygon|pol", "Polygon", "POL"], ["usdc", "USD Coin", "USDC"], ["usdt|tether", "Tether", "USDT"],
+  ["jup|jupiter", "Jupiter", "JUP"], ["wif", "dogwifhat", "WIF"], ["pyth", "Pyth", "PYTH"],
   ["bonk", "Bonk", "BONK"], ["toncoin|ton", "Toncoin", "TON"], ["sui", "Sui", "SUI"],
 ] as const;
 

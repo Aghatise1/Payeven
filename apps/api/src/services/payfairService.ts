@@ -10,6 +10,7 @@ import {
   type CardCategory,
   type CardStatus,
   type DashboardSnapshot,
+  type SimulatedAsset,
   type LedgerTransaction,
   type TaskRecipient,
   type TaskSchedule,
@@ -428,12 +429,13 @@ export class PayFairService {
   }
 
   public async getDashboardSnapshot(vaultId: string): Promise<DashboardSnapshot> {
-    const { vaultRow, cards, tasks, proposals, transactions } = await this.db.db.transaction(async () => ({
+    const { vaultRow, cards, tasks, proposals, transactions, simulatedHistory } = await this.db.db.transaction(async () => ({
       vaultRow: await this.getVaultRowOrThrow(vaultId),
       cards: await this.listCards(vaultId),
       tasks: await this.listTasks(vaultId),
       proposals: await this.listProposals(vaultId),
       transactions: await this.listTransactions(vaultId),
+      simulatedHistory: await this.listTransactions(vaultId, true),
     }));
 
     const turboPolicy: TurboPolicy | null = vaultRow.turbo_policy_json
@@ -466,6 +468,8 @@ export class PayFairService {
       tasks,
       proposals,
       transactions,
+      simulatedHistory: simulatedHistory.slice(0, 100),
+      simulatedAssets: this.holdings(simulatedHistory),
       systemMeta: {
         stellarNetwork: "TESTNET",
         cardIssuerProvider: this.cardIssuer.name,
@@ -582,6 +586,42 @@ export class PayFairService {
     return await this.getDashboardSnapshot(vaultId);
   }
 
+  async chatHistory(vaultId: string) {
+    const rows = await this.db.db.prepare(
+      "SELECT thread_id, messages_json, updated_at FROM bob_threads WHERE vault_id = ? ORDER BY updated_at DESC LIMIT 30"
+    ).all(vaultId);
+    return rows.map(row => ({id: row.thread_id, updatedAt: row.updated_at, messages: JSON.parse(String(row.messages_json))}));
+  }
+
+  async saveThread(vaultId: string, id: string, messages: unknown[]) {
+    await this.db.db.prepare(`INSERT INTO bob_threads (vault_id,thread_id,messages_json,revision,updated_at)
+      VALUES (?, ?, ?, ?, ?) ON CONFLICT(vault_id,thread_id) DO UPDATE SET
+      messages_json = excluded.messages_json, revision = excluded.revision, updated_at = excluded.updated_at
+      WHERE excluded.revision >= bob_threads.revision`).run(vaultId, id, JSON.stringify(messages), messages.length, new Date().toISOString());
+  }
+
+  async clearChatHistory(vaultId: string) {
+    await this.db.db.prepare("DELETE FROM bob_threads WHERE vault_id = ?").run(vaultId);
+  }
+
+  private holdings(rows: LedgerTransaction[]): SimulatedAsset[] {
+    const assets = new Map<string, SimulatedAsset>();
+    const add = (symbol: string, name: string, contract: string, units: number) => {
+      const key = symbol + ":" + contract;
+      const item = assets.get(key) ?? {symbol, name, contract, units: 0};
+      item.units += units;
+      if (name !== symbol) item.name = name;
+      assets.set(key, item);
+    };
+    for (const row of rows.slice().reverse()) {
+      const d = row.metadata as BobWalletDraft | undefined;
+      if (d?.kind !== "buy" || !Number.isFinite(d.units) || d.units <= 0) continue;
+      add(d.symbol.toUpperCase(), d.coin, d.contract || "", d.units);
+      if (d.funding) add(d.funding.symbol, d.funding.symbol, "", -d.funding.units);
+    }
+    return [...assets.values()].filter(a => a.units > 1e-14);
+  }
+
   public async recordBobWalletSimulation(
     vaultId: string, approvalId: string, draft: BobWalletDraft, amountNgn: number
   ): Promise<boolean> {
@@ -591,8 +631,15 @@ export class PayFairService {
       const existing = await this.db.db.prepare("SELECT id FROM ledger_transactions WHERE id = ? AND vault_id = ?").get(id, vaultId);
       if (existing) return true;
       const balance = await this.getVaultRowOrThrow(vaultId);
-      if (Number(balance.main_balance_ngn) < amountNgn) return false;
-      await this.db.db.prepare("UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?").run(amountNgn, vaultId);
+      if (draft.kind === "buy" && draft.funding) {
+        const {symbol, units} = draft.funding;
+        const source = this.holdings(await this.listTransactions(vaultId, true))
+          .find(a => !a.contract && a.symbol === symbol);
+        if (!source || !Number.isFinite(units) || units <= 0 || source.units < units || amountNgn !== 0) return false;
+      } else {
+        if (!(amountNgn > 0) || Number(balance.main_balance_ngn) < amountNgn) return false;
+        await this.db.db.prepare("UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?").run(amountNgn, vaultId);
+      }
       await this.recordLedger({
         id, vaultId, amountNgn, kind: "BOB_WALLET_SIMULATION", tag: "Bob", status: "SIMULATED",
         title: draft.kind === "buy" ? "Bought " + draft.symbol : "Sent to " + draft.recipients.length + " wallet(s)",
@@ -1653,10 +1700,12 @@ export class PayFairService {
     });
   }
 
-  private async listTransactions(vaultId: string): Promise<LedgerTransaction[]> {
+  private async listTransactions(vaultId: string, simulations = false): Promise<LedgerTransaction[]> {
     const rows = await this.db.db
       .prepare(
-        "SELECT * FROM ledger_transactions WHERE vault_id = ? ORDER BY created_at DESC LIMIT 40"
+        simulations
+          ? "SELECT * FROM ledger_transactions WHERE vault_id = ? AND kind = 'BOB_WALLET_SIMULATION' ORDER BY created_at DESC"
+          : "SELECT * FROM ledger_transactions WHERE vault_id = ? ORDER BY created_at DESC LIMIT 40"
       )
       .all(vaultId) as Array<Record<string, unknown>>;
 

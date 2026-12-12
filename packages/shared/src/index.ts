@@ -205,7 +205,7 @@ export type BobBillsAction =
   | { label: string; kind: "review_bill"; bill: { title: string; amountNgn: string | null; schedule: TaskSchedule | null } };
 
 export type BobWalletDraft =
-  | { kind: "buy"; coin: string; symbol: string; network: string; contract: string; amountUsd: number; units: number }
+  | { kind: "buy"; coin: string; symbol: string; network: string; contract: string; amountUsd: number; units: number; funding?: { symbol: string; units: number } }
   | { kind: "send"; network: string; recipients: string[]; amountUsd: number };
 
 export type BobChatAction =
@@ -230,7 +230,16 @@ export type BobRequestDraft =
       recipients: Array<{ destination: string; amount: string | null }>;
     };
 
+export interface SimulatedAsset {
+  symbol: string;
+  name: string;
+  contract: string;
+  units: number;
+}
+
 export interface DashboardSnapshot {
+  simulatedAssets?: SimulatedAsset[];
+  simulatedHistory?: LedgerTransaction[];
   vault: VaultAccount;
   cards: VirtualSubCard[];
   tasks: AgentTask[];

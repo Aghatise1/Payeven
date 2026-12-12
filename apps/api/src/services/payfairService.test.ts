@@ -162,6 +162,43 @@ describe("PayFairService core treasury engine", () => {
     assert.equal(updated.transactions.filter(row => row.kind === "BOB_WALLET_SIMULATION").length, 1);
   });
 
+  it("replays simulated holdings, spends crypto once, and isolates chat history", async t => {
+    t.mock.method(globalThis, "fetch", async () => Response.json({
+      bitcoin: { usd: 47000 }, tether: { usd: 1 }, "usd-coin": { usd: 1 }, solana: { usd: 50 }
+    }));
+    const service = createTestService();
+    const id = (await service.createEmptyVault("Test")).vault.id;
+    await service.fundMainVault(id, 50000);
+    const select = (await bobWalletReply(id, "Please buy BTC"))?.actions[0];
+    if (select?.kind !== "buy_coin") assert.fail();
+    for (const raw of ["10", "10 USD", "10 USDT", "10 USDC", "₦15,500", "0.2 SOL"]) {
+      const action = (await bobWalletReply(id, raw, select.token))?.actions[0];
+      if (action?.kind !== "review_wallet" || action.draft.kind !== "buy") assert.fail(raw);
+      assert.equal(action.draft.amountUsd, 10);
+      assert.equal(action.draft.symbol, "BTC");
+    }
+    const cash = (await bobWalletReply(id, "Buy $10 worth of USDC"))?.actions[0];
+    const swap = (await bobWalletReply(id, "Buy BTC with 10 USDC"))?.actions[0];
+    if (cash?.kind !== "review_wallet" || swap?.kind !== "review_wallet") assert.fail();
+    const spend = (key:string) => service.recordBobWalletSimulation(id,key,swap.draft,swap.amountNgn);
+    assert.equal(await spend("early"),false);
+    await service.recordBobWalletSimulation(id,"cash",cash.draft,cash.amountNgn);
+    assert.equal((await service.getDashboardSnapshot(id)).simulatedAssets?.[0].units,10);
+    assert.deepEqual(await Promise.all([spend("swap"),spend("swap")]), [true,true]);
+    assert.equal(await spend("again"),false);
+    const snapshot = await service.getDashboardSnapshot(id);
+    assert.equal(snapshot.vault.mainBalanceNgn,34500);
+    assert.equal(snapshot.simulatedAssets?.length,1);
+    assert.equal(snapshot.simulatedAssets?.[0].symbol,"BTC");
+    assert.equal(snapshot.simulatedHistory?.length,2);
+    await service.saveThread(id,"one",["Hi","Hello"]);
+    await service.saveThread(id,"one",["Hi"]);
+    assert.deepEqual((await service.chatHistory(id))[0].messages,["Hi","Hello"]);
+    assert.deepEqual(await service.chatHistory("another"),[]);
+    await service.clearChatHistory(id);
+    assert.deepEqual(await service.chatHistory(id),[]);
+  });
+
   it("requires a valid signup code and revokes old sessions after a single-use password reset", async () => {
     const db = new PayFairDatabase(":memory:");
     const service = new PayFairService({
