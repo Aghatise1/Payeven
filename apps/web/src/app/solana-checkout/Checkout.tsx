@@ -15,7 +15,6 @@ type Receipt = NonNullable<Awaited<ReturnType<typeof verifyTransfer>>>;
 
 const rpc = new Connection(DEVNET_RPC, { commitment: "confirmed", disableRetryOnRateLimit: true });
 const PENDING_KEY = "payeven-solana-checkout-pending";
-const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const explorer = (signature: string) => "https://explorer.solana.com/tx/" + signature + "?cluster=devnet";
 
 export default function Checkout() {
@@ -174,11 +173,11 @@ export default function Checkout() {
         </form>
         {quote && (
           <section className={styles.result} aria-label="CoinGecko quote">
-            <h2>Payment quote</h2>
+            <div className={styles.quoteHeading}>
+              <h2>Payment quote</h2>
+              <span className={styles.source}>Source: <a href="https://www.coingecko.com/" target="_blank" rel="noreferrer">CoinGecko</a></span>
+            </div>
             <strong>{formatSol(quote.lamports)} SOL</strong>
-            <p>{money.format(quote.usd)} bill · {money.format(quote.rate)} USD per SOL · before network fees</p>
-            <a href="https://www.coingecko.com/en/coins/solana" target="_blank" rel="noreferrer">Market data by CoinGecko ↗</a>
-            <p>CoinGecko supplies the mainnet reference price. Devnet SOL has no monetary value and this transfer does not pay a real bill.</p>
             {!pending && <button type="button" disabled={!!busy} onClick={() => pay(quote)}>Approve in Phantom</button>}
           </section>
         )}

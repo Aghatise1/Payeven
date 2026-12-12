@@ -43,6 +43,9 @@
 .result { border-top: 1px solid #47474d; margin-top: 1.5rem; padding-top: 1.25rem; }
 .result strong { font-size: 1.7rem; }
 .result a { color: #f8cd72; text-decoration: underline; text-underline-offset: .2em; }
+.quoteHeading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .25rem .75rem; }
+.source { color: #c1c1ca; font-size: .8rem; }
+.source a { color: inherit; }
 .result button { display: block; margin-top: 1rem; }
 .address { overflow-wrap: anywhere; }
 .panel .error { color: #ffb6ad; }
