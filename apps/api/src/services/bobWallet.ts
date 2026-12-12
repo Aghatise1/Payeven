@@ -34,8 +34,8 @@ function review(vaultId: string, draft: BobWalletDraft): BobChatReply {
   };
 }
 
-function reviewBuy(vaultId: string, intel: CoinGeckoTokenIntel, priceUsd: number, amountUsd: number, contract = "", funding?: {symbol: string; units: number}): BobChatReply {
-  const units = amountUsd / priceUsd;
+function reviewBuy(vaultId: string, intel: CoinGeckoTokenIntel, priceUsd: number, amountUsd: number, contract = "", funding?: {symbol: string; units: number}, exactUnits?: number): BobChatReply {
+  const units = exactUnits ?? amountUsd / priceUsd;
   const draft = review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network, contract, amountUsd, units, funding });
   const price = priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 });
   return {
@@ -104,6 +104,17 @@ export async function bobWalletReply(vaultId: string, message: string, selection
       return reply("Tell me the USD amount per address, for example: 'Send $10 each on Base,' followed by your addresses.");
     }
     return review(vaultId, { kind: "send", network: chainMatches[0], recipients: addresses, amountUsd });
+  }
+
+  // A quantity of stablecoins is distinct from a dollar budget.
+  const quantity = message.trim().match(/^(?:please[, ]+)?(?:i (?:want|would like) to )?buy\s+(\d+(?:\.\d{1,9})?)\s+(usdt|usdc)[!.?]?$/i);
+  if (quantity) {
+    const intel = await lookupCoinGeckoToken(quantity[2]);
+    if (!intel.priceUsd) return reply("I couldn’t verify the price. Try again shortly.");
+    const units = Number(quantity[1]);
+    const usd = units * intel.priceUsd;
+    if (!(usd >= 0.01 && usd <= 10000)) return reply("Enter an amount worth $0.01 to $10,000.");
+    return reviewBuy(vaultId, intel, intel.priceUsd, usd, "", undefined, units);
   }
 
   // Keep source and destination separate before looking for a single named asset.

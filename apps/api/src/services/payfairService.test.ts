@@ -177,6 +177,10 @@ describe("PayFairService core treasury engine", () => {
       assert.equal(action.draft.amountUsd, 10);
       assert.equal(action.draft.symbol, "BTC");
     }
+    const stable = (await bobWalletReply(id, "Buy 10 USDT"))?.actions[0];
+    if (stable?.kind !== "review_wallet" || stable.draft.kind !== "buy") assert.fail();
+    assert.equal(stable.draft.units,10);
+    assert.equal(stable.draft.symbol,"USDT");
     const cash = (await bobWalletReply(id, "Buy $10 worth of USDC"))?.actions[0];
     const swap = (await bobWalletReply(id, "Buy BTC with 10 USDC"))?.actions[0];
     if (cash?.kind !== "review_wallet" || swap?.kind !== "review_wallet") assert.fail();
