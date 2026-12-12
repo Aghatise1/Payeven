@@ -1,3 +1,4 @@
+import {getRate, unavailable} from "../services/naira.js";
 import fs from "node:fs";
 import path from "node:path";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -56,6 +57,11 @@ export function createPayFairRouter(
   router.get("/health", (_req, res) => {
     res.json({ ok: true, service: "payeven-api", network: "STELLAR_TESTNET" });
   });
+
+  router.get("/market/usd-ngn", asyncHandler(async (_req,res)=>{
+    const fx=await getRate();
+    res.set("Cache-Control","no-store").status(fx ? 200 : 503).json(fx ?? {error:unavailable});
+  }));
 
   // Live Mainnet Market Intelligence via CoinGecko (kept strictly separate from valueless Testnet balances)
   router.get(

@@ -386,7 +386,7 @@ export interface MultiWalletPortfolio {
   primaryStellarAddress: string;
   primaryEvmAddress: string;
   totalUsd: number;
-  totalNgn: number;
+  totalNgn: number | null;
   chains: ChainWalletAccount[];
 }
 

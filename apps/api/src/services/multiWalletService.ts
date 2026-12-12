@@ -7,7 +7,7 @@ import type {
 import type { PayFairDatabase } from "../db/database.js";
 import type { PayFairService } from "./payfairService.js";
 
-const NGN_PER_USD = 1_550;
+import {getRate} from "./naira.js";
 
 interface ChainSpec {
   chainId: WalletChainId;
@@ -314,7 +314,7 @@ export class MultiWalletService {
       primaryStellarAddress: stellarAddress,
       primaryEvmAddress: evmRow?.address || "",
       totalUsd,
-      totalNgn: Math.round(totalUsd * NGN_PER_USD),
+      totalNgn: totalUsd ? await getRate().then(fx=>fx ? Math.round(totalUsd*fx.rate*100)/100 : null) : 0,
       chains,
     };
   }

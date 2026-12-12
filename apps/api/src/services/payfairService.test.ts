@@ -122,6 +122,7 @@ describe("PayFairService core treasury engine", () => {
 
   it("fetches CoinGecko market data and requires a vault-bound approval for a wallet debit", async (t) => {
     t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("frankfurter.dev")) return Response.json({base:"USD",quote:"NGN",rate:1550,date:new Date().toISOString().slice(0,10)});
       if (url.includes("/simple/price?ids=bitcoin")) {
         return Response.json({ bitcoin: { usd: 47000 } });
       }
@@ -163,7 +164,7 @@ describe("PayFairService core treasury engine", () => {
   });
 
   it("replays simulated holdings, spends crypto once, and isolates chat history", async t => {
-    t.mock.method(globalThis, "fetch", async () => Response.json({
+    t.mock.method(globalThis, "fetch", async (url:string) => url.includes("frankfurter.dev") ? Response.json({base:"USD",quote:"NGN",rate:1550,date:new Date().toISOString().slice(0,10)}) : Response.json({
       bitcoin: { usd: 47000 }, tether: { usd: 1 }, "usd-coin": { usd: 1 }, solana: { usd: 50 }
     }));
     const service = createTestService();

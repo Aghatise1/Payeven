@@ -5,7 +5,7 @@ import { lookupCoinGeckoToken, type CoinGeckoTokenIntel } from "./coingeckoServi
 const signingKey = process.env.AUTH_EMAIL_CODE_SECRET?.trim() || randomBytes(32);
 const WRAPPED_ADDRESS = /\b(?:0x[a-z0-9]+|[1-9A-HJ-NP-Za-km-z]{32,44})\b/gi;
 const USD_AMOUNT = /\$\s*(\d+(?:\.\d{1,2})?)(?!\d|[.,]\d)|(\d+(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b/i;
-const demoNgnPerUsd = 1550;
+import { getRate, rateLabel, unavailable, type FxRate } from "./naira.js";
 
 type Approval<T> = { id: string; vaultId: string; expires: number; details: T };
 
@@ -25,23 +25,27 @@ export function readWalletApproval<T>(vaultId: string, token: string): Approval<
   return value.vaultId === vaultId && value.expires > Date.now() ? value : null;
 }
 
-function review(vaultId: string, draft: BobWalletDraft): BobChatReply {
-  const amountNgn = draft.kind === "buy" && draft.funding ? 0 : Math.round(draft.amountUsd * (draft.kind === "send" ? draft.recipients.length : 1) * demoNgnPerUsd * 100) / 100;
+async function review(vaultId: string, draft: BobWalletDraft, rate?:FxRate): Promise<BobChatReply> {
+  const crypto = draft.kind==="buy" && draft.funding;
+  const fx = crypto ? null : rate ?? await getRate();
+  if (!crypto && !fx) return {text:unavailable, actions:[]};
+  const amountNgn = !fx ? 0 : Math.round(draft.amountUsd * (draft.kind === "send" ? draft.recipients.length : 1) * fx.rate * 100) / 100;
   return {
-    text: "Here are the details for your approval.",
+    text: fx ? rateLabel(fx) : "",
     actions: [{ kind: "review_wallet", label: "Approve", draft, amountNgn,
       token: seal(vaultId, { type: "approval", draft, amountNgn }) }],
   };
 }
 
-function reviewBuy(vaultId: string, intel: CoinGeckoTokenIntel, priceUsd: number, amountUsd: number, contract = "", funding?: {symbol: string; units: number}, exactUnits?: number): BobChatReply {
+async function reviewBuy(vaultId: string, intel: CoinGeckoTokenIntel, priceUsd: number, amountUsd: number, contract = "", funding?: {symbol: string; units: number}, exactUnits?: number, rate?:FxRate): Promise<BobChatReply> {
   const units = exactUnits ?? amountUsd / priceUsd;
-  const draft = review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network, contract, amountUsd, units, funding });
+  const draft = await review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network, contract, amountUsd, units, funding }, rate);
+  if (!draft.actions.length) return draft;
   const price = priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 });
   return {
     ...draft,
     text: `$${amountUsd.toFixed(2)} is about ${units.toPrecision(6)} ${intel.symbol} at a market price of $${price} per ${intel.symbol}.
-${intel.attribution} · Estimate before fees. Simulated buy preview.`,
+${intel.attribution} · Estimate before fees. Simulated buy preview.${draft.text ? " "+draft.text : ""}`,
   };
 }
 
@@ -64,9 +68,11 @@ async function quoteSpend(vaultId: string, raw: string, target: string, coinId?:
   if (!fiat && !source) return error("That payment asset isn’t supported. Try USD, NGN, USDC, USDT or SOL.");
   const intel = await lookupCoinGeckoToken(target);
   if (!intel.priceUsd || (coinId && intel.id !== coinId)) return error("I couldn’t verify this price. Try again shortly.");
-  let usd = naira ? units / demoNgnPerUsd : units;
+  const fx = naira ? await getRate() : undefined;
+  if (naira && !fx) return error(unavailable);
+  let usd = fx ? units / fx.rate : units;
   let funding;
-  let note = naira ? "Demo rate ₦1,550 per dollar. " : "";
+  let note = "";
   if (source) {
     if (source[2] === intel.symbol.toUpperCase()) return error("Choose a different payment asset or enter a dollar amount like $10.");
     const payment = await lookupCoinGeckoToken(source[2]);
@@ -75,8 +81,9 @@ async function quoteSpend(vaultId: string, raw: string, target: string, coinId?:
     funding = {symbol: source[2], units};
     note = "Spend " + units + " " + source[2] + " from your simulated holdings. " + payment.attribution + ". ";
   }
+  if (fx && usd < 0.01) return error("Enter at least ₦"+(Math.ceil(fx.rate)/100).toFixed(2)+".");
   if (!(usd >= 0.01 && usd <= 10000)) return error("Enter an amount worth $0.01 to $10,000.");
-  const result = reviewBuy(vaultId, intel, intel.priceUsd, usd, /^[a-z0-9-]{2,24}$/i.test(target) ? "" : target, funding);
+  const result = await reviewBuy(vaultId, intel, intel.priceUsd, usd, /^[a-z0-9-]{2,24}$/i.test(target) ? "" : target, funding, undefined, fx ?? undefined);
   return {...result, text: note + result.text};
 }
 
@@ -86,6 +93,25 @@ export async function bobWalletReply(vaultId: string, message: string, selection
     const pending = readWalletApproval<{ type: string; contract: string; coinId?: string; coinName?: string }>(vaultId, selection);
     if (pending?.details.type !== "selection") return reply("That quote expired. Paste the contract again to refresh it.");
     return quoteSpend(vaultId, message, pending.details.contract, pending.details.coinId);
+  }
+
+  if (/\b(?:naira|ngn)\b/i.test(message) && /(?:\b(?:usd|dollars?)\b|\$)/i.test(message) &&
+      !/\b(?:buy|sell|send|pay|transfer|schedule)\b/i.test(message) && !/\d/.test(message)) {
+    const fx = await getRate();
+    return reply(fx ? rateLabel(fx) : unavailable);
+  }
+
+  const conversion = message.trim().match(/^(?:(?:how much is|what is|what's|convert)\s+)?(₦|\$|ngn|usd)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*(naira|ngn|dollars?|usd)?\s+(?:to|in)\s+(naira|ngn|usd|dollars?)[?.!]?$/i);
+  if (conversion && Boolean(conversion[1]) !== Boolean(conversion[4])) {
+    const isNaira = (v:string)=>/^(naira|ngn|₦)$/i.test(v);
+    const fromNgn = isNaira(conversion[1] || conversion[4]);
+    if (fromNgn !== isNaira(conversion[5])) {
+      const fx = await getRate();
+      if(!fx) return reply(unavailable);
+      const value = Number(conversion[2].replaceAll(",","")+"."+(conversion[3]||"0"));
+      const converted = fromNgn ? value / fx.rate : value * fx.rate;
+      return reply((fromNgn?"$":"₦")+converted.toLocaleString("en-NG",{minimumFractionDigits:2,maximumFractionDigits:2})+" · "+rateLabel(fx));
+    }
   }
 
   const addresses = [...message.matchAll(WRAPPED_ADDRESS)].map(match => match[0]);

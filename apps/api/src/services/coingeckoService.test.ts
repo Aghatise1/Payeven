@@ -8,6 +8,7 @@ test("honours CoinGecko retry-after across lookups and resumes after the cooldow
   let clock = 100_000;
   let requestCount = 0;
   t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("frankfurter.dev")) return Response.json({base:"USD",quote:"NGN",rate:1550,date:new Date().toISOString().slice(0,10)});
     if (url.includes("coinmarketcap.com")) return new Response(null, { status: 503 });
     requestCount += 1;
     return requestCount === 1
@@ -36,6 +37,7 @@ test("honours CoinGecko retry-after across lookups and resumes after the cooldow
 
 test("quotes and attributes a simulated $10 buy with CoinMarketCap when CoinGecko is unavailable", async (t) => {
   t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("frankfurter.dev")) return Response.json({base:"USD",quote:"NGN",rate:1550,date:new Date().toISOString().slice(0,10)});
     if (url.includes("coingecko.com")) return new Response(null, { status: 503 });
     assert.match(url, /coinmarketcap\.com\/public-api\/v2\/simple\/price\?id=1&convert=USD$/);
     return Response.json({
