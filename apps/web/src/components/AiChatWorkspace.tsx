@@ -738,7 +738,7 @@ export function AiChatWorkspace({
                   </div>
                 )}
                 <p className="text-[11px] text-[var(--pe-muted)]">
-                  Connected to wallet
+                  PayEven assistant
                 </p>
               </div>
             </div>

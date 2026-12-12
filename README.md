@@ -39,7 +39,7 @@ Managing recurring bills, team/crew payouts, subscriptions, and crypto test wall
 ## Quick Start (Local Development)
 
 ### Prerequisites
-- Node.js 20+ and npm 10+
+- Node.js 24+ and npm 10+
 
 ### 1. Install & Configure
 ```bash
@@ -79,10 +79,24 @@ npm test
 
 ## Long Tail demo · Solana bill checkout
 
+### What changed from 1 December 2026
+
+PayEven already had household budgeting, Bob and a multi-network wallet. For Long Tail we added a USD-to-SOL bill checkout, short-lived quotes, Phantom signing, Devnet receipt verification and entry points from the landing page, Wallet and Bob. Try “Pay my $17 bill with Solana” in chat or go straight to the checkout without an account. Only the dollar amount carries over. Check the destination before signing.
+
+![Sample bill with a Devnet recipient](docs/solana/checkout.png)
+![A live SOL quote before Phantom approval](docs/solana/quote.png)
+
+### Run the checkout
+
+Follow Quick Start above. Set NEXT_PUBLIC_API_URL to the API origin at build time for a hosted backend. For local development the default is http://localhost:4000. Run `node --import tsx --test apps/web/src/lib/solanaCheckout.test.ts` from the repository root to check the quote, wallet alterations and receipt matching.
+
+
 Open `/solana-checkout` in a browser with Phantom. Enable Solana Devnet in
 Phantom, fund a test wallet with Devnet SOL, and enter a second Solana wallet
 address as the recipient. Request a quote and review the amount before signing.
 Use the receipt's explorer link to check the recipient and the confirmed transfer.
+
+### How CoinGecko API is used
 
 The checkout is a standalone hackathon feature. It uses the existing backend's
 CoinGecko SOL/USD lookup to calculate a short-lived SOL quote from a sample USD
@@ -90,7 +104,11 @@ bill. Configure `COINGECKO_PRO_API_KEY` (Analyst or another paid plan) or
 `COINGECKO_API_KEY` (Demo plan) on the API server. A provider error blocks new
 quotes. The key stays on the server.
 
+### How Solana is used
+
 Phantom signs the exact quoted transfer. The app broadcasts to Solana Devnet
 and compares the confirmed transfer's sender, recipient and lamports with the
 quote before showing a receipt. The mainnet price is a reference and the demo
 does not settle a real bill. Devnet SOL has no monetary value.
+
+[Example confirmed Devnet transaction](https://explorer.solana.com/tx/623zWBcdewW8Zxg3k14nR8UeLiYT18spsikk3Evy2e5b2DFMRD39UyFscQ7zos47Cz5kuewU47Z3xVu598o5m9rk?cluster=devnet) · 0.518582541 SOL sent, 0.00008 SOL fee. The screenshots show a later quote. Bob’s simulated portfolio approvals are separate from this transfer. This checkout does not exchange tokens or bridge networks.
