@@ -19,15 +19,7 @@ export function PayEvenMark() {
       aria-hidden="true"
       className="pe-wordmark flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
     >
-      <svg
-        viewBox="0 0 256 256"
-        width="18"
-        height="18"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
-        <path fill="currentColor" d="M36 82a20 20 0 0 1 20-20h132l-40 40H56a20 20 0 0 1-20-20Zm184 92a20 20 0 0 1-20 20H68l40-40h92a20 20 0 0 1 20 20Z" />
-      </svg>
+      <svg viewBox="0 0 28 28" width="28" height="28"><path fill="#ffca28" d="M8 9h14l-2 4H6zm5 7h9l-2 4h-9z"/></svg>
     </span>
   );
 }

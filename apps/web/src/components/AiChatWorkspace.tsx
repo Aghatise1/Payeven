@@ -39,6 +39,13 @@ interface ChatMessage {
   checkoutUsd?: string;
 }
 
+let pendingWrite = Promise.resolve();
+function thread(id:string, messages:ChatMessage[], updatedAt = new Date().toISOString()):ChatSession {
+  return {id, messages, agentId: messages[0].agentId,
+    title: messages.find(m=>m.role==="user")?.text.slice(0,55) || "Chat with Bob",
+    updatedAt: new Date(updatedAt).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit",minute:"2-digit"})};
+}
+
 interface ChatSession {
   id: string;
   agentId: OgletAgentId;
@@ -227,6 +234,78 @@ export function AiChatWorkspace({
   const openPayment = useSolPayment();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const vaultId = snapshot.vault.id;
+  const storageKey = "bob-current-"+vaultId;
+  const [currency,setCurrency] = useState("USD");
+  const [historyError,setHistoryError] = useState("");
+  const [clearing,setClearing] = useState(false);
+  const currentId = useRef("");
+  const loaded = useRef<ChatMessage[]>([]);
+  function openThread(session?:ChatSession) {
+    currentId.current = session?.id || crypto.randomUUID();
+    loaded.current = session?.messages ?? [];
+    setMessages(loaded.current);
+    try {sessionStorage.setItem(storageKey,currentId.current)} catch {}
+    setInput("");
+    setWalletSelection(undefined);
+    setCurrency("USD");
+  }
+  useEffect(()=>{
+    let cancelled=false;
+    pendingWrite.then(()=>payfairApi.threads<ChatSession>(vaultId)).then(rows=>{
+      if(cancelled)return;
+      const list = rows.filter(row=>row.messages.length).map(row=>thread(row.id,row.messages,row.updatedAt));
+      setSessions(old=>[...old,...list.filter(row=>!old.some(t=>t.id===row.id))]);
+      let id="";
+      try{id=sessionStorage.getItem(storageKey)||""} catch {}
+      const saved=list.find(t=>t.id===id);
+      if(!currentId.current && saved){
+        currentId.current=saved.id;
+        loaded.current=saved.messages;
+        setMessages(saved.messages);
+      }
+    }).catch(()=>{if(!cancelled)setHistoryError("Couldn’t load saved chats. Please refresh.")});
+    return ()=>{cancelled=true};
+  },[vaultId,storageKey]);
+  useEffect(()=>{
+    if(!messages.length || loaded.current===messages || thinking)return;
+
+    // Never persist signed approval actions or wallet selections.
+    const plain:ChatMessage[]=[];
+    let bytes=0;
+    for(const {id,role,text,timestamp,agentId} of messages.slice(-200).reverse()){
+      const line={id,role,text,timestamp,agentId};
+      bytes+=new TextEncoder().encode(JSON.stringify(line)).length;
+      if(bytes>480000)break;
+      plain.unshift(line);
+    }
+    // Continue long conversations in a fresh history entry before the request limit.
+    if (plain.length < messages.length) {
+      currentId.current = crypto.randomUUID();
+      setMessages(messages.slice(Math.max(0,loaded.current.length)));
+      return;
+    }
+    loaded.current=messages;
+    const id=currentId.current ||= crypto.randomUUID();
+    try{sessionStorage.setItem(storageKey,id)}catch{}
+    const record=thread(id,messages);
+    setSessions(old=>[record,...old.filter(t=>t.id!==id)].slice(0,30));
+    pendingWrite=pendingWrite.then(()=>payfairApi.threads(vaultId,{method:"POST",body:JSON.stringify({id,messages:plain})}))
+      .then(()=>setHistoryError("")).catch(()=>setHistoryError("Couldn’t save chat history. Check your connection."));
+  },[messages,thinking,storageKey,vaultId]);
+  async function clearHistory(){
+    if(thinking || clearing || approvingWallet.current.size || !window.confirm("Delete all saved chats? Wallet activity will be kept."))return;
+    setClearing(true);
+    try{
+      await pendingWrite;
+      await payfairApi.threads(vaultId,{method:"DELETE"});
+      setSessions([]);
+      openThread();
+      setHistoryError("");
+      historyRef.current?.close();
+    }catch{setHistoryError("Couldn’t clear history. Please retry.")}
+    finally{setClearing(false)}
+  }
   const threadRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<HTMLDialogElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -277,12 +356,13 @@ export function AiChatWorkspace({
     null;
 
   function switchActiveBob(bob: CustomBob) {
+    if (approvingWallet.current.size || requestRef.current) return;
     setCurrentBobId(bob.id);
     setSelectedAgent(bob.kind);
     setBobName(bob.name);
     setNameDraft(bob.name);
     setWalletSelection(undefined);
-    setMessages([]);
+    openThread();
     setChatError("");
     try {
       window.localStorage.setItem(ACTIVE_BOB_KEY, bob.id);
@@ -424,30 +504,13 @@ export function AiChatWorkspace({
 
   function startNewChat() {
     if (thinking) return;
-    if (messages.length > 0) {
-      const firstUser = messages.find((m) => m.role === "user");
-      setSessions((prev) => [
-        {
-          id: `sess_${Date.now()}`,
-          agentId: selectedAgent,
-          title: firstUser?.text.slice(0, 42) || `${profile.name} session`,
-          updatedAt: new Date().toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          messages,
-        },
-        ...prev.filter((session) => session.messages !== messages).slice(0, 5),
-      ]);
-    }
+    if(approvingWallet.current.size)return;
     setChatError("");
-    setWalletSelection(undefined);
-    setMessages([]);
-    setInput("");
+    openThread();
   }
 
   async function sendPrompt(raw: string) {
-    const text = raw.trim();
+    const text = walletSelection && currency !== "USD" && /^[\d,.]+$/.test(raw.trim()) ? raw.trim()+" "+currency : raw.trim();
     if (!text || requestRef.current) return;
     const request = new AbortController();
     requestRef.current = request;
@@ -519,8 +582,12 @@ export function AiChatWorkspace({
     setThinking(true);
 
     try {
-      const reply = await payfairApi.chatWithBob(snapshot.vault.id, text, request.signal, undefined, walletSelection);
+      const isAmount = /^(?:(?:use|spend|with|ngn)\s+)?[₦$]?\s*[\d,.]+\s*[a-z]*$/i.test(text);
+      if (!isAmount) setWalletSelection(undefined);
+      const reply = await payfairApi.chatWithBob(snapshot.vault.id, text, request.signal, undefined, isAmount ? walletSelection : undefined);
       if (request.signal.aborted) return;
+      const buy = reply.actions.find(action=>action.kind==="buy_coin");
+      if(buy?.kind==="buy_coin" && !buy.contract){setWalletSelection(buy.token);setCurrency("USD")}
       if (reply.actions.some(action => action.kind === "review_wallet") || /quote expired/i.test(reply.text)) setWalletSelection(undefined);
       const agentMsg: ChatMessage = {
         id: `a_${Date.now() + 1}`,
@@ -531,7 +598,7 @@ export function AiChatWorkspace({
           hour: "2-digit",
           minute: "2-digit",
         }),
-        actions: reply.actions,
+        actions: reply.actions.filter(a=>a.kind!=="buy_coin" || !!a.contract),
       };
       setMessages((prev) => [...prev, agentMsg]);
     } catch (error) {
@@ -552,6 +619,10 @@ export function AiChatWorkspace({
     try {
       const result = await payfairApi.approveBobWallet(snapshot.vault.id, action.token);
       onWalletApproved(result.snapshot);
+      const d=action.draft;
+      setMessages(old=>[...old,{id:crypto.randomUUID(),role:"agent",agentId:selectedAgent,
+        text:d.kind==="buy"?"Purchase successful · "+Number(d.units.toPrecision(10))+" "+d.symbol+" credited to your simulated wallet.":"Simulated payment successful.",
+        timestamp:new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}]);
       setWalletReviews(previous => ({ ...previous, [action.token]: { status: "saved" } }));
     } catch (error) {
       setWalletReviews(previous => ({ ...previous, [action.token]: {
@@ -564,10 +635,10 @@ export function AiChatWorkspace({
 
   async function executeAction(action: ChatAction) {
     if (action.kind === "buy_coin") {
-      setWalletSelection(action.token);
+      setCurrency("USD"); setWalletSelection(action.token);
       setMessages(previous => [...previous, {
         id: "wallet-amount-" + Date.now(), role: "agent", agentId: selectedAgent,
-        text: "How much would you like to spend in USD?",
+        text: "How much would you like to spend? Try $10, ₦15,500 or 10 USDC.",
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       }]);
       return;
@@ -911,9 +982,9 @@ export function AiChatWorkspace({
                                       {act.draft.recipients.map(recipient => <li key={recipient}>{recipient}</li>)}
                                     </ol>
                                   )}
-                                  <p>PayEven debit · {act.amountNgn.toLocaleString("en-NG", { style: "currency", currency: "NGN" })}</p>
+                                  <p>Demo debit · {act.draft.kind==="buy" && act.draft.funding ? act.draft.funding.units+" "+act.draft.funding.symbol : act.amountNgn.toLocaleString("en-NG", { style: "currency", currency: "NGN" })}</p>
                                   {walletReviews[act.token]?.status === "saved" ? (
-                                    <p role="status" className="font-semibold">Simulation saved to your activity.</p>
+                                    <p role="status" className="pe-complete font-semibold">✓ Approved · Simulation</p>
                                   ) : walletReviews[act.token]?.status === "dismissed" ? (
                                     <p role="status">Dismissed</p>
                                   ) : (
@@ -963,8 +1034,13 @@ export function AiChatWorkspace({
                 </AnimatePresence>
 
                 {walletSelection && !thinking && (
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <label>Pay with <select className="min-h-10 rounded-lg bg-[var(--pe-card-solid)] px-2" value={currency} onChange={e=>setCurrency(e.target.value)}>
+                    <optgroup label="Demo cash"><option>USD</option><option>NGN</option></optgroup>
+                    <optgroup label="Simulated crypto">{["USDC","USDT","SOL","BTC","ETH"].map(v=><option key={v}>{v}</option>)}</optgroup>
+                  </select></label>
                   <button type="button" className="self-start rounded-lg border border-[var(--pe-border)] px-3 py-1.5 text-xs"
-                    onClick={() => setWalletSelection(undefined)}>Cancel purchase draft</button>
+                    onClick={() => setWalletSelection(undefined)}>Cancel purchase draft</button></div>
                 )}
                 {thinking && (
                   <div className="flex items-center gap-3 text-xs text-[var(--pe-muted)]">
@@ -984,6 +1060,7 @@ export function AiChatWorkspace({
             }}
             className="pointer-events-none fixed inset-x-0 bottom-0 z-30 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pointer-events-auto lg:static lg:inset-auto lg:z-auto lg:px-5 lg:pb-5"
           >
+            {historyError && <p role="alert" className="px-4 text-xs">{historyError}</p>}
             {chatError && (
               <p
                 role="alert"
@@ -1054,9 +1131,11 @@ export function AiChatWorkspace({
               <form method="dialog"><button className="pe-press min-h-11 rounded-lg px-3 text-sm">Close</button></form>
             </div>
 
+            {historyError && <p role="alert">{historyError}</p>}
+            {!!sessions.length && <button className="text-xs underline min-h-10" disabled={thinking||clearing} onClick={clearHistory}>Delete all chats</button>}
             {sessions.length === 0 ? (
               <p className="mt-3 text-xs leading-relaxed text-[var(--pe-muted)]">
-                Conversations with {profile.name} will appear here when you start a new chat.
+                Your chats with {profile.name} will appear here.
               </p>
             ) : (
               <div className="mt-3 space-y-1.5">
@@ -1067,9 +1146,8 @@ export function AiChatWorkspace({
                     disabled={thinking}
                     onClick={() => {
                       setChatError("");
-                      if (messages !== s.messages) startNewChat();
-                      setWalletSelection(undefined);
-                      setMessages(s.messages);
+                      if(clearing || approvingWallet.current.size)return;
+                      openThread(s);
                       historyRef.current?.close();
                     }}
                     className="pe-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] px-3 py-2 text-left text-xs hover:border-[var(--pe-accent)]/50"

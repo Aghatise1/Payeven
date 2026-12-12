@@ -27,6 +27,8 @@ import {
 import { payfairApi } from "../lib/api";
 
 interface WalletHubProps {
+  onFunded: (snapshot: DashboardSnapshot) => void;
+  askBob: () => void;
   snapshot: DashboardSnapshot;
   busy: boolean;
   onConnectFreighter: () => Promise<void>;
@@ -145,7 +147,73 @@ function shortAddress(addr: string): string {
   return `${addr.slice(0, 7)}…${addr.slice(-5)}`;
 }
 
-export function WalletHub({
+
+const ngn = (value:number) => value.toLocaleString("en-NG",{style:"currency",currency:"NGN"});
+const quantity = (value:number) => value.toLocaleString("en-US",{maximumSignificantDigits:10});
+
+export function WalletHub(props:WalletHubProps) {
+  const { snapshot, onFunded, askBob } = props;
+  const assets = snapshot.simulatedAssets ?? [];
+  const [simulation, setSimulation] = useState(assets.length > 0);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
+  const openPayment = useSolPayment();
+  const cash = snapshot.vault.mainBalanceNgn;
+  const history = [...(snapshot.simulatedHistory ?? snapshot.transactions.filter(t=>t.kind==="BOB_WALLET_SIMULATION")),
+    ...snapshot.transactions.filter(t=>t.kind==="VAULT_FUND")].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+  async function fund(amount:number){
+    if(adding)return;
+    setAdding(true);
+    setError("");
+    try{onFunded(await payfairApi.fundVault(snapshot.vault.id,amount))}
+    catch(e){setError(e instanceof Error ? e.message : "Could not add demo funds.")}
+    finally{setAdding(false)}
+  }
+  return <div className="mx-auto w-full max-w-3xl space-y-5">
+    <div className="pe-switch" role="group" aria-label="Wallet mode">
+      <button aria-pressed={simulation} onClick={()=>setSimulation(true)}>Simulation</button>
+      <button aria-pressed={!simulation} onClick={()=>setSimulation(false)}>Testnet</button>
+    </div>
+    {!simulation ? <NetworkWallet {...props}/> : <>
+      <section className="pe-book pe-cash">
+        <span className="font-mono text-xs uppercase tracking-widest">Demo cash</span>
+        <h2 className="my-3 break-all text-3xl font-semibold tracking-tight sm:text-5xl">{ngn(cash)}</h2>
+        <p className="mb-6 text-sm">${(cash/1550).toFixed(2)} · Demo rate ₦1,550 per dollar</p>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={askBob}>Ask Bob to buy</button>
+          <button disabled={adding} onClick={()=>fund(155000)}>+ $100</button>
+          <button disabled={adding} onClick={()=>fund(100000)}>+ ₦100,000</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </section>
+      <section className="pe-book">
+        <h2>Simulated holdings</h2>
+        {!assets.length && <p>Your approved purchases will appear here.</p>}
+        {assets.map(a=><div className="pe-entry" key={a.symbol+a.contract}>
+          <span>{a.name}{a.contract && <small>{a.contract}</small>}</span>
+          <strong>{quantity(a.units)} {a.symbol}</strong>
+        </div>)}
+      </section>
+      <section className="pe-book">
+        <h2>Recent activity</h2>
+        {!history.length && <p>No simulated transactions yet.</p>}
+        {history.map(t=>{
+          const d = t.metadata as import("@payfair/shared").BobWalletDraft | undefined;
+          const buy=d?.kind==="buy"?d:null;
+          return <div className="pe-entry" key={t.id}>
+            <span>{buy?"Bought "+buy.coin:t.kind==="VAULT_FUND"?"Demo top-up":t.title}<small>{new Date(t.createdAt).toLocaleString()}</small></span>
+            <strong>{buy && <>+{quantity(buy.units)} {buy.symbol}</>}
+              <span className="block text-xs font-normal leading-5">{buy?.funding?"−"+quantity(buy.funding.units)+" "+buy.funding.symbol:(t.kind==="VAULT_FUND"?"+":"−")+ngn(Math.abs(t.amountNgn))}</span>
+            </strong>
+          </div>
+        })}
+      </section>
+      <button className="min-h-11 text-sm underline underline-offset-4" onClick={()=>openPayment({})}>Send SOL with Phantom · Devnet ↗</button>
+    </>}
+  </div>;
+}
+
+function NetworkWallet({
   snapshot,
   busy,
   onConnectFreighter,

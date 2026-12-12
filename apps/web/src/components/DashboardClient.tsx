@@ -1230,6 +1230,7 @@ export function DashboardClient() {
 
           {activeTab === "chat" && (
             <AiChatWorkspace
+              key={snapshot.vault.id}
               snapshot={snapshot}
               busy={busy}
               activeBobId={focusedBobId}
@@ -1480,6 +1481,8 @@ export function DashboardClient() {
 
           {activeTab === "wallet" && (
             <WalletHub
+              onFunded={setSnapshot}
+              askBob={()=>setActiveTab("chat")}
               snapshot={snapshot}
               busy={busy}
               onConnectFreighter={handleConnectFreighter}

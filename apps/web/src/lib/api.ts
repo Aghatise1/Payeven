@@ -104,6 +104,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && path.endsWith("/auth/me") && token && token === getSavedAuthToken()) saveAuthToken(null);
     if (res.status === 423 && typeof window !== 'undefined') window.dispatchEvent(new Event('payeven-pin-lock'));
     const message =
       typeof data?.error === "string"
@@ -121,6 +122,10 @@ export const payfairApi = {
     return apiFetch<{ customerName?: string; currentPlan?: string; source?: string }>("/api/utilities/verify", {
       method: "POST", body: JSON.stringify({ serviceId, billersCode }), signal,
     });
+  },
+
+  threads<T>(vaultId:string, init?:RequestInit) {
+    return apiFetch<T[]>("/api/vault/"+encodeURIComponent(vaultId)+"/threads",init);
   },
 
   chatWithBob(
