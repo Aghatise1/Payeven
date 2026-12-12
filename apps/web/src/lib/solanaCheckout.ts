@@ -1,7 +1,9 @@
-import { PublicKey, SystemInstruction, SystemProgram, Transaction, type Connection } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, SystemInstruction, SystemProgram, Transaction, type Connection } from "@solana/web3.js";
 
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 export const QUOTE_LIFETIME_MS = 120_000;
+export const MAX_NETWORK_FEE = 100_000;
+export const LIGHTHOUSE_PROGRAM = new PublicKey("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
 export type CheckoutQuote = {
@@ -46,21 +48,32 @@ export function makeTransfer(quote: CheckoutQuote, sender: PublicKey, blockhash:
   );
 }
 
+export function assertQuotedTransfer(transaction: Transaction, sender: string, quote: CheckoutQuote): void {
+  const message = transaction.compileMessage();
+  const transfers = transaction.instructions.filter(instruction => instruction.programId.equals(SystemProgram.programId));
+  // Phantom can append Lighthouse assertions or add instructions to set the compute budget.
+  const onlyAllowedPrograms = transaction.instructions.every(instruction =>
+    instruction.programId.equals(SystemProgram.programId) ||
+    instruction.programId.equals(LIGHTHOUSE_PROGRAM) ||
+    (instruction.programId.equals(ComputeBudgetProgram.programId) && instruction.keys.length === 0),
+  );
+  if (message.header.numRequiredSignatures !== 1 || message.accountKeys[0]?.toBase58() !== sender ||
+      transfers.length !== 1 || !onlyAllowedPrograms) {
+    throw new Error("The transaction does not match this checkout.");
+  }
+  const transfer = SystemInstruction.decodeTransfer(transfers[0]);
+  if (transfer.fromPubkey.toBase58() !== sender ||
+      transfer.toPubkey.toBase58() !== quote.recipient || transfer.lamports !== BigInt(quote.lamports)) {
+    throw new Error("The transfer does not match the quoted sender, recipient and amount.");
+  }
+}
+
 export async function verifyTransfer(rpc: Pick<Connection, "getTransaction">, signature: string, sender: string, quote: CheckoutQuote) {
   const result = await rpc.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
   if (!result || !result.meta) return null;
   if (result.meta.err) throw new Error("Solana reported that the transfer failed.");
   const message = result.transaction.message;
   if (message.version !== "legacy") throw new Error("The confirmed transfer does not match this checkout.");
-  const transaction = Transaction.populate(message);
-  const [instruction] = transaction.instructions;
-  if (transaction.instructions.length !== 1 || !instruction?.programId.equals(SystemProgram.programId)) {
-    throw new Error("The confirmed transfer does not match this checkout.");
-  }
-  const transfer = SystemInstruction.decodeTransfer(instruction);
-  if (transfer.fromPubkey.toBase58() !== sender ||
-      transfer.toPubkey.toBase58() !== quote.recipient || transfer.lamports !== BigInt(quote.lamports)) {
-    throw new Error("The confirmed transfer does not match the quoted sender, recipient and amount.");
-  }
-  return { slot: result.slot, lamports: Number(transfer.lamports), fee: result.meta.fee };
+  assertQuotedTransfer(Transaction.populate(message), sender, quote);
+  return { slot: result.slot, lamports: quote.lamports, fee: result.meta.fee };
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Keypair, type Connection } from "@solana/web3.js";
-import { createQuote, formatSol, makeTransfer, verifyTransfer } from "./solanaCheckout";
+import { ComputeBudgetProgram, Keypair, SystemProgram, Transaction, TransactionInstruction, type Connection } from "@solana/web3.js";
+import { assertQuotedTransfer, createQuote, formatSol, LIGHTHOUSE_PROGRAM, makeTransfer, verifyTransfer } from "./solanaCheckout";
 
 const sender = Keypair.generate();
 const recipient = Keypair.generate().publicKey.toBase58();
@@ -20,7 +20,10 @@ test("an illustrative USD bill uses the CoinGecko rate to calculate exact lampor
 
 test("only a matching confirmed transfer produces a receipt", async () => {
   const quote = createQuote("30", recipient, 80, fresh());
-  const tx = makeTransfer(quote, sender.publicKey, blockhash);
+  const tx = makeTransfer(quote, sender.publicKey, blockhash).add(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 50_000 }),
+    new TransactionInstruction({ programId: LIGHTHOUSE_PROGRAM, keys: [], data: Buffer.from([0]) }),
+  );
   tx.sign(sender);
   assert.equal(tx.verifySignatures(), true);
 
@@ -41,4 +44,25 @@ test("only a matching confirmed transfer produces a receipt", async () => {
   assert.equal(await verifyTransfer({ getTransaction: async () => null }, "test-signature", senderAddress, quote), null);
   assert.throws(() => makeTransfer({ ...quote, expiresAt: 0 }, sender.publicKey, blockhash), /expired/);
   assert.throws(() => makeTransfer({ ...quote, recipient: senderAddress }, sender.publicKey, blockhash), /different wallet/);
+});
+test("wallet-added checks cannot change the payment or introduce another transfer", () => {
+  const quote = createQuote("1", recipient, 80, fresh());
+  const tx = makeTransfer(quote, sender.publicKey, blockhash);
+  assert.doesNotThrow(() => assertQuotedTransfer(tx, sender.publicKey.toBase58(), quote));
+  const [transfer] = tx.instructions;
+  const modified = new Transaction({ feePayer: sender.publicKey, recentBlockhash: blockhash });
+  modified.add(transfer, SystemProgram.transfer({
+    fromPubkey: sender.publicKey,
+    toPubkey: Keypair.generate().publicKey,
+    lamports: 1,
+  }));
+  assert.throws(() => assertQuotedTransfer(modified, sender.publicKey.toBase58(), quote), /does not match/);
+
+  const unexpected = new Transaction({ feePayer: sender.publicKey, recentBlockhash: blockhash });
+  unexpected.add(transfer, new TransactionInstruction({
+    programId: Keypair.generate().publicKey,
+    keys: [],
+    data: Buffer.from([0]),
+  }));
+  assert.throws(() => assertQuotedTransfer(unexpected, sender.publicKey.toBase58(), quote), /does not match/);
 });

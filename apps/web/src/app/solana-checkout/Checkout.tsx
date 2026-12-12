@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Connection, type PublicKey, type Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { createQuote, DEVNET_RPC, formatSol, makeTransfer, verifyTransfer, type CheckoutQuote } from "@/lib/solanaCheckout";
+import { assertQuotedTransfer, createQuote, DEVNET_RPC, formatSol, makeTransfer, MAX_NETWORK_FEE, verifyTransfer, type CheckoutQuote } from "@/lib/solanaCheckout";
 import styles from "./checkout.module.css";
 
 type Wallet = {
@@ -87,34 +87,39 @@ export default function Checkout() {
     const verified = await verifyTransfer(rpc, transfer.signature, transfer.sender, currentQuote);
     if (verified) {
       setReceipt(verified);
-      return;
+      return true;
     }
     if (!status.value && await rpc.getBlockHeight("confirmed") > transfer.lastValidBlockHeight) {
       clearTransfer();
       throw new Error("The transfer failed or expired. Get a new quote to try again.");
     }
-    throw new Error("The transfer is awaiting confirmation. Check status again before attempting another payment.");
+    return false;
   }
 
   function pay(currentQuote: CheckoutQuote) {
-    void run("Waiting for wallet…", async () => {
+    void run("Connecting to Phantom…", async () => {
       const wallet = (window as Window & { phantom?: { solana?: Wallet } }).phantom?.solana;
       if (!wallet) throw new Error("Open this checkout in a browser with Phantom and enable Solana Devnet.");
       const { publicKey } = await wallet.connect();
       const block = await rpc.getLatestBlockhash("confirmed");
       const transaction = makeTransfer(currentQuote, publicKey, block.blockhash);
-      const expected = transaction.serializeMessage();
+      setBusy("Review and sign the Devnet transfer in Phantom…");
       const signed = await wallet.signTransaction(transaction);
-      if (!signed.serializeMessage().equals(expected) || !signed.signature) {
-        throw new Error("The wallet did not sign the quoted transfer.");
+      if (signed.recentBlockhash !== block.blockhash || !signed.signature || !signed.verifySignatures()) {
+        throw new Error("Phantom did not return a valid signature for this Devnet transfer.");
       }
-      if (Date.now() >= currentQuote.expiresAt) throw new Error("The quote expired before signing. Get a fresh quote.");
+      assertQuotedTransfer(signed, publicKey.toBase58(), currentQuote);
+      const { value: fee } = await rpc.getFeeForMessage(signed.compileMessage(), "confirmed");
+      if (fee === null) throw new Error("The network fee could not be verified. Get a fresh quote.");
+      if (fee > MAX_NETWORK_FEE) throw new Error("The network fee exceeds the checkout limit.");
+      if (Date.now() >= currentQuote.expiresAt) throw new Error("The quote expired before submission. Get a fresh quote.");
       const serialized = signed.serialize();
       const transfer = {
         signature: bs58.encode(signed.signature),
         sender: publicKey.toBase58(),
         lastValidBlockHeight: block.lastValidBlockHeight,
       };
+      setBusy("Submitting to Solana Devnet…");
       setPending(transfer);
       try {
         sessionStorage.setItem(PENDING_KEY, JSON.stringify({ transfer, quote: currentQuote }));
@@ -127,7 +132,10 @@ export default function Checkout() {
         throw new Error("Solana did not acknowledge the submission. Check the signature status before retrying.");
       }
       setBusy("Checking Solana…");
-      await checkTransfer(transfer, currentQuote);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (await checkTransfer(transfer, currentQuote)) return;
+        if (attempt < 4) await new Promise(resolve => setTimeout(resolve, 1200));
+      }
     });
   }
 
@@ -176,12 +184,12 @@ export default function Checkout() {
         )}
         {pending && quote && (
           <section className={styles.result} aria-label="Solana receipt">
-            <h2>{receipt ? "Transfer confirmed" : "Transfer status"}</h2>
+            <h2>{receipt ? "Transfer confirmed" : "Waiting for Solana confirmation"}</h2>
             {receipt && <p>{formatSol(receipt.lamports)} SOL sent · {formatSol(receipt.fee)} SOL network fee</p>}
             <p className={styles.address}>To {quote.recipient}</p>
             <a href={explorer(pending.signature)} target="_blank" rel="noreferrer">View transaction on Solana Explorer ↗</a>
             <button type="button" disabled={!!busy} onClick={receipt ? reset : () => {
-              void run("Checking Solana…", () => checkTransfer(pending, quote));
+              void run("Checking Solana…", async () => { await checkTransfer(pending, quote); });
             }}>{receipt ? "Start another checkout" : "Check confirmation"}</button>
           </section>
         )}
