@@ -330,7 +330,7 @@ export function OverviewDashboard({
           </div>
         </div>
 
-        {/* Tile 4: VIVID EMERALD FOCAL ANCHOR (Multi-Chain Yield) */}
+        {/* Tile 4: Yield */}
         <button
           type="button"
           onClick={() => onNavigateTab("yield")}
@@ -339,7 +339,7 @@ export function OverviewDashboard({
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold opacity-85">
               <Coins size={14} weight="bold" />
-              <span>Multi-Chain Yield</span>
+              <span>Yield</span>
             </span>
             <span className="font-mono text-[10px] font-bold opacity-80">
               {vault.yieldApy}% APY
@@ -351,7 +351,7 @@ export function OverviewDashboard({
                 {formatNgn(vault.yieldBalanceNgn)}
               </p>
               <p className="mt-0.5 font-mono text-[11px] font-semibold opacity-80 tabular-nums">
-                +{formatNgn(vault.estimatedAnnualYieldNgn)}/yr vs 0.4% bank
+                +{formatNgn(vault.estimatedAnnualYieldNgn)}/yr estimated
               </p>
             </div>
             <div className="grid grid-cols-3 gap-0.5 pb-1 opacity-70" aria-hidden="true">
@@ -380,7 +380,7 @@ export function OverviewDashboard({
             <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--pe-subtle)]">
               <div
                 className="h-full rounded-full bg-[var(--pe-accent)]"
-                style={{ width: `${Math.max(8, budgetPct)}%` }}
+                style={{ width: `${budgetPct}%` }}
               />
             </div>
           </div>
@@ -394,7 +394,7 @@ export function OverviewDashboard({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold text-[var(--pe-ink)]">
-                Cash flow · latest {snapshot.transactions.length} records
+                Cash flow · {snapshot.transactions.length} {snapshot.transactions.length === 1 ? "record" : "records"}
               </h3>
               <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--pe-ink)] tabular-nums">
                 Net {formatNgn(activePoint.total)}{" "}

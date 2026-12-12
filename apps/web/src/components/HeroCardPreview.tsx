@@ -154,7 +154,7 @@ export function HeroCardPreview() {
           {swept ? (
             <span className="inline-flex items-center gap-1.5 font-medium text-[var(--pe-ink)]">
               <Check size={14} weight="bold" className="text-[var(--pe-accent)]" />
-              Spotify frozen. Idle ₦15,000 swept into Multi-Chain Yield (Testnet).
+              Spotify frozen. Idle ₦15,000 swept into Yield (Testnet).
             </span>
           ) : (
             `Viewing ${activePetal.label}. Click any card in the fan or test Freeze & Sweep.`

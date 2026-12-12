@@ -96,7 +96,7 @@ export function OgletAgentCrew({
             Your Bobs
           </h2>
           <span className="text-xs text-[var(--pe-muted)]">
-            Your payment crew watching cards, trials, bills, and Multi-Chain Yield
+            Your payment crew watching cards, trials, bills, and Yield
           </span>
         </div>
       </div>

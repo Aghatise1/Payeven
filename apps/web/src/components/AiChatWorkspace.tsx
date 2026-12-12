@@ -494,7 +494,7 @@ export function AiChatWorkspace({
     name: bobName,
     role: `${activeKindMeta.label} · PayEven assistant`,
     tagline: "",
-    prompts: ["Review my subscriptions", "Summarize my active virtual cards", "What bills are scheduled right now?", "How much am I earning on Multi-Chain Yield?"],
+    prompts: ["Review my subscriptions", "Summarize my active virtual cards", "What bills are scheduled right now?", "How much am I earning in Yield?"],
   };
 
   const pendingProposals = snapshot.proposals.filter(

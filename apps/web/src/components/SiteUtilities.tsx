@@ -61,7 +61,7 @@ const DEFAULT_SITE_ITEMS: SearchItem[] = [
   {
     id: "yield",
     title: "Yield",
-    subtitle: "Multi-Chain Yield earnings and verified transaction history",
+    subtitle: "Yield earnings and verified transaction history",
     category: "App",
     href: "/dashboard?tab=yield",
   },
@@ -75,7 +75,7 @@ const DEFAULT_SITE_ITEMS: SearchItem[] = [
   {
     id: "faq",
     title: "Frequently Asked Questions",
-    subtitle: "How virtual cards, Multi-Chain Yield, and Ask-First safety work",
+    subtitle: "How virtual cards, Yield, and Ask-First safety work",
     category: "Section",
     href: "/#faq",
   },
@@ -246,7 +246,7 @@ export function CookieBanner() {
       className="no-print pe-toast fixed right-4 bottom-4 left-4 z-40 mx-auto flex max-w-xl flex-col items-start justify-between gap-3 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-4 py-3 text-xs text-[var(--pe-ink)] sm:flex-row sm:items-center"
     >
       <p className="leading-relaxed text-[var(--pe-muted)]">
-        PayEven uses essential local storage to keep your Multi-Chain Testnet vault
+        PayEven uses essential local storage to keep your testnet wallet
         session and theme preference.
       </p>
       <div className="flex shrink-0 items-center gap-2">
