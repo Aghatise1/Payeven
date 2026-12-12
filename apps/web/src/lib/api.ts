@@ -520,7 +520,7 @@ export const payfairApi = {
       marketCapUsd: number | null;
       volume24hUsd: number | null;
       summary: string;
-      source: "coingecko_pro" | "coingecko_public" | "fallback";
+      source: "coingecko_pro" | "coingecko_public" | "coinmarketcap_public" | "fallback";
       attribution: string;
       attributionUrl: string;
       fetchedAt: string;

@@ -743,7 +743,7 @@ export function WalletHub({
                     rel="noreferrer"
                     className="font-mono text-[10px] text-[var(--pe-muted)] underline hover:text-[var(--pe-ink)]"
                   >
-                    Market data by CoinGecko
+                    {marketIntel?.attribution ?? "Market data"}
                   </a>
                 </div>
                 <div className="mt-2 flex gap-1.5">
