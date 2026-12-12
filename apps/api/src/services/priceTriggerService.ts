@@ -70,7 +70,7 @@ export class PriceTriggerService {
       targetPriceUsd: number;
       amountUsd: number;
     }
-  ): Promise<{ rule: PriceTriggerRule; livePriceUsd: number | null }> {
+  ): Promise<{ rule: PriceTriggerRule; livePriceUsd: number | null; attribution: string | null }> {
     const id = this.db.generateId("trg");
     const now = new Date().toISOString();
     const symbol = input.assetSymbol.trim().toUpperCase();
@@ -111,7 +111,7 @@ export class PriceTriggerService {
     const row = await this.db.db
       .prepare("SELECT * FROM price_trigger_rules WHERE id = ?")
       .get(id) as unknown as RuleRow;
-    return { rule: mapRow(row), livePriceUsd: livePrice };
+    return { rule: mapRow(row), livePriceUsd: livePrice, attribution: livePrice === null ? null : intel.attribution };
   }
 
   public async cancelRule(vaultId: string, ruleId: string): Promise<PriceTriggerRule[]> {

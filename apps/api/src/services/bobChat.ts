@@ -659,19 +659,19 @@ export async function buildBobReplyAsync(
   if (priceTriggers) {
     const triggerReq = parsePriceTriggerPrompt(prompt);
     if (triggerReq) {
-      const { rule, livePriceUsd } = await priceTriggers.createRule(
+      const { rule, livePriceUsd, attribution } = await priceTriggers.createRule(
         snapshot.vault.id,
         triggerReq
       );
       const liveText =
         livePriceUsd !== null
           ? `$${livePriceUsd.toLocaleString("en-US", { maximumFractionDigits: 4 })}`
-          : "checking";
+          : "unavailable";
       return {
         text: [
           `Saved cloud price rule (${rule.id}): ${rule.side} $${rule.amountUsd} of ${rule.assetSymbol} when ${rule.assetSymbol} is ${rule.direction === "BELOW" ? "≤" : "≥"} $${rule.targetPriceUsd.toLocaleString("en-US")}.`,
-          `Live mainnet price right now: ${liveText} · Status: ${rule.status === "TRIGGERED" ? "TRIGGERED (condition met now — ready for your approval)" : "ACTIVE (Bob is watching CoinGecko every 60s in the cloud)"}.`,
-          `Market data by CoinGecko (https://www.coingecko.com).`,
+          `Live mainnet price right now: ${liveText} · Status: ${rule.status === "TRIGGERED" ? "TRIGGERED (price condition met)" : "ACTIVE (checks resume when market data is available)"}.`,
+          ...(attribution ? [attribution] : []),
         ].join("\n"),
         actions: [],
       };
@@ -688,10 +688,10 @@ export async function buildBobReplyAsync(
       }
       const lines = rules.slice(0, 6).map(
         (r) =>
-          `• [${r.status}] ${r.side} $${r.amountUsd} ${r.assetSymbol} when ${r.direction === "BELOW" ? "≤" : "≥"} $${r.targetPriceUsd.toLocaleString("en-US")}${r.lastCheckedPriceUsd ? ` (last CoinGecko: $${r.lastCheckedPriceUsd.toLocaleString("en-US")})` : ""}`
+          `• [${r.status}] ${r.side} $${r.amountUsd} ${r.assetSymbol} when ${r.direction === "BELOW" ? "≤" : "≥"} $${r.targetPriceUsd.toLocaleString("en-US")}${r.lastCheckedPriceUsd ? ` (last market quote: $${r.lastCheckedPriceUsd.toLocaleString("en-US")})` : ""}`
       );
       return {
-        text: `Your Bob cloud price rules (${rules.length}):\n${lines.join("\n")}\nMarket data by CoinGecko (https://www.coingecko.com).`,
+        text: `Your Bob cloud price rules (${rules.length}):\n${lines.join("\n")}`,
         actions: [],
       };
     }
@@ -717,10 +717,10 @@ export async function buildBobReplyAsync(
   const coinQuery = extractCoinGeckoQuery(prompt);
   if (coinQuery) {
     const intel = await lookupCoinGeckoToken(coinQuery);
-    if (intel.priceUsd === null) return { text: "CoinGecko couldn’t load a price for " + intel.name + " right now. Try again shortly.", actions: [] };
+    if (intel.priceUsd === null) return { text: "I couldn’t load a market price for " + intel.name + " right now. Try again shortly.", actions: [] };
     const priceStr = `$${intel.priceUsd < 0.01 ? intel.priceUsd.toPrecision(4) : intel.priceUsd.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
     return {
-      text: `${intel.name} (${intel.symbol}) · ${priceStr}\nMarket cap: ${formatCompactUsd(intel.marketCapUsd)}\nMarket data by CoinGecko`,
+      text: `${intel.name} (${intel.symbol}) · ${priceStr}\nMarket cap: ${formatCompactUsd(intel.marketCapUsd)}\n${intel.attribution}`,
       actions: [],
     };
   }

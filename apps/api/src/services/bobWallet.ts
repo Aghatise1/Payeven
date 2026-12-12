@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { BobChatReply, BobWalletDraft } from "@payfair/shared";
-import { lookupCoinGeckoToken } from "./coingeckoService.js";
+import { lookupCoinGeckoToken, type CoinGeckoTokenIntel } from "./coingeckoService.js";
 
 const signingKey = process.env.AUTH_EMAIL_CODE_SECRET?.trim() || randomBytes(32);
 const WRAPPED_ADDRESS = /\b(?:0x[a-z0-9]+|[1-9A-HJ-NP-Za-km-z]{32,44})\b/gi;
@@ -34,6 +34,17 @@ function review(vaultId: string, draft: BobWalletDraft): BobChatReply {
   };
 }
 
+function reviewBuy(vaultId: string, intel: CoinGeckoTokenIntel, priceUsd: number, amountUsd: number, contract = ""): BobChatReply {
+  const units = amountUsd / priceUsd;
+  const draft = review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network, contract, amountUsd, units });
+  const price = priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 });
+  return {
+    ...draft,
+    text: `$${amountUsd.toFixed(2)} is about ${units.toPrecision(6)} ${intel.symbol} at a market price of $${price} per ${intel.symbol}.
+${intel.attribution} · Estimate before fees. Simulated buy preview.`,
+  };
+}
+
 export async function bobWalletReply(vaultId: string, message: string, selection?: string): Promise<BobChatReply | null> {
   const reply = (text: string): BobChatReply => ({ text, actions: [] });
   if (selection) {
@@ -44,10 +55,10 @@ export async function bobWalletReply(vaultId: string, message: string, selection
     if (!(amountUsd >= 0.01 && amountUsd <= 10_000)) return reply("Enter an amount in USD between $0.01 and $10,000, such as 10.");
     const intel = await lookupCoinGeckoToken(pending.details.contract);
     if (!intel.priceUsd || (pending.details.coinId && intel.id !== pending.details.coinId)) {
-      return reply("CoinGecko couldn’t load the price" + (pending.details.coinName ? " for " + pending.details.coinName : "") + ". Try again shortly.");
+      return reply("I couldn’t load a market price" + (pending.details.coinName ? " for " + pending.details.coinName : "") + ". Try again shortly.");
     }
-    return review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network,
-      contract: /^[a-z0-9-]{2,24}$/i.test(pending.details.contract) ? "" : pending.details.contract, amountUsd, units: amountUsd / intel.priceUsd });
+    const contract = /^[a-z0-9-]{2,24}$/i.test(pending.details.contract) ? "" : pending.details.contract;
+    return reviewBuy(vaultId, intel, intel.priceUsd, amountUsd, contract);
   }
 
   const addresses = [...message.matchAll(WRAPPED_ADDRESS)].map(match => match[0]);
@@ -77,20 +88,19 @@ export async function bobWalletReply(vaultId: string, message: string, selection
     if (intent === "research") {
       const intel = await lookupCoinGeckoToken(asset.symbol);
       if (!intel.priceUsd) {
-        return reply("You’re asking about the timing for " + asset.name + ". CoinGecko pricing is unavailable right now, so I can’t assess the current trend.");
+        return reply("You’re asking about the timing for " + asset.name + ". Market pricing is unavailable right now, so I can’t assess the current trend.");
       }
       const price = intel.priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 });
       const change = intel.change24hPct;
-      const context = change === null ? "CoinGecko didn’t return a 24-hour change."
+      const context = change === null ? "24-hour change is unavailable."
         : "It’s " + (change > 0 ? "up " : change < 0 ? "down " : "unchanged at ") + Math.abs(change).toFixed(2) + "% over 24 hours.";
       return reply(asset.name + " is at USD $" + price + ". " + context +
-        "\nA one-day move alone is too short to judge an entry. Consider the longer-term trend, fees, and how much downside you can tolerate.\nMarket data by CoinGecko.");
+        "\nA one-day move alone is too short to judge an entry. Consider the longer-term trend, fees, and how much downside you can tolerate.\n" + intel.attribution + ".");
     }
     if (amountUsd !== null) {
       const intel = await lookupCoinGeckoToken(asset.symbol);
-      if (!intel.priceUsd) return reply("I understood that you want to buy " + asset.name + " for $" + amountUsd.toFixed(2) + ". CoinGecko pricing is unavailable, so I couldn’t prepare a quote. Try again shortly.");
-      return review(vaultId, { kind: "buy", coin: intel.name, symbol: intel.symbol, network: intel.network,
-        contract: "", amountUsd, units: amountUsd / intel.priceUsd });
+      if (!intel.priceUsd) return reply("I understood that you want to buy " + asset.name + " for $" + amountUsd.toFixed(2) + ". Market pricing is unavailable, so I couldn’t prepare a quote. Try again shortly.");
+      return reviewBuy(vaultId, intel, intel.priceUsd, amountUsd);
     }
     return {
       text: "Would you like to buy " + asset.name + " (" + asset.symbol + ")?",
@@ -111,7 +121,7 @@ export async function bobWalletReply(vaultId: string, message: string, selection
   }
   return {
     text: [intel.name + " (" + intel.symbol + ") · " + intel.network,
-      "USD $" + intel.priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 }) + " · Market data by CoinGecko",
+      "USD $" + intel.priceUsd.toLocaleString("en-US", { maximumSignificantDigits: 8 }) + " · " + intel.attribution,
       "Would you like to buy it?"].join("\n"),
     actions: [{ kind: "buy_coin", label: "Buy " + intel.symbol, contract,
       token: seal(vaultId, { type: "selection", contract, coinId: intel.id }) }],
@@ -135,7 +145,7 @@ function parseCoinIntent(message: string) {
     if (coins.length !== 1) continue;
     const [, name, symbol] = coins[0];
     const asset = { name, symbol };
-    const research = /\b(?:should|worth|good time|bad time|wise|opinion|advise|recommend|right time|when (?:can|to|would)|what (?:do you think|if|happens|is)|why|how (?:can|to|do|does)|pros and cons|thinking about|considering)\b/i.test(clause);
+    const research = /\b(?:should|worth (?:buying|selling|it)|good time|bad time|wise|opinion|advise|recommend|right time|when (?:can|to|would)|what (?:do you think|if|happens|is)|why|how (?:can|to|do|does)|pros and cons|thinking about|considering)\b/i.test(clause);
     if (research) return { asset, intent: "research", amountUsd: null } as const;
     if (/\b(?:when|once|if)\b.+\b(?:hits|reaches|drops|rises|falls|goes)\b/i.test(clause)) continue;
     if (/\b(?:don['’]t|do not|not|never|avoid|without|cancel|stop)\b/i.test(clause)) return { asset, intent: "declined", amountUsd: null } as const;
