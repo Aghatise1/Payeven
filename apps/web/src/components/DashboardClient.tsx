@@ -1,5 +1,7 @@
 "use client";
 
+import { useStartupDelay } from "@/lib/useStartupDelay";
+
 import { SolPaymentProvider } from "./SolPayment";
 
 import dynamic from "next/dynamic";
@@ -91,6 +93,7 @@ export function DashboardClient() {
   const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
   const [pinGate, setPinGate] = useState<"setup" | "unlock" | null>(null);
   const [loading, setLoading] = useState(true);
+  const slowStart = useStartupDelay(loading);
   const [vaultError, setVaultError] = useState("");
   const [walletCache, setWalletCache] = useState<{ vaultId: string; portfolio: MultiWalletPortfolio } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -636,7 +639,7 @@ export function DashboardClient() {
         <span role="status" className="sr-only">Loading your dashboard…</span>
         <div className="hidden w-60 shrink-0 border-r border-[var(--pe-border)] bg-[var(--pe-rail)] lg:block" />
         <div className="flex-1 p-6 sm:p-8">
-          <div className="h-7 w-44 rounded-lg bg-[var(--pe-border)]" />
+          {slowStart ? <p role="status" className="text-sm text-[var(--pe-muted)]">Connecting to PayEven… This can take up to a minute.</p> : <div className="h-7 w-44 rounded-lg bg-[var(--pe-border)]" />}
           <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[0, 1, 2, 3].map((i) => (
               <div

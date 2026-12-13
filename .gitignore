@@ -14,3 +14,4 @@ Thumbs.db
 
 # Generated from the landing scene during predev/prebuild
 /apps/web/public/bob-3d.js
+/apps/web/public/wake.js

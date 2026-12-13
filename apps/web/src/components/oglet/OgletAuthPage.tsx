@@ -1,5 +1,7 @@
 "use client";
 
+import { useStartupDelay } from "@/lib/useStartupDelay";
+
 import { startGoogleOAuth } from "../../lib/googleOAuth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -180,6 +182,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [shakeTick, setShakeTick] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const slowStart = useStartupDelay(submitting && mode === "login");
   const [verificationEmail, setVerificationEmail] = useState("");
   const [emailCode, setEmailCode] = useState("");
   const [doneName, setDoneName] = useState<string | null>(null);
@@ -822,6 +825,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
               </button>
             </div>
           )}
+          {slowStart && <p role="status">Connecting to PayEven… This can take up to a minute.</p>}
           {errorMsg && (
             <p role="alert" className={s.errorMsg}>
               {errorMsg}

@@ -208,6 +208,15 @@ const BOB_KINDS: Array<{ id: OgletAgentId; label: string }> = [
   { id: "wobble", label: "Cloud Bob" },
 ];
 
+// Local Wi-Fi previews lack secure-context randomUUID on some phones.
+function chatId(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  return Array.from(bytes, (b, i) => ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0")).join("");
+}
+
 export function AiChatWorkspace({
   snapshot,
   busy,
@@ -266,7 +275,7 @@ export function AiChatWorkspace({
   const currentId = useRef("");
   const loaded = useRef<ChatMessage[]>([]);
   function openThread(session?:ChatSession) {
-    currentId.current = session?.id || crypto.randomUUID();
+    currentId.current = session?.id || chatId();
     loaded.current = session?.messages ?? [];
     setMessages(loaded.current);
     try {sessionStorage.setItem(storageKey,currentId.current)} catch {}
@@ -305,12 +314,12 @@ export function AiChatWorkspace({
     }
     // Continue long conversations in a fresh history entry before the request limit.
     if (plain.length < messages.length) {
-      currentId.current = crypto.randomUUID();
+      currentId.current = chatId();
       setMessages(messages.slice(Math.max(0,loaded.current.length)));
       return;
     }
     loaded.current=messages;
-    const id=currentId.current ||= crypto.randomUUID();
+    const id=currentId.current ||= chatId();
     try{sessionStorage.setItem(storageKey,id)}catch{}
     const record=thread(id,messages);
     setSessions(old=>[record,...old.filter(t=>t.id!==id)].slice(0,30));
@@ -650,7 +659,7 @@ export function AiChatWorkspace({
       const result = await payfairApi.approveBobWallet(snapshot.vault.id, action.token);
       onWalletApproved(result.snapshot);
       const d=action.draft;
-      setMessages(old=>[...old,{id:crypto.randomUUID(),role:"agent",agentId:selectedAgent,
+      setMessages(old=>[...old,{id:chatId(),role:"agent",agentId:selectedAgent,
         text:d.kind==="buy"?"Purchase successful · "+Number(d.units.toPrecision(10))+" "+d.symbol+" credited to your simulated wallet.":"Simulated payment successful.",
         timestamp:new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}]);
       setWalletReviews(previous => ({ ...previous, [action.token]: { status: "saved" } }));

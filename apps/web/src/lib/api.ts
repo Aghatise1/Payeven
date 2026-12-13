@@ -27,13 +27,36 @@ function resolveApiBase(): string {
 const WAKE_TIMEOUT_MS = 75_000;
 const HEALTH_FRESH_MS = 2 * 60_000;
 let healthyUntil = 0;
+let checkedLanding = false;
+function acceptLandingWarmup(base: string) {
+  if (checkedLanding) return;
+  checkedLanding = true;
+  try {
+    const stamp = Number(sessionStorage.getItem("payeven:ready:" + base));
+    if (stamp > 0 && stamp <= Date.now()) healthyUntil = stamp + HEALTH_FRESH_MS;
+  } catch { /* Storage is optional. */ }
+}
+
+function pauseForNetwork(ms: number) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    window.addEventListener("online", finish, { once: true });
+  });
+}
 let pendingHealth: Promise<void> | undefined;
 
 async function awaitHostedApi(base: string): Promise<void> {
   if (typeof window === "undefined" || !new URL(process.env.NEXT_PUBLIC_API_URL || base, window.location.href).hostname.endsWith(".onrender.com")) return;
+  acceptLandingWarmup(base);
   if (Date.now() < healthyUntil) return;
   pendingHealth ??= (async () => {
     const deadline = Date.now() + WAKE_TIMEOUT_MS;
+    let backoff = 750;
     while (Date.now() < deadline) {
       try {
         const health = await fetch(`${base}/api/health`, {
@@ -47,8 +70,9 @@ async function awaitHostedApi(base: string): Promise<void> {
       } catch {
         // Render can respond with a startup page before the API is ready.
       }
-      const pause = Math.min(2_000, deadline - Date.now());
-      if (pause > 0) await new Promise<void>((resolve) => setTimeout(resolve, pause));
+      const pause = Math.min(backoff, deadline - Date.now());
+      if (pause > 0) await pauseForNetwork(pause);
+      backoff = Math.min(backoff * 2, 5000);
     }
     throw new Error("PayEven’s server is taking longer than expected to start. Please try again shortly.");
   })().finally(() => { pendingHealth = undefined; });
@@ -94,8 +118,9 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const base = resolveApiBase();
   init?.signal?.throwIfAborted();
   const read = !init?.method || init.method === "GET";
-  const request = () => fetch(base + path, {
+  const request = (signal = init?.signal) => fetch(base + path, {
     ...init,
+    signal,
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: "Bearer " + token } : {}),
@@ -107,20 +132,28 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const hosted = typeof window !== "undefined" && new URL(process.env.NEXT_PUBLIC_API_URL || base, window.location.href).hostname.endsWith(".onrender.com");
   let res: Response;
   if (hosted && read) {
-    const first = await request().catch(() => undefined);
+    // A cold host can leave the initial session read hanging.
+    const sessionRead = path.split("?")[0] === "/api/auth/me";
+    const first = await request(sessionRead && !init?.signal ? AbortSignal.timeout(12000) : init?.signal)
+      .catch(() => undefined);
     if (!first || [502,503,504].includes(first.status) || first.headers.get("content-type")?.includes("text/html")) {
       init?.signal?.throwIfAborted();
+      checkedLanding = true;
       healthyUntil = 0;
       await awaitHostedApi(base);
       init?.signal?.throwIfAborted();
-      res = await request();
+      if (token !== getSavedAuthToken()) throw new ApiRequestError("Session changed. Please reload.", 409);
+      res = await request(sessionRead && !init?.signal ? AbortSignal.timeout(15000) : init?.signal);
     } else res = first;
   } else {
-    if (hosted && pendingHealth) await pendingHealth;
+    // Reconnect before submitting credentials. Never replay a POST.
+    if (hosted && path === "/api/auth/login") await awaitHostedApi(base);
+    else if (hosted && pendingHealth) await pendingHealth;
+    if (token !== getSavedAuthToken()) throw new ApiRequestError("Session changed. Please reload.", 409);
     init?.signal?.throwIfAborted();
     res = await request();
   }
-  if (hosted && res.headers.get("content-type")?.includes("text/html")) {
+  if (hosted && ([502, 503, 504].includes(res.status) || res.headers.get("content-type")?.includes("text/html"))) {
     healthyUntil = 0;
     throw new ApiRequestError("PayEven is starting. Please try again shortly.", 503);
   }
