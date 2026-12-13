@@ -174,6 +174,8 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const emailInput = useRef<HTMLInputElement>(null);
+  const passwordInput = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -466,19 +468,22 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     e.preventDefault();
     moodRef.current.shy = 0;
 
+    // Read what the browser actually filled, even during hydration or autofill.
+    const submittedEmail = (emailInput.current?.value ?? email).trim();
+    const submittedPassword = passwordInput.current?.value ?? password;
     if (mode === "signup" && name.trim().length < 2) {
       triggerError("Enter your name first");
       return;
     }
-    if (!EMAIL_RE.test(email.trim())) {
+    if (!EMAIL_RE.test(submittedEmail)) {
       triggerError("Enter a valid email address");
       return;
     }
-    if (password.length < 6) {
+    if (submittedPassword.length < 6) {
       triggerError("Password must be at least 6 characters");
       return;
     }
-    if (mode === "signup" && confirmPassword !== password) {
+    if (mode === "signup" && confirmPassword !== submittedPassword) {
       triggerError("Passwords do not match");
       return;
     }
@@ -501,13 +506,13 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
         mode === "signup"
           ? await payfairApi.authSignup({
               name: name.trim(),
-              email: email.trim(),
-              password,
+              email: submittedEmail,
+              password: submittedPassword,
               code: verificationEmail === email.trim().toLowerCase() ? emailCode : undefined,
             })
           : await payfairApi.authLogin({
-              email: email.trim(),
-              password,
+              email: submittedEmail,
+              password: submittedPassword,
             });
 
       if (mode === "login") {
@@ -692,15 +697,16 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
               Email
             </label>
             <div
-              key={`email-${shakeTick}`}
+              key={mode === "login" ? "email" : `email-${shakeTick}`}
               className={`${s.inputBox} ${errorMsg && !emailValid ? s.shake : ""}`}
               data-state={errorMsg && !emailValid ? "error" : ""}
             >
               <input
                 id="auth-email"
+                ref={emailInput}
                 type="email"
                 autoComplete="email"
-                value={email}
+                value={mode === "login" ? undefined : email}
                 onFocus={(e) => focusInputTarget(e.currentTarget)}
                 onChange={(e) => {
                   setEmail(e.target.value);
@@ -723,21 +729,22 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
               Password
             </label>
             <div
-              key={`pw-${shakeTick}`}
+              key={mode === "login" ? "password" : `pw-${shakeTick}`}
               className={`${s.inputBox} ${errorMsg && emailValid ? s.shake : ""}`}
               data-state={errorMsg && emailValid ? "error" : ""}
             >
               <input
                 id="auth-password"
+                ref={passwordInput}
                 type={showPassword ? "text" : "password"}
                 autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                value={password}
+                value={mode === "login" ? undefined : password}
                 onFocus={(e) => { focusInputTarget(e.currentTarget, true); prepareDashboard(); }}
                 onBlur={() => {
                   moodRef.current.shy = 0;
                 }}
                 onChange={(e) => {
-                  setPassword(e.target.value);
+                  if (mode === "signup") setPassword(e.target.value);
                   setErrorMsg(null);
                   moodRef.current.worry = 0;
                 }}
