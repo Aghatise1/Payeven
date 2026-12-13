@@ -320,11 +320,22 @@ describe("PayFairService core treasury engine", () => {
     });
     const vault = `/vault/${user.user.vaultId}`;
     try {
+      const dashboard = "/auth/me?dashboard=1";
+      const beforeSetup = await (await request(dashboard)).json();
+      assert.equal(beforeSetup.pinAccess, "setup");
+      assert.equal(beforeSetup.snapshot, undefined);
+      assert.equal((await request(dashboard, undefined, "invalid")).status, 401);
       assert.equal((await request("/vault")).status, 423);
       assert.equal((await request(`${vault}/wallet`, {})).status, 423);
       assert.equal((await request("/auth/pin/setup", { pin: "5829" })).status, 200);
       assert.equal((await request("/auth/pin/setup", { pin: "9204" })).status, 409);
 
+      const unlocked = await request(dashboard);
+      assert.equal(unlocked.headers.get("cache-control"), "private, no-store");
+      const combined = await unlocked.json();
+      assert.equal(combined.pinAccess, "ready");
+      assert.equal(combined.snapshot.vault.id, user.user.vaultId);
+      assert.equal((await (await request("/auth/me")).json()).snapshot, undefined);
       const walletResponse = await request(`${vault}/wallet`, {});
       assert.equal(walletResponse.status, 200);
       const created = (await walletResponse.json()).vault;
@@ -346,6 +357,9 @@ describe("PayFairService core treasury engine", () => {
 
       await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
       assert.equal((await request("/vault")).status, 423);
+      const expired = await (await request(dashboard)).json();
+      assert.equal(expired.pinAccess, "unlock");
+      assert.equal(expired.snapshot, undefined);
       assert.equal((await request("/auth/pin/unlock", { pin: "9204" })).status, 403);
       assert.equal((await request("/auth/pin/unlock", { pin: "5829" })).status, 200);
       assert.equal((await request("/auth/pin/settings", { timeoutMinutes: 0 })).status, 200);

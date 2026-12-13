@@ -1,7 +1,7 @@
 "use client";
 
 import {describeRate,useNairaRate} from "../lib/useNairaRate";
-import { useSolPayment } from "./SolPayment";
+import { preparePayment, useSolPayment } from "./SolPayment";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -436,7 +436,7 @@ function NetworkWallet({
           <h2 className="mt-4 text-xl font-semibold tracking-tight">
             Create your Wallet
           </h2>
-          <button type="button" className="inline-flex min-h-11 cursor-pointer items-center text-sm underline" onClick={() => openPayment({})}>Send SOL with Phantom</button>
+          <button type="button" className="inline-flex min-h-11 cursor-pointer items-center text-sm underline" onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => openPayment({})}>Send SOL with Phantom</button>
           <div className="mt-4 flex items-center justify-center -space-x-2">
             {(["stellar", "ethereum", "base", "polygon", "solana", "ton", "sui"] as WalletChainId[]).map(
               (cid) => (
@@ -778,7 +778,7 @@ function NetworkWallet({
                   className="pe-press flex min-h-14 cursor-pointer items-center justify-between rounded-xl border border-[var(--pe-border-strong)] px-4 text-sm font-semibold">
                   PayEven Wallet <span className="text-xs text-[var(--pe-muted)]">{activeSendChain.name} →</span>
                 </button>
-                <button type="button" onClick={() => { setModal("none"); openPayment({}); }}
+                <button type="button" onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => { setModal("none"); openPayment({}); }}
                   className="pe-press flex min-h-14 cursor-pointer items-center justify-between rounded-xl border border-[var(--pe-border-strong)] px-4 text-sm font-semibold">
                   Phantom <span className="text-xs text-[var(--pe-muted)]">Solana Devnet →</span>
                 </button>

@@ -31,12 +31,17 @@ export interface AuthRepository {
 const LINKED_PASSWORD_SALT_PREFIX = "linked:";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 
-function hashPassword(password: string, salt: string): string {
-  return crypto.scryptSync(password, salt, 64).toString("hex");
+function hashPassword(password: string, salt: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (error, key) => {
+      if (error) reject(error);
+      else resolve(key.toString("hex"));
+    });
+  });
 }
 
-function verifyPassword(password: string, salt: string, storedHex: string): boolean {
-  const derived = Buffer.from(hashPassword(password, salt), "hex");
+async function verifyPassword(password: string, salt: string, storedHex: string): Promise<boolean> {
+  const derived = Buffer.from(await hashPassword(password, salt), "hex");
   const expected = Buffer.from(storedHex, "hex");
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
@@ -78,7 +83,7 @@ export class LocalAuthService implements AuthRepository {
       const current = await this.db.db.prepare("SELECT supabase_user_id FROM users WHERE id = ?").get(user.id) as { supabase_user_id: string | null } | undefined;
       if (!current) throw new Error("Invalid or expired code.");
       const salt = (current.supabase_user_id ? LINKED_PASSWORD_SALT_PREFIX : "") + crypto.randomBytes(16).toString("hex");
-      await this.db.db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?").run(hashPassword(password, salt), salt, user.id);
+      await this.db.db.prepare("UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?").run(await hashPassword(password, salt), salt, user.id);
       await this.db.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(user.id);
     });
     await this.sendAccountAlert(user.id, "Password changed", "Your PayEven password was reset and existing sessions were signed out.");
@@ -123,7 +128,7 @@ export class LocalAuthService implements AuthRepository {
         : await this.payfair.createEmptyVault(name);
     const userId = this.db.generateId("usr");
     const salt = crypto.randomBytes(16).toString("hex");
-    const passwordHash = hashPassword(input.password, salt);
+    const passwordHash = await hashPassword(input.password, salt);
     const now = new Date().toISOString();
 
     await this.db.db
@@ -173,7 +178,7 @@ export class LocalAuthService implements AuthRepository {
       throw new Error("No account found for that email. Create an account first.");
     }
 
-    if (!verifyPassword(input.password, row.password_salt, row.password_hash)) {
+    if (!await verifyPassword(input.password, row.password_salt, row.password_hash)) {
       throw new Error("Incorrect password. Please try again.");
     }
 
@@ -260,7 +265,7 @@ export class LocalAuthService implements AuthRepository {
       throw new Error("PIN must be exactly 4 digits.");
     }
     const salt = crypto.randomBytes(16).toString("hex");
-    const hash = hashPassword(pin, salt);
+    const hash = await hashPassword(pin, salt);
     if (typeof timeoutMinutes === "number") {
       await this.db.db
         .prepare("UPDATE users SET pin_hash = ?, pin_salt = ?, pin_timeout_minutes = ? WHERE id = ? AND pin_hash IS NULL")
@@ -281,7 +286,7 @@ export class LocalAuthService implements AuthRepository {
         .get(userId) as { pin_hash: string | null; pin_salt: string | null; pin_failures: number; pin_blocked_until: number } | undefined;
       const now = Date.now();
       if (!row?.pin_hash || !row.pin_salt || row.pin_blocked_until > now) return { valid: false, failures: 0 };
-      const valid = verifyPassword(pin, row.pin_salt, row.pin_hash);
+      const valid = await verifyPassword(pin, row.pin_salt, row.pin_hash);
       const failures = valid ? 0 : (row.pin_blocked_until ? 0 : row.pin_failures) + 1;
       await this.db.db.prepare("UPDATE users SET pin_failures = ?, pin_blocked_until = ? WHERE id = ?")
         .run(failures, failures >= 5 ? now + 5 * 60_000 : 0, userId);
@@ -342,7 +347,7 @@ export class LocalAuthService implements AuthRepository {
         email: string; supabase_user_id: string | null; password_hash: string; password_salt: string;
       } | undefined;
       if (!local || local.email !== email) throw new Error("Choose the Google account that matches your PayEven email.");
-      if (!verifyPassword(password, local.password_salt, local.password_hash)) throw new Error("Incorrect PayEven password. Start the link again from Settings.");
+      if (!await verifyPassword(password, local.password_salt, local.password_hash)) throw new Error("Incorrect PayEven password. Start the link again from Settings.");
       if (local.supabase_user_id === supaUser.id) return;
       if (local.supabase_user_id || await this.db.db.prepare("SELECT id FROM users WHERE supabase_user_id = ?").get(supaUser.id)) {
         throw new Error("This Google sign-in is already linked. Contact PayEven support if you need help.");
@@ -350,7 +355,7 @@ export class LocalAuthService implements AuthRepository {
       const salt = LINKED_PASSWORD_SALT_PREFIX + crypto.randomBytes(16).toString("hex");
       await this.db.db.prepare(
         "UPDATE users SET supabase_user_id = ?, email_verified_at = COALESCE(email_verified_at, ?), password_salt = ?, password_hash = ? WHERE id = ?"
-      ).run(supaUser.id, new Date().toISOString(), salt, hashPassword(password, salt), user.id);
+      ).run(supaUser.id, new Date().toISOString(), salt, await hashPassword(password, salt), user.id);
     });
     await this.sendAccountAlert(user.id, "Google linked to PayEven", "A Google sign-in method was added to your PayEven account.");
   }
@@ -402,7 +407,7 @@ export class LocalAuthService implements AuthRepository {
     const userId = this.db.generateId("usr");
     const salt = crypto.randomBytes(16).toString("hex");
     const randomPw = crypto.randomBytes(24).toString("hex");
-    const passwordHash = hashPassword(randomPw, salt);
+    const passwordHash = await hashPassword(randomPw, salt);
     const now = new Date().toISOString();
 
     await this.db.db

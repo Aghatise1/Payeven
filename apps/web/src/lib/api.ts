@@ -55,6 +55,8 @@ async function awaitHostedApi(base: string): Promise<void> {
   await pendingHealth;
 }
 
+// A new password/Google session must always go through the PIN gate.
+let pendingPin: { token: string; user: AuthUser } | undefined;
 const TOKEN_KEY = "payeven_session_token";
 
 export function getSavedAuthToken(): string | null {
@@ -67,6 +69,7 @@ export function getSavedAuthToken(): string | null {
 }
 
 export function saveAuthToken(token: string | null): void {
+  pendingPin = undefined;
   if (typeof window === "undefined") return;
   try {
     if (token) window.localStorage.setItem(TOKEN_KEY, token);
@@ -90,21 +93,41 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getSavedAuthToken();
   const base = resolveApiBase();
   init?.signal?.throwIfAborted();
-  await awaitHostedApi(base);
-  init?.signal?.throwIfAborted();
-  const res = await fetch(`${base}${path}`, {
+  const read = !init?.method || init.method === "GET";
+  const request = () => fetch(base + path, {
     ...init,
     headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers || {}),
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+      ...init?.headers,
     },
     cache: "no-store",
   });
-
+  // Healthy servers answer directly. Only retry safe reads after a host wake-up.
+  const hosted = typeof window !== "undefined" && new URL(process.env.NEXT_PUBLIC_API_URL || base, window.location.href).hostname.endsWith(".onrender.com");
+  let res: Response;
+  if (hosted && read) {
+    const first = await request().catch(() => undefined);
+    if (!first || [502,503,504].includes(first.status) || first.headers.get("content-type")?.includes("text/html")) {
+      init?.signal?.throwIfAborted();
+      healthyUntil = 0;
+      await awaitHostedApi(base);
+      init?.signal?.throwIfAborted();
+      res = await request();
+    } else res = first;
+  } else {
+    if (hosted && pendingHealth) await pendingHealth;
+    init?.signal?.throwIfAborted();
+    res = await request();
+  }
+  if (hosted && res.headers.get("content-type")?.includes("text/html")) {
+    healthyUntil = 0;
+    throw new ApiRequestError("PayEven is starting. Please try again shortly.", 503);
+  }
+  if (hosted && res.ok) healthyUntil = Date.now() + HEALTH_FRESH_MS;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && path.endsWith("/auth/me") && token && token === getSavedAuthToken()) saveAuthToken(null);
+    if (res.status === 401 && path.split("?")[0].endsWith("/auth/me") && token && token === getSavedAuthToken()) saveAuthToken(null);
     if (res.status === 423 && typeof window !== 'undefined') window.dispatchEvent(new Event('payeven-pin-lock'));
     const message =
       typeof data?.error === "string"
@@ -116,6 +139,8 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export type NairaRate = { rate:number; date:string; source:string; cached:boolean };
+// Share only concurrent reads for the same signed-in session. Never persist balances.
+const walletReads = new Map<string, Promise<MultiWalletPortfolio>>();
 export const payfairApi = {
   nairaRate() { return apiFetch<NairaRate>("/api/market/usd-ngn"); },
   get baseUrl() { return resolveApiBase(); },
@@ -173,6 +198,7 @@ export const payfairApi = {
       body: JSON.stringify(payload),
     });
     saveAuthToken(res.token);
+    pendingPin = { token: res.token, user: res.user };
     if (typeof window !== "undefined") {
       window.localStorage.setItem("payeven_vault_id", res.user.vaultId);
     }
@@ -185,10 +211,20 @@ export const payfairApi = {
       body: JSON.stringify(payload),
     });
     saveAuthToken(res.token);
+    pendingPin = { token: res.token, user: res.user };
     if (typeof window !== "undefined") {
       window.localStorage.setItem("payeven_vault_id", res.user.vaultId);
     }
     return res;
+  },
+
+  async dashboard(): Promise<{user: AuthUser; pinAccess: "setup" | "unlock" | "ready"; snapshot?: DashboardSnapshot}> {
+    const fresh = pendingPin;
+    pendingPin = undefined;
+    if (fresh && fresh.token === getSavedAuthToken()) {
+      return {user: fresh.user, pinAccess: fresh.user.hasPin ? "unlock" : "setup"};
+    }
+    return apiFetch("/api/auth/me?dashboard=1");
   },
 
   authMe(active = false) {
@@ -206,6 +242,7 @@ export const payfairApi = {
       method: "POST", body: JSON.stringify({ code, verifier }),
     });
     saveAuthToken(session.token);
+    pendingPin = { token: session.token, user: session.user };
     return session;
   },
 
@@ -476,7 +513,13 @@ export const payfairApi = {
   },
 
   getMultiWallet(vaultId: string) {
-    return apiFetch<MultiWalletPortfolio>(`/api/vault/${vaultId}/wallets`);
+    const key = JSON.stringify([vaultId, getSavedAuthToken()]);
+    const current = walletReads.get(key);
+    if (current) return current;
+    const request = apiFetch<MultiWalletPortfolio>("/api/vault/" + vaultId + "/wallets")
+      .finally(() => walletReads.delete(key));
+    walletReads.set(key, request);
+    return request;
   },
 
   createMultiWallet(vaultId: string) {

@@ -50,10 +50,7 @@ import {
 import { ApiRequestError, getSavedAuthToken, payfairApi } from "@/lib/api";
 import { connectFreighterExtension } from "@/lib/freighter";
 import { CancellationMemoModal } from "./CancellationMemoModal";
-import {
-  CardFlowerDeck,
-  type CardStylePreference,
-} from "./CardFlowerDeck";
+import type { CardStylePreference } from "./CardFlowerDeck";
 import { ConfirmModal } from "./ConfirmModal";
 import { CreateCardModal } from "./CreateCardModal";
 import { PinGate } from "./PinGate";
@@ -68,6 +65,7 @@ import { TurboAgreementModal } from "./TurboAgreementModal";
 import { WelcomeTutorialModal } from "./WelcomeTutorialModal";
 
 const renderTabLoading = () => <p className="py-8 text-sm text-[var(--pe-muted)]" role="status">Loading…</p>;
+const CardFlowerDeck = dynamic(() => import("./CardFlowerDeck").then(m => m.CardFlowerDeck), { loading: renderTabLoading });
 const AgentsStudio = dynamic(() => import("./AgentsStudio").then(module => module.AgentsStudio), { loading: renderTabLoading });
 const AiChatWorkspace = dynamic(() => import("./AiChatWorkspace").then(module => module.AiChatWorkspace), { loading: renderTabLoading });
 const AlertsInbox = dynamic(() => import("./AlertsInbox").then(module => module.AlertsInbox), { loading: renderTabLoading });
@@ -98,6 +96,20 @@ export function DashboardClient() {
   const [busy, setBusy] = useState(false);
   const requestedTab = useSearchParams().get("tab");
   const activeTab = isWorkspaceTab(requestedTab) ? requestedTab : "dashboard";
+  // Start the requested chunk while authentication or the outgoing transition runs.
+  useEffect(() => {
+    const loaders = {
+      cards: () => import("./CardFlowerDeck"),
+      chat: () => import("./AiChatWorkspace"),
+      wallet: () => import("./WalletHub"),
+      alerts: () => import("./AlertsInbox"),
+      agents: () => import("./AgentsStudio"),
+      bills: () => import("./TaskStudio"),
+      settings: () => import("./ProfileSettingsPanel"),
+      yield: () => import("./BudgetPrioritiesPanel"),
+    };
+    if (activeTab !== "dashboard" && getSavedAuthToken()) void loaders[activeTab]().catch(() => {});
+  }, [activeTab]);
   const setActiveTab = useCallback((tab: TabId) => {
     const url = new URL(window.location.href);
     if (tab === activeTab) return;
@@ -216,7 +228,7 @@ export function DashboardClient() {
         router.replace("/login");
         return;
       }
-      const { user, pinAccess } = await payfairApi.authMe();
+      const { user, pinAccess, snapshot: initial } = await payfairApi.dashboard();
       setAuthUser(user);
       if (pinAccess !== "ready") {
         setSnapshot(null);
@@ -224,7 +236,7 @@ export function DashboardClient() {
         return;
       }
       setPinGate(null);
-      const data = await payfairApi.getVault(user.vaultId);
+      const data = initial ?? await payfairApi.getVault(user.vaultId);
       setSnapshot(data);
     } catch (error) {
       if (error instanceof ApiRequestError && error.status === 401) router.replace("/login");
@@ -262,6 +274,15 @@ export function DashboardClient() {
     return () => window.clearTimeout(timer);
   }, [readyVaultId]);
 
+  useEffect(() => {
+    if (!readyVaultId || activeTab !== "wallet" || walletCache?.vaultId === readyVaultId || snapshot?.simulatedAssets?.length) return;
+    let current = true;
+    void payfairApi.getMultiWallet(readyVaultId).then(portfolio => {
+      if (current) cacheWallet(portfolio);
+    }).catch(() => {}); // WalletHub owns visible errors and retries.
+    return () => { current = false; };
+  }, [activeTab, readyVaultId, walletCache?.vaultId, snapshot?.simulatedAssets?.length, cacheWallet]);
+
   async function handleLogout() {
     await payfairApi.authLogout();
     router.replace("/login");
@@ -275,7 +296,10 @@ export function DashboardClient() {
     if (!snapshot || pinGate || !authUser?.pinTimeoutMinutes) return;
     let active = false;
     const markActivity = () => { active = true; };
+    let checking = false;
     async function check() {
+      if (checking || document.hidden) return;
+      checking = true;
       const recentActivity = active && document.visibilityState === "visible";
       active = false;
       try {
@@ -283,6 +307,8 @@ export function DashboardClient() {
         if (pinAccess !== "ready") setPinGate(pinAccess);
       } catch {
         // The next API request also checks session validity.
+      } finally {
+        checking = false;
       }
     }
     const interval = window.setInterval(() => void check(), 10_000);

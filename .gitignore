@@ -11,3 +11,6 @@ build/
 contracts/payfair-vault/target/
 .DS_Store
 Thumbs.db
+
+# Generated from the landing scene during predev/prebuild
+/apps/web/public/bob-3d.js

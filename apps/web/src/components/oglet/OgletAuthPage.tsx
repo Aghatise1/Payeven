@@ -206,8 +206,10 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   }, [emailValid, errorMsg, doneName]);
 
   useEffect(() => {
-    prepareHostedApi();
-    if (!getSavedAuthToken()) return;
+    if (!getSavedAuthToken()) {
+      prepareHostedApi();
+      return;
+    }
     let active = true;
     payfairApi
       .authMe()
@@ -222,7 +224,16 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     };
   }, [router]);
 
-  // 60fps full-viewport spring-physics loop tracking real mouse & form focus
+  // Fetch only the dashboard code while the user types. Account data still waits for the PIN.
+  const dashboardRequested = useRef(false);
+  function prepareDashboard() {
+    if (mode !== "login" || dashboardRequested.current) return;
+    dashboardRequested.current = true;
+    router.prefetch("/dashboard");
+    void import("../DashboardClient").catch(() => { dashboardRequested.current = false; });
+  }
+
+  // Batch layout reads before SVG writes and skip invisible characters.
   useEffect(() => {
     const layer = botsLayerRef.current;
     if (!layer) return;
@@ -289,7 +300,12 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+    const mobile = window.matchMedia("(pointer: coarse)");
     const tick = (now: number) => {
+      if (!reduced && lastTime !== null && mobile.matches && now - lastTime * 1000 < 30) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
       const T = now / 1000;
       const dt = lastTime === null ? 1 / 60 : Math.min(0.05, T - lastTime);
       lastTime = T;
@@ -311,7 +327,10 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
       lastErrorKick = M.errorKick;
       lastHopKick = M.hopKick;
 
+      const bounds = rigs.map(c => c.svg.getBoundingClientRect());
       rigs.forEach((c, ci) => {
+        const rect = bounds[ci];
+        if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > window.innerHeight) return;
         const m = c.m;
         if (didError) {
           c.shake.v += (ci % 2 ? -1 : 1) * 260;
@@ -326,7 +345,6 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
         step(c.shake, 0, dt);
         step(c.sq, 0, dt);
 
-        const rect = c.svg.getBoundingClientRect();
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
         const dx = look[0] - cx;
@@ -465,7 +483,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     setErrorMsg(null);
     moodRef.current.worry = 0;
     setSubmitting(true);
-    if (mode === "login") router.prefetch("/dashboard");
+    prepareDashboard();
 
     try {
       if (mode === "signup" && verificationEmail !== email.trim().toLowerCase()) {
@@ -711,7 +729,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                 type={showPassword ? "text" : "password"}
                 autoComplete={mode === "signup" ? "new-password" : "current-password"}
                 value={password}
-                onFocus={(e) => focusInputTarget(e.currentTarget, true)}
+                onFocus={(e) => { focusInputTarget(e.currentTarget, true); prepareDashboard(); }}
                 onBlur={() => {
                   moodRef.current.shy = 0;
                 }}

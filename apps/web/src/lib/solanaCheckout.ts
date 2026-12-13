@@ -35,9 +35,7 @@ export function createQuote(usdText: string, recipientText: string, rate: number
   return { usd, rate, lamports, recipient: recipient.toBase58(), expiresAt };
 }
 
-export function formatSol(lamports: number): string {
-  return (lamports / LAMPORTS_PER_SOL).toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
-}
+export { formatSol } from "./formatSol";
 
 export function makeTransfer(quote: CheckoutQuote, sender: PublicKey, blockhash: string): Transaction {
   if (Date.now() >= quote.expiresAt) throw new Error("This quote has expired. Get a fresh quote.");

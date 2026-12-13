@@ -1,6 +1,6 @@
 "use client";
 
-import { useSolPayment } from "./SolPayment";
+import { preparePayment, useSolPayment } from "./SolPayment";
 
 import { useMemo, useState } from "react";
 import {
@@ -287,7 +287,7 @@ export function TaskStudio({
                       <div className="flex flex-wrap items-center gap-2">
                         {task.recipients.length === 1 && (
                           <button type="button" disabled={busy}
-                            onClick={() => openPayment({ bill: { title: task.title, ngn: task.totalAmountNgn } })}
+                            onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => openPayment({ bill: { title: task.title, ngn: task.totalAmountNgn } })}
                             className="pe-press min-h-10 cursor-pointer rounded-xl border border-[var(--pe-border-strong)] px-3 text-xs font-semibold">
                             Pay with SOL
                           </button>

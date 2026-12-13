@@ -91,6 +91,7 @@ export async function createApp(dbPath = DB_PATH) {
         cb(null, isAllowedOrigin(origin));
       },
       credentials: true,
+      maxAge: 600, // Cache preflight permission only, never private responses.
     })
   );
 

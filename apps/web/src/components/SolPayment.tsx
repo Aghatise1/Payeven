@@ -7,7 +7,11 @@ import styles from "../app/solana-checkout/checkout.module.css";
 export type Payment = { usd?: string; bill?: { title: string; ngn: number } };
 const PaymentContext = createContext<(payment: Payment) => void>(() => {});
 export const useSolPayment = () => useContext(PaymentContext);
-const Checkout = dynamic(() => import("../app/solana-checkout/Checkout"), {
+const loadCheckout = () => import("../app/solana-checkout/Checkout");
+export function preparePayment() {
+  void loadCheckout().catch(() => {});
+}
+const Checkout = dynamic(loadCheckout, {
   ssr: false, loading: () => <p role="status">Opening payment…</p>,
 });
 

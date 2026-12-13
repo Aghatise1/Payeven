@@ -205,7 +205,13 @@ export function createPayFairRouter(
         res.status(401).json({ error: "Not signed in" });
         return;
       }
-      res.json({ user, pinAccess: await auth.pinAccess(token, user, req.query.active === '1') });
+      const dashboard = req.query.dashboard === "1";
+      const pinAccess = await auth.pinAccess(token, user, dashboard || req.query.active === "1");
+      res.set("Cache-Control", "private, no-store");
+      const snapshot = dashboard && pinAccess === "ready"
+        ? await service.getDashboardSnapshot(user.vaultId)
+        : undefined;
+      res.json({ user, pinAccess, snapshot });
     }));
 
     router.post("/auth/logout", asyncHandler(async (req, res) => {

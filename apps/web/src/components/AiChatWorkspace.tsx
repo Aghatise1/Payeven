@@ -1,6 +1,6 @@
 "use client";
 
-import { useSolPayment } from "./SolPayment";
+import { preparePayment, useSolPayment } from "./SolPayment";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -596,6 +596,7 @@ export function AiChatWorkspace({
     const bill = /\b(?:pay|send|checkout)\b/i.test(text) && /\bsol(?:ana)?\b/i.test(text);
     const conversion = /\b(?:convert|swap|exchange|bridge)\b/i.test(text) && /\b(?:btc|bitcoin|sol|solana|usdt|usdc)\b/i.test(text);
     if (conversion || bill) {
+      if (bill && !conversion) preparePayment();
       setWalletSelection(undefined);
       const usd = text.match(/(?:\$|\bUSD\s*)(\d+(?:\.\d{1,2})?)(?!\d|[.,]\d)/i)?.[1];
       setMessages(prev => [...prev, {
@@ -991,7 +992,7 @@ export function AiChatWorkspace({
                             part === "Market data by CoinGecko" ? <a key={i} className="underline underline-offset-2" href="https://www.coingecko.com/" target="_blank" rel="noreferrer">Price data by CoinGecko</a> : part
                           ) : msg.text}</p>
 
-                          {msg.checkoutUsd !== undefined && <button type="button" className="mt-2 inline-flex min-h-11 cursor-pointer items-center underline" onClick={() => openPayment({ usd: msg.checkoutUsd })}>Review SOL payment →</button>}
+                          {msg.checkoutUsd !== undefined && <button type="button" className="mt-2 inline-flex min-h-11 cursor-pointer items-center underline" onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => openPayment({ usd: msg.checkoutUsd })}>Review SOL payment →</button>}
                           {msg.actions && msg.actions.length > 0 && (
                             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--pe-border)] pt-2.5">
                               {msg.actions.map((act) => act.kind === "review_wallet" ? (

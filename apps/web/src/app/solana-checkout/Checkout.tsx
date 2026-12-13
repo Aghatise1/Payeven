@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Connection, type PublicKey, type Transaction } from "@solana/web3.js";
+import type { PublicKey, Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { assertQuotedTransfer, createQuote, DEVNET_RPC, formatSol, makeTransfer, MAX_NETWORK_FEE, verifyTransfer, type CheckoutQuote } from "@/lib/solanaCheckout";
+import type { CheckoutQuote, verifyTransfer } from "@/lib/solanaCheckout";
+import { formatSol } from "@/lib/formatSol";
 import type { Payment } from "@/components/SolPayment";
 import styles from "./checkout.module.css";
 
@@ -14,7 +15,7 @@ type Wallet = {
 type PendingTransfer = { signature: string; sender: string; lastValidBlockHeight: number };
 type Receipt = NonNullable<Awaited<ReturnType<typeof verifyTransfer>>>;
 
-const rpc = new Connection(DEVNET_RPC, { commitment: "confirmed", disableRetryOnRateLimit: true });
+const loadClient = () => import("@/lib/solanaClient");
 
 const explorer = (signature: string) => "https://explorer.solana.com/tx/" + signature + "?cluster=devnet";
 
@@ -44,6 +45,7 @@ export default function Checkout({ initial, storageKey, onDone }: {
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
+    void loadClient().catch(() => {});
     return () => { active.current = false; };
   }, []);
 
@@ -96,11 +98,13 @@ export default function Checkout({ initial, storageKey, onDone }: {
       if (!response.ok) throw new Error("CoinGecko pricing is unavailable. A live quote is required to continue.");
       const market = await response.json() as { priceUsd: number; fetchedAt: string };
       setExpired(false);
+      const { createQuote } = await loadClient();
       setQuote(createQuote(amount, recipient, market.priceUsd, market.fetchedAt));
     });
   }
 
   async function checkTransfer(transfer: PendingTransfer, currentQuote: CheckoutQuote) {
+    const { rpc, verifyTransfer } = await loadClient();
     const status = await rpc.getSignatureStatus(transfer.signature, { searchTransactionHistory: true });
     if (status.value?.err) {
       clearTransfer();
@@ -123,6 +127,7 @@ export default function Checkout({ initial, storageKey, onDone }: {
       const wallet = (window as Window & { phantom?: { solana?: Wallet } }).phantom?.solana;
       if (!wallet) throw new Error("Open this checkout in a browser with Phantom and enable Solana Devnet.");
       const { publicKey } = await wallet.connect();
+      const { rpc, makeTransfer, assertQuotedTransfer, MAX_NETWORK_FEE } = await loadClient();
       const block = await rpc.getLatestBlockhash("confirmed");
       const transaction = makeTransfer(currentQuote, publicKey, block.blockhash);
       setBusy("Review and sign the Devnet transfer in Phantom…");
