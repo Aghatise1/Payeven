@@ -5,7 +5,7 @@ import { useStartupDelay } from "@/lib/useStartupDelay";
 import { startGoogleOAuth } from "../../lib/googleOAuth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { getSavedAuthToken, payfairApi, prepareHostedApi } from "@/lib/api";
 import s from "./OgletAuthPage.module.css";
@@ -168,6 +168,69 @@ const lineStyle = {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const Characters = memo(function Characters({ layerRef }: { layerRef: React.RefObject<HTMLDivElement | null> }) {
+  return (
+    <>
+      {/* Subtle twinkling sparkles */}
+      <div className={s.sparkleLayer} aria-hidden="true">
+        {SPARKLES.map((sp, i) => (
+          <svg
+            key={i}
+            width={sp.r * 2 + 4}
+            height={sp.r * 2 + 4}
+            viewBox={`${-sp.r - 2} ${-sp.r - 2} ${sp.r * 2 + 4} ${sp.r * 2 + 4}`}
+            style={{ position: "absolute", left: sp.left, top: sp.top, opacity: 0.35 }}
+          >
+            <path d={starPath(sp.r)} stroke={INK} strokeWidth={1.6} strokeLinecap="round" />
+          </svg>
+        ))}
+      </div>
+
+      {/* 5 Oglet Bots scattered organically across the full viewport */}
+      <div ref={layerRef} className={s.botLayer} aria-hidden="true">
+        {BOTS.map((m) => (
+          <svg
+            key={m.id}
+            data-bot={m.id}
+            viewBox={m.viewBox}
+            className={`${s.bot} ${m.className}`}
+          >
+            <g data-part="body">
+              <path d={m.body} fill={m.color} />
+              <g data-part="face">
+                {m.eyes.map(([x, y, r], k) => {
+                  const clip = `oglet-full-eye-${m.id}-${k}`;
+                  return (
+                    <g key={k} data-part="eye" transform={`translate(${x} ${y})`}>
+                      <clipPath id={clip}>
+                        <circle data-part="clip" r={r} />
+                      </clipPath>
+                      <g className={s.blink}>
+                      <circle data-part="white" r={r} fill={EYE_WHITE} />
+                      <g clipPath={`url(#${clip})`}>
+                        <circle data-part="pupil" r={r * 0.52} fill={INK} />
+                        <rect data-part="lid" x={-r - 2} y={-r - 2} width={2 * r + 4} height={0} fill={m.color} />
+                      </g>
+                      </g>
+                      <path data-part="happy" d={happyPath(r)} {...lineStyle} strokeWidth={2.6} opacity={0} />
+                      <path data-part="brow" d={browPath(r)} {...lineStyle} strokeWidth={2.2} opacity={0} />
+                    </g>
+                  );
+                })}
+                <path data-part="mouth" {...lineStyle} strokeWidth={2.2} />
+                <path data-part="sweat" d={SWEAT_PATH} {...lineStyle} strokeWidth={1.8} opacity={0} />
+                <path data-part="blush" d={blushPath(m)} {...lineStyle} strokeWidth={1.5} opacity={0} />
+                <path data-part="heart" d={HEART_PATH} {...lineStyle} strokeWidth={1.8} opacity={0} />
+                <ellipse data-part="tongue" rx={m.mouth[2] * 0.45} ry={m.mouth[2] * 0.22} fill={TONGUE} opacity={0} />
+              </g>
+            </g>
+          </svg>
+        ))}
+      </div>
+    </>
+  );
+});
+
 export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   const router = useRouter();
   const botsLayerRef = useRef<HTMLDivElement>(null);
@@ -192,6 +255,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [passkeyNote, setPasskeyNote] = useState<string | null>(null);
 
+  const reactToInput = useRef(() => {});
   const moodRef = useRef({
     lookX: 640,
     lookY: 400,
@@ -208,6 +272,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   useEffect(() => {
     moodRef.current.relief = emailValid && !errorMsg && !doneName ? 1 : 0;
     if (emailValid) moodRef.current.worry = 0;
+    reactToInput.current();
   }, [emailValid, errorMsg, doneName]);
 
   useEffect(() => {
@@ -249,6 +314,9 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     const one = <E extends Element>(part: string, scope: ParentNode) =>
       scope.querySelector<E>(`[data-part="${part}"]`)!;
 
+    function attr(el: Element, name: string, value: string) {
+      if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+    }
     const rigs = BOTS.map((m) => {
       const svg = layer.querySelector<SVGSVGElement>(`[data-bot="${m.id}"]`)!;
       const bodyG = one<SVGGElement>("body", svg);
@@ -297,15 +365,30 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     let lastTime: number | null = null;
     let raf = 0;
 
+    let activeUntil = 0;
+    let bounds: DOMRect[] | undefined;
+    const react = () => {
+      if (reduced) return;
+      activeUntil = performance.now() + 1050;
+      if (!raf) {
+        lastTime = null;
+        raf = requestAnimationFrame(tick);
+      }
+    };
+    const resize = () => {
+      bounds = undefined;
+      react();
+    };
     const onPointerMove = (e: PointerEvent) => {
       moodRef.current.lookX = e.clientX;
       moodRef.current.lookY = e.clientY;
+      react();
     };
     window.addEventListener("pointermove", onPointerMove, { passive: true });
 
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    const mobile = window.matchMedia("(pointer: coarse)");
+    const mobile = window.matchMedia("(pointer: coarse), (max-width: 899px)");
     const tick = (now: number) => {
       if (!reduced && lastTime !== null && mobile.matches && now - lastTime * 1000 < 30) {
         raf = requestAnimationFrame(tick);
@@ -332,9 +415,9 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
       lastErrorKick = M.errorKick;
       lastHopKick = M.hopKick;
 
-      const bounds = rigs.map(c => c.svg.getBoundingClientRect());
+      const rects = bounds ??= rigs.map(c => c.svg.getBoundingClientRect());
       rigs.forEach((c, ci) => {
-        const rect = bounds[ci];
+        const rect = rects[ci];
         if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > window.innerHeight) return;
         const m = c.m;
         if (didError) {
@@ -358,12 +441,12 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
         step(c.lean, clamp(dx / 380, -1, 1) * 6, dt);
 
         const stretch = clamp(-c.hop.v / 1800, -0.12, 0.14) + c.sq.x * 0.012;
-        const sx = (1 - stretch * 0.6) * (1 + Math.sin(T * 2 + ci) * 0.012);
-        const sy = (1 + stretch) * (1 - er * 0.04) * (1 + Math.sin(T * 2 + ci + 1) * 0.012);
+        const sx = (1 - stretch * 0.6);
+        const sy = (1 + stretch) * (1 - er * 0.04);
 
-        c.bodyG.setAttribute(
+        attr(c.bodyG,
           "transform",
-          `translate(0 ${(c.hop.x * 0.06).toFixed(2)}) rotate(${(m.rot + c.lean.x + c.shake.x * 0.06 + Math.sin(T * 1.1 + ci) * 1.3).toFixed(2)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})`
+          `translate(0 ${(c.hop.x * 0.06).toFixed(2)}) rotate(${(m.rot + c.lean.x + c.shake.x * 0.06).toFixed(2)}) scale(${sx.toFixed(4)},${sy.toFixed(4)})`
         );
 
         const ang = (-m.rot * Math.PI) / 180;
@@ -372,7 +455,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
         const dd = Math.hypot(rx0, ry0) || 1;
         step(c.turnX, (rx0 / dd) * 7, dt);
         step(c.turnY, (ry0 / dd) * 5, dt);
-        c.face.setAttribute("transform", `translate(${c.turnX.x.toFixed(2)} ${c.turnY.x.toFixed(2)})`);
+        attr(c.face, "transform", `translate(${c.turnX.x.toFixed(2)} ${c.turnY.x.toFixed(2)})`);
 
         c.eyes.forEach((e, k) => {
           const d = Math.hypot(rx0, ry0) || 1;
@@ -391,36 +474,34 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
           }
 
           const pupR = e.r * (0.52 - 0.12 * er + 0.04 * okk);
-          e.pupil.setAttribute("cx", e.px.toFixed(2));
-          e.pupil.setAttribute("cy", e.py.toFixed(2));
-          e.pupil.setAttribute("r", pupR.toFixed(2));
+          attr(e.pupil, "cx", e.px.toFixed(2));
+          attr(e.pupil, "cy", e.py.toFixed(2));
+          attr(e.pupil, "r", pupR.toFixed(2));
 
-          const ph = (T + ci * 0.83) % 4.6;
-          const bl = ph < 0.16 ? Math.sin((ph / 0.16) * Math.PI) : 0;
-          const lidH = Math.max(bl, er * 0.3, M.shy * 0.35);
-          e.lid.setAttribute("height", ((2 * e.r + 4) * lidH).toFixed(2));
+          const lidH = Math.max(er * 0.3, M.shy * 0.35);
+          attr(e.lid, "height", ((2 * e.r + 4) * lidH).toFixed(2));
 
           const hj = clamp(jy);
-          [e.white, e.pupil, e.lid].forEach((z) => z.setAttribute("opacity", (1 - hj).toFixed(3)));
-          e.happy.setAttribute("opacity", hj.toFixed(3));
+          [e.white, e.pupil, e.lid].forEach((z) => attr(z, "opacity", (1 - hj).toFixed(3)));
+          attr(e.happy, "opacity", hj.toFixed(3));
           const big = 1 + er * 0.1;
-          e.white.setAttribute("r", String(e.r * big));
-          e.clip.setAttribute("r", String(e.r * big + 1.5));
+          attr(e.white, "r", String(e.r * big));
+          attr(e.clip, "r", String(e.r * big + 1.5));
           const side = c.eyes.length === 1 ? 0 : k === 0 ? 1 : -1;
-          e.brow.setAttribute("opacity", clamp(er).toFixed(3));
-          e.brow.setAttribute("transform", `translate(0 ${(-3 * er).toFixed(2)}) rotate(${(side * -18 * er).toFixed(2)})`);
+          attr(e.brow, "opacity", clamp(er).toFixed(3));
+          attr(e.brow, "transform", `translate(0 ${(-3 * er).toFixed(2)}) rotate(${(side * -18 * er).toFixed(2)})`);
         });
 
-        const sw = (T * 0.9 + ci * 0.3) % 1;
-        c.sweat.setAttribute("transform", `translate(${c.sweatAt[0]} ${(c.sweatAt[1] + sw * 14).toFixed(1)})`);
-        c.sweat.setAttribute("opacity", (clamp(er) * (1 - sw)).toFixed(3));
-        c.blush.setAttribute("opacity", (clamp(jy) * 0.9).toFixed(3));
-        const hf = (T * 0.7 + ci * 0.37) % 1;
-        c.heart.setAttribute(
+        const sw = now >= activeUntil ? 1 : (T * 0.9 + ci * 0.3) % 1;
+        attr(c.sweat, "transform", `translate(${c.sweatAt[0]} ${(c.sweatAt[1] + sw * 14).toFixed(1)})`);
+        attr(c.sweat, "opacity", (clamp(er) * (1 - sw)).toFixed(3));
+        attr(c.blush, "opacity", (clamp(jy) * 0.9).toFixed(3));
+        const hf = now >= activeUntil ? 1 : (T * 0.7 + ci * 0.37) % 1;
+        attr(c.heart,
           "transform",
           `translate(${(c.heartAt[0] + Math.sin(hf * 6) * 3).toFixed(1)} ${(c.heartAt[1] - hf * 22).toFixed(1)}) scale(${(0.8 + 0.3 * hf).toFixed(2)})`
         );
-        c.heart.setAttribute("opacity", (clamp(jy) * Math.sin(Math.PI * hf)).toFixed(3));
+        attr(c.heart, "opacity", (clamp(jy) * Math.sin(Math.PI * hf)).toFixed(3));
 
         const [mx, my, mw] = m.mouth;
         const smVal = lerp(0.25, -0.85, clamp(er)) * (1 - Math.max(okk * 0.7, jy)) + Math.max(okk * 0.55, jy);
@@ -428,23 +509,30 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
         const w = mw * (1 + 0.15 * jy - 0.15 * er);
         const cy1 = my + w * 0.85 * smVal + op * w * 0.5;
         const cy2 = my + op * w * 0.25;
-        c.mouth.setAttribute(
+        attr(c.mouth,
           "d",
           `M${(mx - w).toFixed(1)} ${my} Q${mx} ${cy1.toFixed(1)} ${(mx + w).toFixed(1)} ${my} Q${mx} ${cy2.toFixed(1)} ${(mx - w).toFixed(1)} ${my}Z`
         );
-        c.mouth.setAttribute("fill", `rgba(${INK_RGB},${op.toFixed(3)})`);
-        c.tongue.setAttribute("cx", String(mx));
-        c.tongue.setAttribute("cy", (my + w * 0.6 * op).toFixed(1));
-        c.tongue.setAttribute("opacity", (op * 0.9).toFixed(3));
-        c.tongue.setAttribute("rx", (w * 0.45 * op).toFixed(2));
+        attr(c.mouth, "fill", `rgba(${INK_RGB},${op.toFixed(3)})`);
+        attr(c.tongue, "cx", String(mx));
+        attr(c.tongue, "cy", (my + w * 0.6 * op).toFixed(1));
+        attr(c.tongue, "opacity", (op * 0.9).toFixed(3));
+        attr(c.tongue, "rx", (w * 0.45 * op).toFixed(2));
       });
 
-      if (!reduced) raf = requestAnimationFrame(tick);
+      raf = !reduced && now < activeUntil ? requestAnimationFrame(tick) : 0;
     };
 
+    // CSS handles breathing and blinking. Only run the spring simulation for reactions.
+    reactToInput.current = react;
+    window.addEventListener("resize", resize);
+    window.addEventListener("pointerdown", onPointerMove, { passive: true });
     raf = requestAnimationFrame(tick);
 
     return () => {
+      reactToInput.current = () => {};
+      window.removeEventListener("resize", resize);
+      window.removeEventListener("pointerdown", onPointerMove);
       cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", onPointerMove);
     };
@@ -455,6 +543,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     moodRef.current.lookX = r.left + r.width / 2;
     moodRef.current.lookY = r.top + r.height / 2;
     moodRef.current.shy = isPassword ? 1 : 0;
+    reactToInput.current();
   }
 
   function triggerError(msg: string) {
@@ -462,11 +551,13 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     setShakeTick((n) => n + 1);
     moodRef.current.worry = 1;
     moodRef.current.errorKick += 1;
+    reactToInput.current();
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     moodRef.current.shy = 0;
+    reactToInput.current();
 
     // Read what the browser actually filled, even during hydration or autofill.
     const submittedEmail = (emailInput.current?.value ?? email).trim();
@@ -603,65 +694,12 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     <div className={s.viewport}>
       <header className={s.topBar}>
         <a href="/">&larr; PayEven</a>
-        <Link href={mode === "login" ? "/signup" : "/login"}>
+        <Link prefetch={false} href={mode === "login" ? "/signup" : "/login"}>
           {mode === "login" ? "Sign up" : "Sign in"}
         </Link>
       </header>
 
-      {/* Subtle twinkling sparkles */}
-      <div className={s.sparkleLayer} aria-hidden="true">
-        {SPARKLES.map((sp, i) => (
-          <svg
-            key={i}
-            width={sp.r * 2 + 4}
-            height={sp.r * 2 + 4}
-            viewBox={`${-sp.r - 2} ${-sp.r - 2} ${sp.r * 2 + 4} ${sp.r * 2 + 4}`}
-            style={{ position: "absolute", left: sp.left, top: sp.top, opacity: 0.35 }}
-          >
-            <path d={starPath(sp.r)} stroke={INK} strokeWidth={1.6} strokeLinecap="round" />
-          </svg>
-        ))}
-      </div>
-
-      {/* 5 Oglet Bots scattered organically across the full viewport */}
-      <div ref={botsLayerRef} className={s.botLayer} aria-hidden="true">
-        {BOTS.map((m) => (
-          <svg
-            key={m.id}
-            data-bot={m.id}
-            viewBox={m.viewBox}
-            className={`${s.bot} ${m.className}`}
-          >
-            <g data-part="body">
-              <path d={m.body} fill={m.color} />
-              <g data-part="face">
-                {m.eyes.map(([x, y, r], k) => {
-                  const clip = `oglet-full-eye-${m.id}-${k}`;
-                  return (
-                    <g key={k} data-part="eye" transform={`translate(${x} ${y})`}>
-                      <clipPath id={clip}>
-                        <circle data-part="clip" r={r} />
-                      </clipPath>
-                      <circle data-part="white" r={r} fill={EYE_WHITE} />
-                      <g clipPath={`url(#${clip})`}>
-                        <circle data-part="pupil" r={r * 0.52} fill={INK} />
-                        <rect data-part="lid" x={-r - 2} y={-r - 2} width={2 * r + 4} height={0} fill={m.color} />
-                      </g>
-                      <path data-part="happy" d={happyPath(r)} {...lineStyle} strokeWidth={2.6} opacity={0} />
-                      <path data-part="brow" d={browPath(r)} {...lineStyle} strokeWidth={2.2} opacity={0} />
-                    </g>
-                  );
-                })}
-                <path data-part="mouth" {...lineStyle} strokeWidth={2.2} />
-                <path data-part="sweat" d={SWEAT_PATH} {...lineStyle} strokeWidth={1.8} opacity={0} />
-                <path data-part="blush" d={blushPath(m)} {...lineStyle} strokeWidth={1.5} opacity={0} />
-                <path data-part="heart" d={HEART_PATH} {...lineStyle} strokeWidth={1.8} opacity={0} />
-                <ellipse data-part="tongue" rx={m.mouth[2] * 0.45} ry={m.mouth[2] * 0.22} fill={TONGUE} opacity={0} />
-              </g>
-            </g>
-          </svg>
-        ))}
-      </div>
+      <Characters layerRef={botsLayerRef} />
 
       {/* Centered Native Form (clean card on laptop, edge-to-edge native on phone) */}
       <main id="main-content" className={s.formCard}>
@@ -742,6 +780,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                 onFocus={(e) => { focusInputTarget(e.currentTarget, true); prepareDashboard(); }}
                 onBlur={() => {
                   moodRef.current.shy = 0;
+                  reactToInput.current();
                 }}
                 onChange={(e) => {
                   if (mode === "signup") setPassword(e.target.value);
@@ -791,6 +830,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                   onFocus={(e) => focusInputTarget(e.currentTarget, true)}
                   onBlur={() => {
                     moodRef.current.shy = 0;
+                    reactToInput.current();
                   }}
                   onChange={(e) => {
                     setConfirmPassword(e.target.value);
@@ -897,7 +937,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
               </span>
             </button>
           )}
-          {mode === "login" && <Link href="/forgot-password">Forgot password?</Link>}
+          {mode === "login" && <Link prefetch={false} href="/forgot-password">Forgot password?</Link>}
         </form>
 
         {!passkeyStep && (
@@ -943,11 +983,11 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
         <p className={s.switchRow}>
           {mode === "login" ? (
             <>
-              New to PayEven? <Link href="/signup">Sign up</Link>
+              New to PayEven? <Link prefetch={false} href="/signup">Sign up</Link>
             </>
           ) : (
             <>
-              Already a member? <Link href="/login">Log in</Link>
+              Already a member? <Link prefetch={false} href="/login">Log in</Link>
             </>
           )}
         </p>

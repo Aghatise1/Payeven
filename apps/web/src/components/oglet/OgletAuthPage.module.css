@@ -463,3 +463,25 @@
 .shake {
   animation: shakeX 420ms ease-out;
 }
+
+/* Idle motion stays independent of React updates and the pointer springs. */
+@media (prefers-reduced-motion: no-preference) {
+  .bot {
+    animation: breathe 3.15s ease-in-out infinite alternate;
+  }
+  .blink {
+    animation: blink 4.6s linear infinite;
+  }
+  .bot:nth-child(2), .bot:nth-child(2) .blink { animation-delay: -.83s; }
+  .bot:nth-child(3), .bot:nth-child(3) .blink { animation-delay: -1.66s; }
+  .bot:nth-child(4), .bot:nth-child(4) .blink { animation-delay: -2.49s; }
+  .bot:nth-child(5), .bot:nth-child(5) .blink { animation-delay: -3.32s; }
+}
+@keyframes breathe {
+  from { transform: rotate(-1.3deg) scale(.988, 1.012); }
+  to { transform: rotate(1.3deg) scale(1.012, .988); }
+}
+@keyframes blink {
+  0%, 96%, 100% { transform: scaleY(1); }
+  98% { transform: scaleY(.08); }
+}
