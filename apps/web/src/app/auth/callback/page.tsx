@@ -1,5 +1,6 @@
 "use client";
 
+import "../../utilities.css";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";

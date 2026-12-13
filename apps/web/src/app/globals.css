@@ -1,4 +1,8 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+
+/* The dashboard ships its own utilities. Keep shared and sign-in routes lean. */
+@source "./layout.tsx";
+@source "../components/oglet/OgletAuthPage.tsx";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -105,16 +109,6 @@ html.dark {
   color-scheme: dark;
 }
 
-html {
-  scroll-behavior: smooth;
-  overflow-x: clip;
-}
-
-body {
-  overflow-x: clip;
-  -webkit-overflow-scrolling: touch;
-}
-
 /* Graphite workspace surfaces keep controls and figures readable. */
 .pe-glass-canvas {
   background: var(--pe-bg);
@@ -153,6 +147,7 @@ html {
 }
 
 body {
+  -webkit-overflow-scrolling: touch;
   background-color: var(--pe-bg);
   color: var(--pe-ink);
   overflow-x: clip;

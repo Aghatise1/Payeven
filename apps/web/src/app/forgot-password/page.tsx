@@ -1,5 +1,6 @@
 "use client";
 
+import "../utilities.css";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { payfairApi } from "../../lib/api";
