@@ -1,12 +1,20 @@
-# PayEven · Pay a bill with SOL
+# PayEven
 
 [Open PayEven](https://payeven-testnet.vercel.app/) · [View a confirmed Devnet transfer](https://explorer.solana.com/tx/623zWBcdewW8Zxg3k14nR8UeLiYT18spsikk3Evy2e5b2DFMRD39UyFscQ7zos47Cz5kuewU47Z3xVu598o5m9rk?cluster=devnet) · [Price data by CoinGecko](https://www.coingecko.com/)
 
-How much SOL would cover a $17 music subscription? Ask Bob, review the conversion, then approve a test transfer in Phantom. PayEven checks the transfer against the quote before it shows a receipt. **Solana Devnet only.** No merchant receives money and no subscription is settled.
+PayEven helps people manage everyday bills, subscriptions and budgets with Bob, a conversational financial assistant. Ask Bob about upcoming expenses, draft a recurring bill or prepare a payment for review.
 
-## Long Tail · Consumer Apps
+## What you can do
 
-PayEven began as a household finance assistant for Zura Hack. Bob, budgeting, scheduled bills, simulated purchases, earlier price lookups and Stellar support predate this entry. The **new feature** for CoinGecko × Superteam is the Solana bill checkout, started on 12 December 2026 ([checkout](https://github.com/Aghatise1/Payeven/commit/0bd3632), [in-app integration](https://github.com/Aghatise1/Payeven/commit/55eeda9)). The same payment window serves chat, wallet and individual bills.
+- **Plan spending.** Review upcoming bills, organise subscriptions and check available funds against a budget.
+- **Explore a purchase.** Compare market prices and try a purchase with simulated balances. These entries stay separate from blockchain transfers.
+- **Test a transfer.** Use Stellar Testnet or review a SOL payment in Phantom on Solana Devnet. Neither flow settles a real merchant bill.
+
+## Solana bill checkout with CoinGecko
+
+For a $17 music subscription, Bob opens a payment review with the dollar amount filled in. PayEven uses CoinGecko's SOL/USD price to calculate the amount to send. You choose the recipient and approve in Phantom. PayEven verifies the transfer before showing a receipt.
+
+**Development history for Long Tail (Consumer Apps).** The original PayEven project for Zura included Bob, budgeting, scheduled bills, simulated purchases, price lookups and Stellar support. The separate CoinGecko-powered Solana checkout began on 12 December 2026 ([checkout](https://github.com/Aghatise1/Payeven/commit/0bd3632), [in-app integration](https://github.com/Aghatise1/Payeven/commit/55eeda9)). The same payment window serves chat, wallet and individual bills.
 
 ### Try it
 
@@ -59,4 +67,4 @@ node --import tsx --test apps/web/src/lib/solanaCheckout.test.ts
 
 Automated tests cover quote calculations, transfer matching and wallet instruction checks. Signing in Phantom is a separate manual test.
 
-Built with Next.js, TypeScript, Express, SQLite/PostgreSQL and Solana web3.js. AI tools assisted development and testing. ElevenLabs provided narration for the earlier Zura demo.
+Built with Next.js, TypeScript, Express, SQLite/PostgreSQL and Solana web3.js. AI tools assisted development and testing. Demo narration was produced with ElevenLabs.
