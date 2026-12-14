@@ -534,7 +534,7 @@ export function ProfileSettingsPanel({
             className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium"
           >
             {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
-            <span>Appearance: {theme === "dark" ? "Light mode" : "Dark mode"}</span>
+            <span>Switch to {theme === "dark" ? "light" : "dark"} mode</span>
           </button>
 
           <button

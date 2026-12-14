@@ -104,9 +104,17 @@ export function AlertsInbox({
           <p className="mt-3 text-sm font-semibold text-[var(--pe-ink)]">
             All clear
           </p>
-          <p className="mt-1 text-xs text-[var(--pe-muted)]">
-            Bob found no idle plans or expiring trials waiting for review.
+          <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--pe-muted)]">
+            Bob found no idle plans or expiring trials waiting for review. Run a scan anytime to check your cards and upcoming renewals.
           </p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void onScan()}
+            className="pe-press mt-5 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90 disabled:opacity-50"
+          >
+            <span>{busy ? "Scanning..." : "Scan with AI"}</span>
+          </button>
         </div>
       ) : (
         <div className="space-y-3">

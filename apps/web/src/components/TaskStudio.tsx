@@ -247,13 +247,21 @@ export function TaskStudio({
         className="pe-glass-panel overflow-hidden rounded-2xl"
       >
         {tasks.length === 0 ? (
-          <div className="px-6 py-14 text-center">
+          <div className="px-6 py-12 text-center">
             <p className="text-sm font-semibold text-[var(--pe-ink)]">
               No bills or payouts scheduled
             </p>
-            <p className="mt-1 text-xs text-[var(--pe-muted)]">
-              Add a monthly bill like Airtel Home Wi-Fi or paste a payout batch.
+            <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[var(--pe-muted)]">
+              Add a recurring household bill like Wi-Fi or rent, or paste a group payout list.
             </p>
+            <button
+              type="button"
+              onClick={() => setModalOpen(true)}
+              className="pe-press mt-5 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90"
+            >
+              <Plus size={14} weight="bold" />
+              <span>Schedule your first bill</span>
+            </button>
           </div>
         ) : (
           <div className="divide-y divide-[var(--pe-border)]">
@@ -434,7 +442,7 @@ export function TaskStudio({
                 type="button"
                 onClick={() => setModalOpen(false)}
                 aria-label="Close dialog"
-                className="pe-press cursor-pointer rounded-lg p-1.5 text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
               >
                 <X size={18} />
               </button>

@@ -130,7 +130,7 @@ export function TurboAgreementModal({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="pe-press cursor-pointer rounded-lg p-1.5 text-[var(--pe-muted)] hover:bg-[var(--pe-rail)] hover:text-[var(--pe-ink)]"
+            className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-[var(--pe-muted)] hover:bg-[var(--pe-rail)] hover:text-[var(--pe-ink)]"
           >
             <X size={18} />
           </button>

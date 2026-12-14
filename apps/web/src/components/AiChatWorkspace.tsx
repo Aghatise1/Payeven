@@ -644,7 +644,12 @@ export function AiChatWorkspace({
       if (request.signal.aborted) return;
       setMessages((prev) => prev.filter((message) => message.id !== userMsg.id));
       setInput((draft) => draft || raw);
-      setChatError(error instanceof Error ? error.message : "Bob is unavailable. Try again.");
+      const rawMsg = error instanceof Error ? error.message : "";
+      const friendlyError =
+        !navigator.onLine || /failed to fetch|networkerror|load failed|abort/i.test(rawMsg)
+          ? "Can't reach PayEven right now. Check your internet connection and tap Send to try again — your message is still in the box."
+          : rawMsg || "Bob couldn't reply just now. Your message is still in the box — tap Send to try again.";
+      setChatError(friendlyError);
     } finally {
       requestRef.current = null;
       if (!request.signal.aborted) setThinking(false);
@@ -841,9 +846,9 @@ export function AiChatWorkspace({
                       }}
                       title={`Rename ${profile.name}`}
                       aria-label={`Rename ${profile.name}`}
-                      className="pe-press inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                      className="pe-press inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
                     >
-                      <PencilSimple size={14} />
+                      <PencilSimple size={15} />
                     </button>
                     <span className="text-[11px] text-[var(--pe-muted)]">
                       · {activeKindMeta.label}
@@ -857,11 +862,11 @@ export function AiChatWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Compact 5-Bob Kind Switcher */}
+              {/* Compact 5-Bob Kind Switcher (44px touch targets, wraps cleanly on narrow mobile) */}
               <div
                 role="group"
                 aria-label="Switch Bob kind"
-                className="inline-flex items-center gap-1 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-1"
+                className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-1"
               >
                 {BOB_KINDS.map((k) => {
                   const active = k.id === selectedAgent;
@@ -873,13 +878,13 @@ export function AiChatWorkspace({
                       aria-label={k.label}
                       aria-pressed={active}
                       onClick={() => selectBobKind(k.id)}
-                      className={`pe-press flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                      className={`pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg transition-colors ${
                         active
                           ? "bg-[var(--pe-invert-bg)] shadow-xs"
                           : "opacity-75 hover:opacity-100"
                       }`}
                     >
-                      <OgletFace agent={k.id} size={22} trackPointer={false} />
+                      <OgletFace agent={k.id} size={24} trackPointer={false} />
                     </button>
                   );
                 })}

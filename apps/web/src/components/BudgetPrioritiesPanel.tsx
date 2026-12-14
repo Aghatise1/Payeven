@@ -185,9 +185,9 @@ export function BudgetPrioritiesPanel({
               onClick={() => setInfoOpen((v) => !v)}
               aria-label="Yield & budget info"
               aria-expanded={infoOpen}
-              className="pe-press -my-1.5 -mr-1 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-current/25 opacity-85 hover:opacity-100"
+              className="pe-press -my-2 -mr-2 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full border border-current/25 opacity-85 hover:opacity-100"
             >
-              <Info size={15} weight="bold" />
+              <Info size={16} weight="bold" />
             </button>
           </div>
           <p className="mt-1.5 font-mono text-xl font-bold tabular-nums">

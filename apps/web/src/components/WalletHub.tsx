@@ -198,7 +198,18 @@ export function WalletHub(props:WalletHubProps) {
       </section>
       <section className="pe-book">
         <h2>Recent activity</h2>
-        {!history.length && <p>No simulated transactions yet.</p>}
+        {!history.length && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="!mt-0">No simulated transactions yet. Try asking Bob to simulate a purchase or add test funds above.</p>
+            <button
+              type="button"
+              onClick={askBob}
+              className="pe-press inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3.5 text-xs font-semibold text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
+            >
+              Ask Bob
+            </button>
+          </div>
+        )}
         {history.map(t=>{
           const d = t.metadata as import("@payfair/shared").BobWalletDraft | undefined;
           const buy=d?.kind==="buy"?d:null;
@@ -709,7 +720,7 @@ function NetworkWallet({
                 type="button"
                 aria-label="Close receive dialog"
                 onClick={() => setModal("none")}
-                className="pe-press cursor-pointer rounded-lg p-1.5 text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
               >
                 <X size={16} />
               </button>
@@ -766,7 +777,7 @@ function NetworkWallet({
                 type="button"
                 aria-label="Close send dialog"
                 onClick={() => setModal("none")}
-                className="pe-press cursor-pointer rounded-lg p-1.5 text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
               >
                 <X size={16} />
               </button>

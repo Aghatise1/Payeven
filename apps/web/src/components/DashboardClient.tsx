@@ -131,6 +131,18 @@ export function DashboardClient({ initial }: {
   const [searchOpen, setSearchOpen] = useState(false);
   const [createCardOpen, setCreateCardOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+
+  useEffect(() => {
+    const syncOnline = () => setIsOffline(typeof navigator !== "undefined" && !navigator.onLine);
+    syncOnline();
+    window.addEventListener("offline", syncOnline);
+    window.addEventListener("online", syncOnline);
+    return () => {
+      window.removeEventListener("offline", syncOnline);
+      window.removeEventListener("online", syncOnline);
+    };
+  }, []);
   const [turboModalOpen, setTurboModalOpen] = useState(false);
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [txFilter, setTxFilter] = useState<TxFilter>("all");
@@ -1003,12 +1015,13 @@ export function DashboardClient({ initial }: {
                 onClick={toggleTheme}
                 aria-label={
                   theme === "dark"
-                    ? "Switch to light mode"
-                    : "Switch to dark mode"
+                    ? "Toggle theme (dark mode active)"
+                    : "Toggle theme (light mode active)"
                 }
-                className="pe-press flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] hover:border-[var(--pe-accent)]/50"
+                title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] hover:border-[var(--pe-accent)]/50"
               >
-                {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+                {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
               </button>
 
               {activeTab !== "chat" && activeTab !== "cards" && (
@@ -1249,6 +1262,16 @@ export function DashboardClient({ initial }: {
           </div>
         )}
 
+        {isOffline && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="border-b border-amber-500/30 bg-amber-500/12 px-4 py-2.5 text-center text-xs font-medium text-amber-900 dark:text-amber-200"
+          >
+            You&apos;re offline. Your typed drafts stay safe—actions will wait until your connection returns.
+          </div>
+        )}
+
         {/* Active View Content (overflow-x-clip + opacity-only fade so mobile native scroll & fixed bottom composer never trap or lag) */}
         <main id="main-content" className="min-w-0 flex-1 overflow-x-clip p-4 pb-24 sm:p-8 sm:pb-24">
           <AnimatePresence mode="wait" initial={false}>
@@ -1327,6 +1350,7 @@ export function DashboardClient({ initial }: {
                 setMemoTarget({ card, mode: "card" })
               }
               onUnfreeze={handleUnfreeze}
+              onOpenNewCard={() => setCreateCardOpen(true)}
               onSimulateCharge={handleSimulateCharge}
               onRequestDelete={requestDeleteCard}
             />
@@ -1439,7 +1463,45 @@ export function DashboardClient({ initial }: {
 
                   {filteredTransactions.length === 0 ? (
                     <div className="px-5 py-10 text-center text-xs text-[var(--pe-muted)]">
-                      No transactions match this filter yet.
+                      <p className="font-medium text-[var(--pe-ink)]">
+                        {transactions.length === 0
+                          ? "No transaction history yet"
+                          : "No transactions match this filter"}
+                      </p>
+                      <p className="mx-auto mt-1 max-w-sm leading-relaxed">
+                        {transactions.length === 0
+                          ? "Add simulated test funds, schedule a bill, or ask Bob to preview a purchase to see receipts here."
+                          : "Switch back to All to inspect every recorded event."}
+                      </p>
+                      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                        {transactions.length === 0 ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleTopUp()}
+                              className="pe-press inline-flex min-h-11 cursor-pointer items-center rounded-xl bg-[var(--pe-accent)] px-4 text-xs font-semibold text-[var(--pe-accent-ink)] disabled:opacity-50"
+                            >
+                              Add test funds
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab("chat")}
+                              className="pe-press inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-4 text-xs font-medium text-[var(--pe-ink)]"
+                            >
+                              Ask Bob
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setTxFilter("all")}
+                            className="pe-press inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-4 text-xs font-medium text-[var(--pe-ink)]"
+                          >
+                            Show all activity
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <div className="overflow-x-auto">

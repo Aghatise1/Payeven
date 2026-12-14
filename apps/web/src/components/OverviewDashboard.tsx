@@ -221,9 +221,9 @@ export function OverviewDashboard({
             type="button"
             disabled={busy}
             onClick={() => void onTopUp()}
-            className="pe-press inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]/50 disabled:opacity-50"
+            className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3.5 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]/50 disabled:opacity-50"
           >
-            <Plus size={13} weight="bold" />
+            <Plus size={14} weight="bold" />
             <span>Add ₦100k</span>
           </button>
 
@@ -231,22 +231,68 @@ export function OverviewDashboard({
             type="button"
             disabled={busy || cards.length >= MAX_SUB_CARDS}
             onClick={onOpenNewCard}
-            className="pe-press inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]/50 disabled:opacity-40"
+            className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3.5 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]/50 disabled:opacity-40"
           >
-            <CreditCard size={14} weight="bold" />
+            <CreditCard size={15} weight="bold" />
             <span>Issue Card</span>
           </button>
 
           <button
             type="button"
             onClick={() => onNavigateTab("chat")}
-            className="pe-press inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-accent)] px-3.5 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90"
+            className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-accent)] px-4 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90"
           >
-            <ChatCircleDots size={14} weight="fill" />
+            <ChatCircleDots size={15} weight="fill" />
             <span>Ask Bob</span>
           </button>
         </div>
       </div>
+
+      {/* First-Time Quick Start (only shown when account is completely empty; zero fake data) */}
+      {totalTreasury === 0 && cards.length === 0 && tasks.length === 0 && (
+        <section
+          aria-label="Getting started with PayEven"
+          className="pe-glass-panel rounded-[20px] p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--pe-ink)]">
+                Welcome to PayEven — start in 3 quick steps
+              </h3>
+              <p className="mt-0.5 text-xs text-[var(--pe-muted)]">
+                Simulated Naira balances &amp; cards stay separate from public Testnet crypto wallets.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void onTopUp()}
+                className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-accent)] px-3.5 text-xs font-semibold text-[var(--pe-accent-ink)] disabled:opacity-50"
+              >
+                <Plus size={13} weight="bold" />
+                <span>1. Add test funds</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenNewCard}
+                className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3.5 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
+              >
+                <CreditCard size={14} weight="bold" />
+                <span>2. Create first card</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateTab("chat")}
+                className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3.5 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
+              >
+                <ChatCircleDots size={14} weight="fill" />
+                <span>3. Ask Bob</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* ROW 1: 5-Column Agentix Focal KPI Strip (Solid White Tile 1 + Smoked Glass + Vivid Emerald Tile 4) */}
       <section

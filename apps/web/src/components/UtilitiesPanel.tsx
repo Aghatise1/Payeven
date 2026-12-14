@@ -386,7 +386,7 @@ export function UtilitiesPanel({ openAirtime = false }: { openAirtime?: boolean 
                 type="button"
                 aria-label="Close service dialog"
                 onClick={() => setCategory(null)}
-                className="pe-press cursor-pointer rounded-lg p-1.5 text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
               >
                 <X size={16} />
               </button>

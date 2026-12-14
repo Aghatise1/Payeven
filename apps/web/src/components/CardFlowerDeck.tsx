@@ -51,6 +51,7 @@ interface CardFlowerDeckProps {
   onUnfreeze: (cardId: string) => void;
   onSimulateCharge: (card: VirtualSubCard) => void;
   onRequestDelete: (card: VirtualSubCard) => void;
+  onOpenNewCard?: () => void;
 }
 
 const NETWORKS: Array<{ id: CardNetwork; label: string }> = [
@@ -79,6 +80,7 @@ export function CardFlowerDeck({
   onUnfreeze,
   onSimulateCharge,
   onRequestDelete,
+  onOpenNewCard,
 }: CardFlowerDeckProps) {
   const reduceMotion = useReducedMotion();
   const [selectedId, setSelectedId] = useState<string>(cards[0]?.id || "");
@@ -216,13 +218,23 @@ export function CardFlowerDeck({
 
   if (cards.length === 0) {
     return (
-      <div className="pe-glass-panel rounded-2xl p-12 text-center">
+      <div className="pe-glass-panel rounded-2xl p-10 text-center sm:p-12">
         <p className="text-sm font-semibold text-[var(--pe-ink)]">
           No virtual debit cards yet
         </p>
-        <p className="mt-1 text-xs text-[var(--pe-muted)]">
-          Create your first prepaid virtual card with approved merchants and spend limits.
+        <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-[var(--pe-muted)]">
+          Isolate each subscription on its own prepaid virtual card with a monthly spend cap and trial protection.
         </p>
+        {onOpenNewCard && (
+          <button
+            type="button"
+            onClick={onOpenNewCard}
+            className="pe-press mt-5 inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90"
+          >
+            <Plus size={14} weight="bold" />
+            <span>Create your first card</span>
+          </button>
+        )}
       </div>
     );
   }
