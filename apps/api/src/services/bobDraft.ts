@@ -27,8 +27,9 @@ export function draftBobRequest(prompt: string): BobChatReply | null {
 
   const billRequest = /\b(?:schedule|add|set up|draft|create|save|remind)\b/i.test(message)
     && /\b(?:bills?|monthly|recurring|weekly|every month|each month|every week)\b/i.test(message);
-  if (billRequest && /\b(?:bills?|wi[ -]?fi|rent|internet|electricity)\b/i.test(message)) {
-    const name = message.match(/\b(?:for|named|called)\s+(.+)$/i)?.[1] ?? "";
+  if (billRequest && /\b(?:spotify|netflix|apple music|subscriptions?|mobile data|bills?|wi[ -]?fi|rent|internet|electricity)\b/i.test(message)) {
+    const merchant = message.match(/\b(?:spotify|netflix|apple music|mobile data)\b/i)?.[0];
+    const name = merchant ?? message.match(/\b(?:for|named|called)\s+(.+)$/i)?.[1] ?? "";
     const title = name.split(/\s+(?:on (?:the )?(?:1st|28th|first|twenty-eighth|\d)|every (?:month|week)|each (?:month|week)|with (?:an? |a )?(?:amount|budget)|(?:of |at )?₦)/i)[0]
       .replace(/^["“]|["”?.!]+$/g, "").trim().slice(0, 80);
     const amountNgn = explicitAmount(message, "NGN");
@@ -73,6 +74,11 @@ export function draftBobRequest(prompt: string): BobChatReply | null {
   const cadence = /\b(monthly|every month|each month)\b/i.test(prompt) ? "monthly" : "once";
   const destinations = rail === "ngn_bank" ? accounts : rail === "stellar" ? wallets : [];
   const distinct = [...new Set(destinations)];
+  if (destinations.length !== distinct.length) {
+    return {text:"A recipient appears more than once. Remove the duplicate and review the list before trying again.",actions:[]};
+  }
+  const each = /\b(?:each|per recipient|per account|per address)\b/i.test(prompt) && asset
+    ? explicitAmount(prompt,asset) : null;
   const recipients = distinct.map((destination) => {
     const lines = prompt.split(/\r?\n/).filter((line) => line.includes(destination));
     const line = lines[0] ?? "";
@@ -80,7 +86,7 @@ export function draftBobRequest(prompt: string): BobChatReply | null {
     const amount = asset && lines.length === 1 && hasOneDestination
       ? explicitAmount(line.replace(destination, " "), asset)
       : null;
-    return { destination, amount };
+    return { destination, amount: amount ?? each };
   });
 
   const guidance = rail === "ngn_bank"
@@ -91,7 +97,7 @@ export function draftBobRequest(prompt: string): BobChatReply | null {
     `• …${destination.slice(-4)} — ${amount && asset ? `${amount} ${asset}` : "amount needed"}`
   );
   const remaining = recipients.length > rows.length ? `\n+ ${recipients.length - rows.length} more in the draft response.` : "";
-  const instructions = "For a batch, put one recipient and one explicit amount with currency on each line.";
+  const instructions = each && recipients.length ? recipients.length+" recipients · "+each+" "+asset+" each · total "+Number((Number(each)*recipients.length).toFixed(7))+" "+asset : "For a batch, put one recipient and one explicit amount with currency on each line.";
   return {
     text: [`${cadence === "monthly" ? "Monthly payout" : "Payout"} draft. No payment was sent or scheduled.`,
       rows.length ? rows.join("\n") + remaining : "", guidance, instructions].filter(Boolean).join("\n"),

@@ -1,3 +1,5 @@
+import { followup, isFollowup } from "../services/bobPlanning.js";
+import { normalizeBobQuestion } from "../services/bobQuestions.js";
 import {getRate, unavailable} from "../services/naira.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -553,7 +555,8 @@ export function createPayFairRouter(
       res.status(403).json({ error: "Bob can only read your own vault." });
       return;
     }
-    const { message, timezone, selection } = z.object({
+    const { message, timezone, selection, threadId } = z.object({
+      threadId: z.string().uuid().optional(),
       message: z.string().trim().min(1).max(MAX_BOB_MESSAGE_LENGTH),
       timezone: z.string().trim().max(80).optional(),
       selection: z.string().max(4096).optional(),
@@ -563,9 +566,16 @@ export function createPayFairRouter(
       res.json(walletReply);
       return;
     }
+    const snapshot = await service.getDashboardSnapshot(user.vaultId);
+    const question = normalizeBobQuestion(message);
+    if (threadId && isFollowup(question)) {
+      const previous = await service.recentBobPrompts(user.vaultId, threadId);
+      const answer = followup(question, previous, snapshot);
+      if (answer) return void res.json(answer);
+    }
     const reply = await buildBobReplyAsync(
       message,
-      await service.getDashboardSnapshot(user.vaultId),
+      snapshot,
       timezone,
       { name: user.name, email: user.email, createdAt: user.createdAt },
       priceTriggers

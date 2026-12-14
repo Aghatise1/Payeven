@@ -11,6 +11,10 @@ export function normalizeBobQuestion(raw: string): string {
     .replace(greetingPrefix, "")
     .replace(/^@?bob\s*(?:[,:!.-]\s*|\s+)/i, "")
     .replace(/,\s*@?bob[.!?]*$/i, "")
+    .replace(/^(?:abeg|pls|plz|please|oya)[ ,!]+(?:bob[, ]+)?/i, "")
+    .replace(/^(?:how far|how you dey|wetin dey happen|how body|how u dey)(?:[, ]+bob)?[?!. ]*$/i, "hello")
+    .replace(/^(?:can|could) (?:u|you) (?:please )?(?=(?:buy|draft|schedule|create|show|check)\b)/i, "")
+    .replace(/^help me (?:to )?(?=(?:buy|draft|schedule|create|check)\b)/i, "")
     .trim() || message;
 }
 

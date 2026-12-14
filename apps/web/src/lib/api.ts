@@ -241,9 +241,11 @@ export const payfairApi = {
       (typeof Intl !== "undefined"
         ? Intl.DateTimeFormat().resolvedOptions().timeZone
         : "UTC");
+    let threadId: string | undefined;
+    try { threadId = sessionStorage.getItem("bob-current-" + vaultId) || undefined; } catch { /* Private browsing */ }
     return apiFetch<BobChatReply>(`/api/vault/${encodeURIComponent(vaultId)}/chat`, {
       method: "POST",
-      body: JSON.stringify({ message, timezone: resolvedTz, selection }),
+      body: JSON.stringify({ message, timezone: resolvedTz, selection, threadId }),
       signal,
     });
   },

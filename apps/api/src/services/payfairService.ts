@@ -586,6 +586,15 @@ export class PayFairService {
     return await this.getDashboardSnapshot(vaultId);
   }
 
+  async recentBobPrompts(vaultId: string, threadId: string): Promise<string[]> {
+    const row = await this.db.db.prepare(
+      "SELECT messages_json FROM bob_threads WHERE vault_id = ? AND thread_id = ?"
+    ).get(vaultId, threadId);
+    if (!row) return [];
+    const messages: {role:string; text:string}[] = JSON.parse(String(row.messages_json));
+    return messages.filter(m => m.role === "user").slice(-6).reverse().map(m => m.text);
+  }
+
   async chatHistory(vaultId: string) {
     const rows = await this.db.db.prepare(
       "SELECT thread_id, messages_json, updated_at FROM bob_threads WHERE vault_id = ? ORDER BY updated_at DESC LIMIT 30"
