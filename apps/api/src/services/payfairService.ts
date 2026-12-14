@@ -1,3 +1,4 @@
+import { allocate, autopilot, emergency, readPriorities, subscriptionDNA } from "./bobMoneyTools.js";
 import type { BobWalletDraft } from "@payfair/shared";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import {
@@ -431,12 +432,13 @@ export class PayFairService {
   // A wallet preview needs only the balance and scheduled amounts, never recipients.
   public async billPlan(vaultId: string) {
     return this.db.db.transaction(async () => {
-      const { main_balance_ngn } = await this.getVaultRowOrThrow(vaultId);
+      const { main_balance_ngn, bob_autopilot_json } = await this.getVaultRowOrThrow(vaultId);
       const rows = await this.db.db.prepare(
         "SELECT title, status, schedule, total_amount_ngn FROM agent_tasks WHERE vault_id = ? AND status = 'ACTIVE' AND schedule != 'MANUAL'"
       ).all(vaultId);
       return {
         balance: Number(main_balance_ngn),
+        buffer: readPriorities(bob_autopilot_json)?.buffer,
         tasks: rows.map(row => ({
           title: String(row.title), status: "ACTIVE" as const,
           schedule: row.schedule as AgentTask["schedule"],
@@ -486,6 +488,7 @@ export class PayFairService {
       tasks,
       proposals,
       transactions,
+      autopilotBufferKobo: readPriorities(vaultRow.bob_autopilot_json)?.buffer,
       simulatedHistory: simulatedHistory.slice(0, 100),
       simulatedAssets: this.holdings(simulatedHistory),
       systemMeta: {
@@ -579,26 +582,57 @@ export class PayFairService {
     return await this.getDashboardSnapshot(vaultId);
   }
 
+  public async bobMoneyTools(vaultId: string, question: string) {
+    if (/\b(?:subscription dna|check my subscriptions for (?:overlap|duplicates)|which subscriptions overlap|overlapping subscriptions?|duplicate subscriptions?|subscriptions? (?:overlap|are duplicated)|paying (?:twice|for the same))\b/i.test(question)) {
+      return subscriptionDNA(await this.listCards(vaultId));
+    }
+    if (/^(?:i (?:lost my job|lost my income|got laid off)|my (?:salary|pay|income) (?:was cut|dropped))[.!]?$/i.test(question)) question = "Emergency mode";
+    const crisis = /\b(?:emergency mode|emergency budget|survival budget)\b/i.test(question);
+    if (!crisis && !/\bautopilot\b/i.test(question)) return null;
+    return this.db.db.transaction(async () => {
+      await this.db.db.lockRow("vaults", vaultId);
+      const row = await this.getVaultRowOrThrow(vaultId);
+      const tasks = await this.listTasks(vaultId);
+      const saved = readPriorities(row.bob_autopilot_json);
+      if (crisis) return emergency(question, tasks, row.main_balance_ngn, saved);
+      const {answer, save} = autopilot(question, tasks, row.main_balance_ngn, saved);
+      if (save !== undefined) {
+        if (row.bob_autopilot_json === undefined) {
+          return { text: "Autopilot settings are unavailable. Nothing was changed.", actions: [] };
+        }
+        await this.db.db.prepare("UPDATE vaults SET bob_autopilot_json = ? WHERE id = ?")
+          .run(save ? JSON.stringify(save) : null, vaultId);
+      }
+      return answer;
+    });
+  }
+
   public async fundMainVault(
     vaultId: string,
     amountNgn: number
   ): Promise<DashboardSnapshot> {
-    const vaultRow = await this.getVaultRowOrThrow(vaultId);
-    await this.db.db
-      .prepare(
-        "UPDATE vaults SET main_balance_ngn = main_balance_ngn + ? WHERE id = ?"
-      )
-      .run(amountNgn, vaultId);
+    await this.db.db.transaction(async () => {
+      await this.db.db.lockRow("vaults", vaultId);
+      const vaultRow = await this.getVaultRowOrThrow(vaultId);
+      const plan = readPriorities(vaultRow.bob_autopilot_json);
+      const split = plan ? allocate(await this.listTasks(vaultId),
+        Math.round((vaultRow.main_balance_ngn + amountNgn) * 100), plan) : undefined;
+      await this.db.db
+        .prepare(
+          "UPDATE vaults SET main_balance_ngn = main_balance_ngn + ? WHERE id = ?"
+        )
+        .run(amountNgn, vaultId);
 
-    await this.recordLedger({
-      vaultId,
-      kind: "VAULT_FUND",
-      title: `Topped up Main Vault (+${amountNgn.toLocaleString("en-NG")} NGN)`,
-      amountNgn,
-      tag: "Main Vault",
-      status: "SETTLED",
-      stellarTxHash: null,
-      metadata: { stellarPublicKey: vaultRow.stellar_public_key },
+      await this.recordLedger({
+        vaultId,
+        kind: "VAULT_FUND",
+        title: `Topped up Main Vault (+${amountNgn.toLocaleString("en-NG")} NGN)`,
+        amountNgn,
+        tag: "Main Vault",
+        status: "SETTLED",
+        stellarTxHash: null,
+        metadata: { stellarPublicKey: vaultRow.stellar_public_key, autopilotKobo: split },
+      });
     });
 
     return await this.getDashboardSnapshot(vaultId);

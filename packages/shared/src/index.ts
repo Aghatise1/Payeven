@@ -237,6 +237,7 @@ export interface SimulatedAsset {
 }
 
 export interface DashboardSnapshot {
+  autopilotBufferKobo?: number;
   simulatedAssets?: SimulatedAsset[];
   simulatedHistory?: LedgerTransaction[];
   vault: VaultAccount;

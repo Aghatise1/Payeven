@@ -64,11 +64,12 @@ function forecast(snapshot:DashboardSnapshot, extra=0):BobChatReply {
   const essential = (t: typeof active[number]) => /\b(?:rent|electricity|utility|utilities|school|food|medicine|internet|wi-?fi|water)\b/i.test(t.title+" "+t.tag);
   const total = active.reduce((n,t)=>n+cost(t),0);
   const available = snapshot.vault.mainBalanceNgn + extra;
-  const left = Math.round((available-total)*100)/100;
+  const buffer = (snapshot.autopilotBufferKobo ?? 0) / 100;
+  const left = Math.round((available-total-buffer)*100)/100;
   const order = [...active].sort((a,b)=>Number(essential(b))-Number(essential(a)));
   const lines = [
     extra ? "If you added " + ngn(extra) + ", you’d have " + ngn(available) + "." : "Available now: " + ngn(available) + ".",
-    active.length ? "Estimated bills: " + ngn(total) + ". " + (left < 0 ? "Shortfall: "+ngn(-left) : "Left over: "+ngn(left)) + "." : "No active scheduled bills.",
+    active.length || buffer ? "Estimated bills: " + ngn(total) + (buffer ? ". Autopilot buffer: "+ngn(buffer) : "") + ". " + (left < 0 ? "Shortfall: "+ngn(-left) : "Left over: "+ngn(left)) + "." : "No active scheduled bills.",
     ...order.slice(0,5).map(t => "• "+t.title+" — "+ngn(cost(t))),
     active.length > 5 ? "Plus "+(active.length-5)+" more." : "",
     active.length ? "Estimate counts four weekly payments and one of each monthly or one-off bill. Excludes manual bills and card renewals." : "",

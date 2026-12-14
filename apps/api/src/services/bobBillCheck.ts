@@ -1,7 +1,7 @@
 import type { AgentTask, BobChatReply, DashboardSnapshot } from "@payfair/shared";
 
 type Bill = Pick<AgentTask, "title" | "status" | "schedule" | "totalAmountNgn">;
-type Plan = { balance: number; tasks: Bill[] };
+type Plan = { buffer?: number; balance: number; tasks: Bill[] };
 
 export const scheduled = (bill: Bill) => bill.status === "ACTIVE" && bill.schedule !== "MANUAL";
 export const estimate = (bill: Bill) => Math.round(bill.totalAmountNgn * 100) * (bill.schedule === "WEEKLY" ? 4 : 1);
@@ -24,12 +24,14 @@ function calculate(plan: Plan) {
 // All comparisons use the main naira balance. A crypto-funded preview
 // never contributes crypto holdings to cash available for scheduled bills.
 export function quoteImpact(plan: Plan, debitNgn: number) {
-  const { cash, bills, reserve, free } = calculate(plan);
+  const { cash, bills, reserve, free: beforeBuffer } = calculate(plan);
+  const buffer = plan.buffer ?? 0;
+  const free = beforeBuffer - buffer;
   const debit = Math.round(debitNgn * 100);
   if (debit > cash) return "You need " + fmt(debit - cash) + " more for this simulation, before bills.";
-  if (!bills.length) return "";
+  if (!bills.length && !buffer) return "";
   const after = free - debit;
-  return "After this simulation and " + fmt(reserve) + " in estimated bills: " + result(after) + ". " +
+  return "After this simulation and " + fmt(reserve) + " in estimated bills" + (buffer ? " plus your " + fmt(buffer) + " Autopilot buffer" : "") + ": " + result(after) + ". " +
     (free < 0 ? "You were already " + result(free) + " before this purchase. " : after < 0 ? "To cover all bills, keep spending at or below " + fmt(Math.max(0, free)) + ". " : "") + basis;
 }
 
@@ -52,6 +54,7 @@ export function billCheck(question: string, snapshot: DashboardSnapshot): BobCha
     return null;
   }
   const { cash, bills, reserve, free } = calculate({ balance: snapshot.vault.mainBalanceNgn, tasks: snapshot.tasks });
+  const saved = snapshot.autopilotBufferKobo ?? 0;
   if (pause) {
     const name = pause[1].toLowerCase().replace(/ (?:bill|subscription)$/i, "");
     const matches = bills.filter(b => b.title.toLowerCase().includes(name));
@@ -60,11 +63,12 @@ export function billCheck(question: string, snapshot: DashboardSnapshot): BobCha
       "I couldn’t match that to an active scheduled bill. Check the name in Bills.");
     const bill = matches[0];
     return billLink("Without " + bill.title + " for this estimate, bills drop by " + fmt(estimate(bill)) +
-      ".\nBefore: " + result(free) + ". After: " + result(free + estimate(bill)) +
+      ".\nBefore: " + result(free - saved) + ". After: " + result(free - saved + estimate(bill)) + (saved ? " with your "+fmt(saved)+" buffer" : "") +
       ".\nNothing was paused or cancelled. " + basis);
   }
   const debit = parse(purchase?.[1]);
-  const buffer = parse(ceiling?.[1] ?? purchase?.[2]);
+  const requested = ceiling?.[1] ?? purchase?.[2];
+  const buffer = requested === undefined ? saved : parse(requested);
   if (!Number.isSafeInteger(debit + buffer) || (purchase && !debit))
     return { text: "Use a positive naira amount with at most two decimal places.", actions: [] };
   const room = free - buffer;
@@ -72,7 +76,7 @@ export function billCheck(question: string, snapshot: DashboardSnapshot): BobCha
   const lines = [
     purchase ? "After spending " + fmt(debit) + ": " + result(after) + " after bills" + (buffer ? " and your buffer" : "") + "." :
       room < 0 ? "You’re already " + result(room) + " before any extra spending." : "You could spend up to " + fmt(room) + " based on this estimate.",
-    fmt(cash) + " available − " + fmt(reserve) + " estimated bills" + (buffer ? " − " + fmt(buffer) + " requested buffer" : "") + ".",
+    fmt(cash) + " available − " + fmt(reserve) + " estimated bills" + (buffer ? " − " + fmt(buffer) + (requested === undefined ? " Autopilot buffer" : " requested buffer") : "") + ".",
   ];
   if (purchase && after < 0) lines.push(room < 0 ? "Even without this purchase, you’d be " + result(room) + "." :
     "Reduce the purchase to " + fmt(room) + " to stay within the estimate.");

@@ -562,6 +562,9 @@ export function createPayFairRouter(
       timezone: z.string().trim().max(80).optional(),
       selection: z.string().max(4096).optional(),
     }).parse(req.body);
+    const question = normalizeBobQuestion(message);
+    const tool = await service.bobMoneyTools(user.vaultId, question);
+    if (tool) return void res.json(tool);
     const walletReply = await bobWalletReply(user.vaultId, message, selection);
     if (walletReply) {
       const review = walletReply.actions.find(a => a.kind === "review_wallet");
@@ -573,7 +576,6 @@ export function createPayFairRouter(
       return;
     }
     const snapshot = await service.getDashboardSnapshot(user.vaultId);
-    const question = normalizeBobQuestion(message);
     if (threadId && isFollowup(question)) {
       const previous = await service.recentBobPrompts(user.vaultId, threadId);
       const answer = followup(question, previous, snapshot);

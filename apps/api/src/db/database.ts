@@ -18,6 +18,7 @@ export interface VaultRow {
   total_saved_ngn: number;
   autonomy_mode: string;
   turbo_policy_json: string | null;
+  bob_autopilot_json?: string | null;
   created_at: string;
 }
 
@@ -191,6 +192,7 @@ const tablesSql = `
       );
     `;
 const migrations = [
+      "ALTER TABLE vaults ADD COLUMN bob_autopilot_json TEXT",
       "ALTER TABLE users ADD COLUMN email_verified_at TEXT",
       "ALTER TABLE sub_cards ADD COLUMN is_free_trial INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE sub_cards ADD COLUMN trial_days_total INTEGER",

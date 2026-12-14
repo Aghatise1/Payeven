@@ -1,3 +1,4 @@
+import { allocate, subscriptionDNA } from "./bobMoneyTools.js";
 import { quoteImpact } from "./bobBillCheck.js";
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -24,7 +25,7 @@ async function setup() {
   const service = new PayFairService({db,cardIssuer:new SandboxCardIssuerProvider(),
     ai:new AIAgentProvider(), stellar:new StellarTestnetProvider(),storage:new LocalStorageProvider(os.tmpdir())});
   const snapshot = await service.createEmptyVault("Ada");
-  return {service, snapshot, triggers:new PriceTriggerService(db)};
+  return {db,service, snapshot, triggers:new PriceTriggerService(db)};
 }
 
 it("handles greetings and account language without an external model", async () => {
@@ -176,4 +177,110 @@ it("does not guess ambiguous bills, mixed currencies or malformed amounts",async
     assert.match(reply.text,/Try/);
     assert.deepEqual(reply.actions,[]);
   }
+});
+
+async function moneyFixture() {
+  const fixture = await setup();
+  const {service, snapshot} = fixture;
+  const id = snapshot.vault.id;
+  for (const [title, amountNgn, schedule] of [
+    ["Rent", 30000, "MONTHLY_1ST"], ["Spotify", 5000, "MONTHLY_28TH"],
+    ["Food", 1000, "WEEKLY"], ["Manual", 10000, "MANUAL"],
+  ] as const) {
+    await service.createTask(id, {title, tag:"Bills", taskType:"RECURRING_BILL", schedule,
+      recipients:[{name:"Demo",identifier:"0123456789",amountNgn}]});
+  }
+  const ask = async (q:string) => (await service.bobMoneyTools(id,q))!.text;
+  return {...fixture,id,ask};
+}
+
+it("Subscription DNA distinguishes possible overlap, idle usage and trials without counting frozen or unmonitored cards",()=>{
+  const card=(name:string,label:string,connected=true)=>({
+    label, linkedService:name,last4:"7890",allowedMerchants:["Netflix"],status:"ACTIVE",
+    inactivityThresholdDays:14,activity:{connected,daysInactive:16},
+  } as VirtualSubCard);
+  const answer=subscriptionDNA([
+    card("Spotify","Music"),card(" spotify ","Other",false),
+    {...card("Apple Music","Trial"),isFreeTrial:true,trialDaysRemaining:2},
+    {...card("Netflix","Old"),status:"FROZEN"},
+  ]);
+  assert.match(answer.text,/Music overlap: Spotify and Apple Music/);
+  assert.match(answer.text,/Check Spotify/);
+  assert.match(answer.text,/Music · inactive/);
+  assert.match(answer.text,/trial ends in 2/);
+  assert.doesNotMatch(answer.text,/Other · inactive|Old|Netflix/);
+  assert.match(subscriptionDNA([]).text,/No active/);
+});
+
+it("Autopilot requires an explicit order, isolates accounts and replans each top-up without moving money",async()=>{
+  const {service,db,id,ask}=await moneyFixture();
+  assert.match(await ask("Autopilot: Rent > Food; keep ₦5,000"),/preview/);
+  assert.match(await ask("Show autopilot"),/is off/);
+  for (const q of ["Don't enable Autopilot: Rent","Enable Autopilot: Rent > rent","Enable Autopilot: Unknown",
+    "Enable Autopilot: Rent; keep ₦-100","Enable Autopilot: Manual","Enable Autopilot: Rent; keep ₦1,2"]) {
+    await ask(q);
+    assert.match(await ask("Show autopilot"),/is off/);
+  }
+  assert.match(await ask("Enable Autopilot: Food > Rent; keep ₦5,000"),/enabled/);
+  const other=await service.createEmptyVault("Other");
+  assert.match((await service.bobMoneyTools(other.vault.id,"Show autopilot"))!.text,/is off/);
+  const first=await service.fundMainVault(id,20000);
+  const split=first.transactions.find(t=>t.kind==="VAULT_FUND")?.metadata?.autopilotKobo;
+  assert.ok(split);
+  assert.equal(first.vault.mainBalanceNgn,20000);
+  assert.match(await ask("Show Autopilot"),/Food · ₦4,000\n• Rent · ₦11,000 of ₦30,000/);
+  const second=await service.fundMainVault(id,25000);
+  assert.equal(second.transactions.filter(t=>t.metadata?.autopilotKobo).length,2);
+  assert.equal(second.vault.mainBalanceNgn,45000);
+  assert.match((await buildBobReplyAsync("How much can I spend?",second)).text,/up to ₦1,000/);
+  assert.match((await buildBobReplyAsync("What if I skip Spotify?",second)).text,/₦6,000 left/);
+  assert.match(quoteImpact(await service.billPlan(id),2000),/Autopilot buffer: ₦1,000 short/);
+  assert.match(await ask("Show autopilot"),/Unassigned: ₦1,000/);
+  assert.equal(second.transactions.some(t=>t.kind==="TASK_BATCH_PAYOUT"),false);
+  await db.db.prepare("UPDATE agent_tasks SET status = 'PAUSED' WHERE vault_id = ? AND title = ?").run(id,"Rent");
+  assert.match(await ask("Show autopilot"),/unavailable/);
+  assert.match(await ask("Disable autopilot"),/off/);
+  const third=await service.fundMainVault(id,3000);
+  assert.equal(third.transactions.filter(t=>t.metadata?.autopilotKobo).length,2);
+});
+
+it("keeps every kobo accounted for, including partial buffers",async()=>{
+  const {id,service}=await moneyFixture();
+  const {tasks}=await service.getDashboardSnapshot(id);
+  for(const cash of [0,1,13,10001,650099,4500000,5000001]){
+    const split=allocate(tasks,cash,{ids:[tasks[0].id],buffer:10001});
+    assert.equal(split.buffer+split.remaining+split.rows.reduce((n,r)=>n+r.assigned,0),cash);
+    assert.equal(split.short,Math.max(0,3900000+10001-cash));
+  }
+});
+
+it("Emergency Mode protects named essentials and priorities in a read-only scenario",async()=>{
+  const {service,id,ask}=await moneyFixture();
+  await service.fundMainVault(id,40000);
+  const before=await service.getDashboardSnapshot(id);
+  assert.match(await ask("Emergency mode"),/₦6,000 left/);
+  assert.match(await ask("I lost my job"),/₦6,000 left/);
+  assert.match(await ask("Emergency mode with ₦20,000"),/short by ₦14,000/);
+  assert.match(await ask("Emergency mode with ₦0"),/short by ₦34,000/);
+  assert.match(await ask("Emergency mode with $100"),/Try/);
+  await ask("Enable autopilot: Spotify; keep ₦5,000");
+  assert.match(await ask("Emergency mode"),/₦1,000 left/);
+  const after=await service.getDashboardSnapshot(id);
+  assert.deepEqual(after.tasks,before.tasks);
+  assert.deepEqual(after.transactions,before.transactions);
+  assert.deepEqual(after.vault,before.vault);
+});
+
+it("keeps the prior order when two bills share a name and rolls back a failed ledger write",async()=>{
+  const {service,id,ask,db}=await moneyFixture();
+  await ask("Enable autopilot: Food");
+  await service.createTask(id,{title:"Rent",tag:"Bills",taskType:"RECURRING_BILL",schedule:"MONTHLY_1ST",recipients:[{name:"Test",identifier:"123",amountNgn:10000}]});
+  assert.match(await ask("Enable autopilot: Rent"),/No settings changed/);
+  assert.match(await ask("Show Autopilot"),/is on/);
+  const before=await service.getDashboardSnapshot(id);
+  await db.db.prepare("CREATE TRIGGER fail_log BEFORE INSERT ON ledger_transactions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END").run();
+  await assert.rejects(service.fundMainVault(id,10000),/fixture failure/);
+  const after=await service.getDashboardSnapshot(id);
+  assert.equal(after.vault.mainBalanceNgn,before.vault.mainBalanceNgn);
+  assert.deepEqual(after.transactions,before.transactions);
 });
