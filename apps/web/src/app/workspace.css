@@ -69,10 +69,14 @@
   border-radius:9px;
   box-shadow:0 0 0 1px #ffffff30;
 }
-.pe-workspace { --pe-focal-white-bg:#fff; }
+.pe-workspace { --pe-focal-white-bg:#f0f7fb; --pe-focal-white-ink:#10151c; }
+.dark .pe-workspace { --pe-focal-white-bg:#f4f4f6; --pe-focal-white-ink:#111114; }
+.pe-workspace .pe-focal-white {
+  border-color: color-mix(in srgb, var(--pe-accent) 26%, var(--pe-border));
+}
 .pe-workspace aside .pe-focal-white, .pe-switch button[aria-pressed=true] {
   background:var(--pe-blue);
-  color:#181716;
+  color:#141619;
 }
 .pe-switch { display:flex; border:1px solid var(--pe-border); padding:4px; border-radius:16px; background:var(--pe-card) }
 .pe-switch button,.pe-cash button { flex:1; border-radius:12px; font-size:14px; font-weight:600; min-height:44px; transition:background .18s,color .18s; cursor:pointer }
@@ -154,10 +158,10 @@
 }
 .pe-workspace button { touch-action: manipulation; }
 .pe-workspace input,.pe-workspace textarea { font-size: 16px; }
-.pe-workspace ::selection { background: #77778066; }
+.pe-workspace ::selection { background: rgba(129, 211, 239, 0.28); }
 .pe-workspace * { scrollbar-width: thin; scrollbar-color: #77778066 transparent; }
-.pe-workspace .pe-press { transition: transform 180ms cubic-bezier(.2,.8,.2,1),background-color 180ms ease,border-color 180ms ease,box-shadow 180ms ease; }
-@media (hover:hover) {
+.pe-workspace .pe-press { transition: transform var(--pe-dur-press, 130ms) var(--pe-ease-out, cubic-bezier(.22,1,.36,1)), background-color var(--pe-dur-hover, 180ms) ease, border-color var(--pe-dur-hover, 180ms) ease, box-shadow var(--pe-dur-hover, 180ms) ease; }
+@media (hover:hover) and (pointer:fine) {
   .pe-workspace .pe-press:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 14px rgba(0,0,0,.12); }
 }
 @media (min-width:1024px) {

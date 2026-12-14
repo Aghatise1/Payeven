@@ -319,7 +319,7 @@ export function ProfileSettingsPanel({
           <div className="flex items-end">
             <button
               type="submit"
-              className="pe-press h-9 cursor-pointer rounded-xl bg-[var(--pe-invert-bg)] px-4 text-xs font-semibold text-[var(--pe-invert-ink)]"
+              className="pe-press min-h-11 cursor-pointer rounded-xl bg-[var(--pe-invert-bg)] px-4 text-xs font-semibold text-[var(--pe-invert-ink)]"
             >
               Save profile
             </button>
@@ -351,7 +351,7 @@ export function ProfileSettingsPanel({
           <button
             type="button"
             onClick={() => void handleEnrollPasskey()}
-            className="pe-press cursor-pointer rounded-xl bg-[var(--pe-invert-bg)] px-3.5 py-2 text-xs font-semibold text-[var(--pe-invert-ink)]"
+            className="pe-press min-h-11 cursor-pointer rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)]"
           >
             {passkeyEnrolled ? "Re-verify passkey" : "Set up passkey"}
           </button>
@@ -375,7 +375,7 @@ export function ProfileSettingsPanel({
                   onNotify(error instanceof Error ? error.message : "Could not connect Google.");
                 }
               }}
-              className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3.5 py-2 text-xs font-semibold"
+              className="pe-press min-h-11 cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-4 py-2 text-xs font-semibold"
             >
               {googleConnecting ? "Opening Google..." : "Connect Google"}
             </button>
@@ -491,7 +491,7 @@ export function ProfileSettingsPanel({
               type="button"
               disabled={busy}
               onClick={onRequestKillSwitch}
-              className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-50"
+              className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-50"
             >
               <Prohibit size={14} weight="bold" />
               <span>Revoke Turbo</span>
@@ -501,7 +501,7 @@ export function ProfileSettingsPanel({
               type="button"
               disabled={busy}
               onClick={onOpenTurboModal}
-              className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-50"
+              className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-50"
             >
               <Lightning size={14} weight="bold" />
               <span>Sign Turbo Mode</span>
@@ -531,16 +531,16 @@ export function ProfileSettingsPanel({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="pe-press inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium"
+            className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium"
           >
             {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
-            <span>Switch to {theme === "dark" ? "Light" : "Dark"} mode</span>
+            <span>Switch to {theme === "dark" ? "light" : "dark"} mode</span>
           </button>
 
           <button
             type="button"
             onClick={() => window.print()}
-            className="pe-press inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium"
+            className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium"
           >
             <Printer size={14} />
             <span>Print statement</span>
@@ -550,7 +550,7 @@ export function ProfileSettingsPanel({
             type="button"
             disabled={busy}
             onClick={onRequestResetDemo}
-            className="pe-press inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium disabled:opacity-50"
+            className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3.5 py-2 text-xs font-medium disabled:opacity-50"
           >
             <ArrowClockwise size={14} />
             <span>Reset demo vault</span>
