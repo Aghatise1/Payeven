@@ -47,6 +47,8 @@ async function verifyPassword(password: string, salt: string, storedHex: string)
   return crypto.timingSafeEqual(derived, expected);
 }
 
+export class AccountNotFoundError extends Error {}
+
 export class LocalAuthService implements AuthRepository {
   private readonly codes: AuthEmailCodes;
 
@@ -175,7 +177,7 @@ export class LocalAuthService implements AuthRepository {
       | undefined;
 
     if (!row) {
-      throw new Error("No account found for that email. Create an account first.");
+      throw new AccountNotFoundError("No account found for that email. Create an account first.");
     }
 
     if (!await verifyPassword(input.password, row.password_salt, row.password_hash)) {
@@ -321,12 +323,13 @@ export class LocalAuthService implements AuthRepository {
       throw new Error("Google sign-in token could not be verified. Please try again.");
     }
 
-    const { user: supaUser } = await res.json() as {
+    const { user: supaUser, provider_token } = await res.json() as {
+      provider_token?: string;
       user?: {
         id: string;
         email?: string;
         email_confirmed_at?: string;
-        identities?: Array<{ provider: string }>;
+        identities?: Array<{ provider: string; id?: string }>;
         user_metadata?: { full_name?: string; name?: string };
       };
     };
@@ -336,7 +339,22 @@ export class LocalAuthService implements AuthRepository {
       throw new Error("Google did not return a verified identity.");
     }
 
-    return { supaUser, email };
+    return { supaUser, email, providerToken: provider_token };
+  }
+
+  // A Supabase email match alone cannot prove which provider authenticated this session.
+  private async verifyGoogleMailbox(token: string | undefined, subject: string | undefined, email: string) {
+    if (!token || !subject) return false;
+    const response = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!response.ok) return false;
+    const profile = await response.json() as { sub?: string; email?: string; email_verified?: boolean; hd?: string };
+    return profile.sub === subject && profile.email_verified === true &&
+      profile.email?.trim().toLowerCase() === email &&
+      (email.endsWith("@gmail.com") || Boolean(profile.hd?.trim()));
   }
 
   public async linkSupabaseGoogleCode(user: AuthUser, code: string, verifier: string, password: string): Promise<void> {
@@ -361,8 +379,8 @@ export class LocalAuthService implements AuthRepository {
   }
 
   public async exchangeSupabaseGoogleCode(code: string, verifier: string): Promise<AuthSessionResponse> {
-    const { supaUser, email } = await this.readGoogleIdentity(code, verifier);
-    const existing = await this.db.db
+    const { supaUser, email, providerToken } = await this.readGoogleIdentity(code, verifier);
+    let existing = await this.db.db
       .prepare("SELECT * FROM users WHERE supabase_user_id = ?")
       .get(supaUser.id) as
       | {
@@ -376,6 +394,20 @@ export class LocalAuthService implements AuthRepository {
         }
       | undefined;
 
+    type GoogleAccount = NonNullable<typeof existing>;
+    // Allow a verified Google mailbox to start a PIN-locked session. Do not
+    // rewrite credentials or permanently link a provider before PIN unlock.
+    if (!existing) {
+      const candidate = await this.db.db.prepare(
+        "SELECT id FROM users WHERE email = ? AND supabase_user_id IS NULL AND email_verified_at IS NOT NULL AND pin_hash IS NOT NULL"
+      ).get(email) as { id: string } | undefined;
+      const google = supaUser.identities?.find(identity => identity.provider === "google");
+      if (candidate && await this.verifyGoogleMailbox(providerToken, google?.id, email)) {
+        existing = await this.db.db.prepare(
+          "SELECT * FROM users WHERE id = ? AND email = ? AND supabase_user_id IS NULL AND email_verified_at IS NOT NULL AND pin_hash IS NOT NULL"
+        ).get(candidate.id, email) as GoogleAccount | undefined;
+      }
+    }
     if (existing) {
       await this.db.db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?")
         .run(new Date().toISOString(), existing.id, email);

@@ -265,19 +265,40 @@ describe("PayFairService core treasury engine", () => {
         else process.env[name] = old;
       });
     }
-    const email = "link-test@example.test";
+    const email = "link-test@gmail.com";
     const password = "synthetic-verified-password";
     const code = await codes.issue(email, "signup");
     assert.ok(code);
     const session = await auth.signUp({ name: "Google Test", email, password, code });
     const user = await auth.setupPin(session.user.id, "2468");
     let googleEmail = "different@example.test";
-    t.mock.method(globalThis, "fetch", async () => Response.json({
-      user: { id: "synthetic-google-id", email: googleEmail, email_confirmed_at: "2026-01-01", identities: [{ provider: "google" }] },
-    }));
+    let supabaseId = "synthetic-google-id";
+    const profile = { sub: "other", email, email_verified: true };
+    t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      if (url === "https://openidconnect.googleapis.com/v1/userinfo") {
+        assert.equal(new Headers(init.headers).get("Authorization"), "Bearer synthetic-provider-token");
+        return Response.json(profile);
+      }
+      return Response.json({
+        provider_token: "synthetic-provider-token",
+        user: { id: supabaseId, email: googleEmail, email_confirmed_at: "2026-01-01", identities: [{ provider: "google", id: "verified-sub" }] },
+      });
+    });
     await assert.rejects(auth.linkSupabaseGoogleCode(user, "code", "verifier", password), /matches your PayEven email/);
     googleEmail = email;
     await assert.rejects(auth.exchangeSupabaseGoogleCode("code", "verifier"), /Connect Google in Settings/);
+    profile.sub = "verified-sub";
+    profile.email_verified = false;
+    await assert.rejects(auth.exchangeSupabaseGoogleCode("code", "verifier"), /Connect Google in Settings/);
+    profile.email_verified = true;
+    profile.email = "different@gmail.com";
+    await assert.rejects(auth.exchangeSupabaseGoogleCode("code", "verifier"), /Connect Google in Settings/);
+    profile.email = email;
+    const returning = await auth.exchangeSupabaseGoogleCode("code", "verifier");
+    assert.equal(returning.user.id, user.id);
+    assert.equal(returning.user.vaultId, user.vaultId);
+    assert.equal(await auth.pinAccess(returning.token, returning.user), "unlock");
+    assert.equal((await auth.login({ email, password })).user.id, user.id);
     await assert.rejects(auth.linkSupabaseGoogleCode(user, "code", "verifier", "wrong-password"), /Incorrect PayEven password/);
     await auth.linkSupabaseGoogleCode(user, "code", "verifier", password);
     const googleSession = await auth.exchangeSupabaseGoogleCode("code", "verifier");
@@ -291,6 +312,13 @@ describe("PayFairService core treasury engine", () => {
     await auth.resetPassword(email, reset, newPassword);
     assert.equal((await auth.login({ email, password: newPassword })).user.id, user.id);
     assert.equal((await auth.exchangeSupabaseGoogleCode("code", "verifier")).user.id, user.id);
+    supabaseId = "another-google-id";
+    await assert.rejects(auth.exchangeSupabaseGoogleCode("code", "verifier"), /Connect Google in Settings/);
+    googleEmail = "another-account@example.test";
+    const first = await auth.exchangeSupabaseGoogleCode("code", "verifier");
+    assert.notEqual(first.user.vaultId, user.vaultId);
+    assert.equal(await auth.pinAccess(first.token, first.user), "setup");
+    assert.equal((await auth.exchangeSupabaseGoogleCode("code", "verifier")).user.id, first.user.id);
     await db.close();
   });
 

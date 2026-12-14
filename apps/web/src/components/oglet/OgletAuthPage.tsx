@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { memo, useEffect, useRef, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
-import { getSavedAuthToken, payfairApi, prepareHostedApi } from "@/lib/api";
+import { ApiRequestError, getSavedAuthToken, payfairApi, prepareHostedApi } from "@/lib/api";
 import s from "./OgletAuthPage.module.css";
 
 interface OgletAuthPageProps {
@@ -376,10 +376,17 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     prepareDashboard();
 
     try {
-      if (mode === "signup" && verificationEmail !== email.trim().toLowerCase()) {
-        const { required } = await payfairApi.requestEmailCode(email.trim(), "signup");
+      if (mode === "signup" && verificationEmail !== submittedEmail.toLowerCase()) {
+        try {
+          await payfairApi.authLogin({ email: submittedEmail, password: submittedPassword });
+          router.replace("/dashboard");
+          return;
+        } catch (error) {
+          if (!(error instanceof ApiRequestError && error.status === 404)) throw error;
+        }
+        const { required } = await payfairApi.requestEmailCode(submittedEmail, "signup");
         if (required) {
-          setVerificationEmail(email.trim().toLowerCase());
+          setVerificationEmail(submittedEmail.toLowerCase());
           setEmailCode("");
           return;
         }
@@ -390,7 +397,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
               name: name.trim(),
               email: submittedEmail,
               password: submittedPassword,
-              code: verificationEmail === email.trim().toLowerCase() ? emailCode : undefined,
+              code: verificationEmail === submittedEmail.toLowerCase() ? emailCode : undefined,
             })
           : await payfairApi.authLogin({
               email: submittedEmail,

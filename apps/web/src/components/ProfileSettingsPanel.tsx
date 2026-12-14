@@ -16,6 +16,7 @@ import {
   PaperPlaneTilt,
   Printer,
   Prohibit,
+  SignOut,
   Sun,
   Wallet,
 } from "@phosphor-icons/react";
@@ -29,6 +30,7 @@ import {
 } from "@payfair/shared";
 
 interface ProfileSettingsPanelProps {
+  onSignOut: () => Promise<void>;
   authUser: AuthUser | null;
   vault: VaultAccount;
   stellarNetwork: string;
@@ -54,6 +56,7 @@ const TIMEZONES = [
 ];
 
 export function ProfileSettingsPanel({
+  onSignOut,
   authUser,
   vault,
   stellarNetwork,
@@ -377,6 +380,13 @@ export function ProfileSettingsPanel({
               {googleConnecting ? "Opening Google..." : "Connect Google"}
             </button>
           </div>
+        )}
+
+        {authUser && (
+          <button type="button" onClick={onSignOut}
+            className="pe-press mt-4 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-4 text-sm font-semibold hover:bg-[var(--pe-subtle)]">
+            <SignOut size={17} aria-hidden="true" /> Sign out
+          </button>
         )}
 
         {passkeyStatus && (

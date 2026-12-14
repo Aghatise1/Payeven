@@ -740,9 +740,9 @@ export function DashboardClient() {
             ? { duration: 0 }
             : { duration: 0.22, ease: [0.23, 1, 0.32, 1] }
         }
-        className="pe-glass-chrome hidden shrink-0 flex-col justify-between overflow-hidden border-r border-[var(--pe-border)] lg:sticky lg:top-0 lg:flex lg:h-screen"
+        className="pe-glass-chrome hidden shrink-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain border-r border-[var(--pe-border)] lg:sticky lg:top-0 lg:flex lg:h-dvh"
       >
-        <div className={sidebarCollapsed ? "p-3" : "p-4"}>
+        <div className={`flex min-h-48 flex-1 flex-col ${sidebarCollapsed ? "p-3" : "p-4"}`}>
           <div
             className={`flex items-center ${
               sidebarCollapsed ? "flex-col gap-3" : "justify-between gap-2 px-1"
@@ -780,7 +780,7 @@ export function DashboardClient() {
 
           <nav
             aria-label="Vault navigation"
-            className="mt-6 flex flex-col gap-1"
+            className="mt-6 flex min-h-0 flex-col gap-1 overflow-y-auto py-1 [scrollbar-width:thin] [&>*]:shrink-0"
           >
             {!sidebarCollapsed && (
               <p className="px-3 pb-1 text-[10px] font-semibold tracking-wider text-[var(--pe-muted)] uppercase">
@@ -796,6 +796,7 @@ export function DashboardClient() {
                   <button
                     key={item.id}
                     type="button"
+                    aria-label={item.label}
                     title={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setActiveTab(item.id)}
                     className={`pe-press relative flex cursor-pointer items-center rounded-xl text-[13px] font-medium transition-colors ${
@@ -855,6 +856,7 @@ export function DashboardClient() {
                   <button
                     key={item.id}
                     type="button"
+                    aria-label={item.label}
                     title={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setActiveTab(item.id)}
                     className={`pe-press relative flex cursor-pointer items-center rounded-xl text-[13px] font-medium transition-colors ${
@@ -886,7 +888,7 @@ export function DashboardClient() {
         </div>
 
         <div
-          className={`border-t border-[var(--pe-border)] text-xs ${
+          className={`shrink-0 border-t border-[var(--pe-border)] text-xs ${
             sidebarCollapsed ? "flex flex-col items-center gap-3 p-3" : "p-4"
           }`}
         >
@@ -1044,7 +1046,7 @@ export function DashboardClient() {
                     ? { duration: 0 }
                     : { type: "spring", duration: 0.3, bounce: 0 }
                 }
-                className="pe-glass-chrome fixed inset-y-0 left-0 z-50 flex w-[276px] max-w-[82vw] flex-col justify-between overflow-y-auto border-r border-[var(--pe-border-strong)] p-4 shadow-2xl lg:hidden"
+                className="pe-glass-chrome fixed inset-y-0 left-0 z-50 flex w-[276px] max-w-[82vw] flex-col justify-between overflow-y-auto overscroll-contain [&>*]:shrink-0 border-r border-[var(--pe-border-strong)] p-4 shadow-2xl lg:hidden"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 px-1">
@@ -1524,6 +1526,7 @@ export function DashboardClient() {
 
           {activeTab === "settings" && (
             <ProfileSettingsPanel
+              onSignOut={handleLogout}
               authUser={authUser}
               vault={vault}
               stellarNetwork={systemMeta.stellarNetwork}
