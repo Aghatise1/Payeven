@@ -788,6 +788,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
               Already a member? <Link prefetch={false} href="/login">Log in</Link>
             </>
           )}
+          {" · "}<a href="/privacy.html">Privacy policy</a>
         </p>
       </main>
     </div>
