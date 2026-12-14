@@ -1,3 +1,4 @@
+import { quoteImpact } from "../services/bobBillCheck.js";
 import { followup, isFollowup } from "../services/bobPlanning.js";
 import { normalizeBobQuestion } from "../services/bobQuestions.js";
 import {getRate, unavailable} from "../services/naira.js";
@@ -563,6 +564,11 @@ export function createPayFairRouter(
     }).parse(req.body);
     const walletReply = await bobWalletReply(user.vaultId, message, selection);
     if (walletReply) {
+      const review = walletReply.actions.find(a => a.kind === "review_wallet");
+      if (review?.kind === "review_wallet" && review.amountNgn > 0) {
+        const impact = quoteImpact(await service.billPlan(user.vaultId), review.amountNgn);
+        if (impact) walletReply.text += "\n\n" + impact;
+      }
       res.json(walletReply);
       return;
     }

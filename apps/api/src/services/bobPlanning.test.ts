@@ -1,3 +1,4 @@
+import { quoteImpact } from "./bobBillCheck.js";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { AgentTask, VirtualSubCard } from "@payfair/shared";
@@ -134,4 +135,45 @@ it("answers from recorded simulations and never repeats a debit",async()=>{
   assert.match((await buildBobReplyAsync("Did I buy ETH?",current)).text,/no matching/);
   assert.deepEqual(answer.actions,[]);
   assert.equal((await service.getDashboardSnapshot(id)).vault.mainBalanceNgn,4500);
+});
+
+it("checks a purchase and requested buffer against scheduled bills without changing the account", async () => {
+  const {service, snapshot} = await setup();
+  const id = snapshot.vault.id;
+  await service.fundMainVault(id, 50000);
+  for (const [title, amountNgn, schedule] of [
+    ["Rent", 30000, "MONTHLY_1ST"], ["Spotify", 1000, "WEEKLY"], ["Manual", 9000, "MANUAL"],
+  ] as const) {
+    await service.createTask(id, {title, tag:"Bills", taskType:"RECURRING_BILL", schedule,
+      recipients:[{name:"Test",identifier:"0123456789", amountNgn}]});
+  }
+  const before = await service.getDashboardSnapshot(id);
+  const ask = async (q:string) => (await buildBobReplyAsync(q, before)).text;
+  assert.match(await ask("How much can I spend after bills?"), /₦16,000/);
+  assert.match(await ask("Can I spend ₦15,500 and keep ₦5,000 aside?"), /₦4,500 short.*\n.*\n.*₦11,000/);
+  assert.match(await ask("Can I spend ₦16,000 and still cover my bills?"), /₦0 left/);
+  assert.match(await ask("What if I spend ₦16,000.01?"), /₦0.01 short/);
+  assert.match(await ask("What if I skip Spotify?"), /₦4,000.*\n.*₦20,000/);
+  assert.match(await ask("What if I skip Gym?"), /couldn’t match/);
+  const plan = await service.billPlan(id);
+  assert.equal(plan.tasks.length, 2);
+  assert.ok(plan.tasks.every(t => !("recipients" in t)));
+  assert.match(quoteImpact(plan, 20000), /₦4,000 short.*₦16,000/);
+  assert.match(quoteImpact(plan, 51000), /₦1,000 more/);
+  assert.match(quoteImpact({...plan,balance:30000}, 500), /already ₦4,000 short/);
+  const after = await service.getDashboardSnapshot(id);
+  assert.deepEqual(after.tasks,before.tasks);
+  assert.deepEqual(after.transactions,before.transactions);
+  assert.equal(after.vault.mainBalanceNgn,50000);
+});
+
+it("does not guess ambiguous bills, mixed currencies or malformed amounts",async()=>{
+  const {snapshot}=await setup();
+  snapshot.tasks=["Rent home","Rent office"].map(title=>({title,tag:"Bills",status:"ACTIVE",schedule:"ONE_TIME",totalAmountNgn:10} as AgentTask));
+  assert.match((await buildBobReplyAsync("What if I pause rent?",snapshot)).text,/More than one/);
+  for (const q of ["Can I spend ₦1,00?", "Can I spend $10?", "What if I spend ₦30 or ₦40?"]) {
+    const reply=await buildBobReplyAsync(q,snapshot);
+    assert.match(reply.text,/Try/);
+    assert.deepEqual(reply.actions,[]);
+  }
 });

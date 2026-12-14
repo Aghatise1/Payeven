@@ -428,6 +428,24 @@ export class PayFairService {
     return await this.getDashboardSnapshot(vaultId);
   }
 
+  // A wallet preview needs only the balance and scheduled amounts, never recipients.
+  public async billPlan(vaultId: string) {
+    return this.db.db.transaction(async () => {
+      const { main_balance_ngn } = await this.getVaultRowOrThrow(vaultId);
+      const rows = await this.db.db.prepare(
+        "SELECT title, status, schedule, total_amount_ngn FROM agent_tasks WHERE vault_id = ? AND status = 'ACTIVE' AND schedule != 'MANUAL'"
+      ).all(vaultId);
+      return {
+        balance: Number(main_balance_ngn),
+        tasks: rows.map(row => ({
+          title: String(row.title), status: "ACTIVE" as const,
+          schedule: row.schedule as AgentTask["schedule"],
+          totalAmountNgn: Number(row.total_amount_ngn),
+        })),
+      };
+    });
+  }
+
   public async getDashboardSnapshot(vaultId: string): Promise<DashboardSnapshot> {
     const { vaultRow, cards, tasks, proposals, transactions, simulatedHistory } = await this.db.db.transaction(async () => ({
       vaultRow: await this.getVaultRowOrThrow(vaultId),

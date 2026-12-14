@@ -1,3 +1,4 @@
+import { billCheck, scheduled, estimate } from "./bobBillCheck.js";
 import type { BobChatReply, BobWalletDraft, DashboardSnapshot } from "@payfair/shared";
 import { draftBobRequest } from "./bobDraft.js";
 import { normalizeBobQuestion } from "./bobQuestions.js";
@@ -58,8 +59,8 @@ function parseNgn(raw:string) {
 }
 
 function forecast(snapshot:DashboardSnapshot, extra=0):BobChatReply {
-  const active = snapshot.tasks.filter(t => t.status === "ACTIVE" && t.schedule !== "MANUAL");
-  const cost = (t: typeof active[number]) => t.totalAmountNgn * (t.schedule === "WEEKLY" ? 4 : 1);
+  const active = snapshot.tasks.filter(scheduled);
+  const cost = (t: typeof active[number]) => estimate(t) / 100;
   const essential = (t: typeof active[number]) => /\b(?:rent|electricity|utility|utilities|school|food|medicine|internet|wi-?fi|water)\b/i.test(t.title+" "+t.tag);
   const total = active.reduce((n,t)=>n+cost(t),0);
   const available = snapshot.vault.mainBalanceNgn + extra;
@@ -77,6 +78,8 @@ function forecast(snapshot:DashboardSnapshot, extra=0):BobChatReply {
 }
 
 export function planningReply(q:string,s:DashboardSnapshot):BobChatReply|null {
+  const impact = billCheck(q, s);
+  if (impact) return impact;
   if (budgetFollowup.test(q)) return followup(q, [], s);
   const asset = q.match(/\b(btc|bitcoin|ethereum|eth|solana|sol|usdc|usdt|xlm|stellar|bonk|pol|sui|jup|ton|wif|pyth)\b/i)?.[1].toUpperCase();
   const aliases: Record<string,string> = { BITCOIN:"BTC", ETHEREUM:"ETH", SOLANA:"SOL", STELLAR:"XLM" };
