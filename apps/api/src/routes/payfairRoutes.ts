@@ -26,7 +26,7 @@ import {
   sendSecurityAlertEmail,
   sendWelcomeEmail,
 } from "../services/emailService.js";
-import type { AuthRepository } from "../services/authService.js";
+import { AccountNotFoundError, type AuthRepository } from "../services/authService.js";
 import type { MultiWalletService } from "../services/multiWalletService.js";
 import type { PayFairService } from "../services/payfairService.js";
 import type { PriceTriggerService } from "../services/priceTriggerService.js";
@@ -193,8 +193,12 @@ export function createPayFairRouter(
       "/auth/login",
       asyncHandler(async (req, res) => {
         const input = LoginSchema.parse(req.body);
-        const session = await auth.login(input);
-        res.json(session);
+        try {
+          res.json(await auth.login(input));
+        } catch (error) {
+          if (!(error instanceof AccountNotFoundError)) throw error;
+          res.status(404).json({ error: error.message });
+        }
       })
     );
 
