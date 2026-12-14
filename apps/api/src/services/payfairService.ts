@@ -1293,8 +1293,16 @@ export class PayFairService {
       );
       txHash = res.stellarTxHash;
     } else if (proposal.actionType === "RUN_TASK" && proposal.taskId) {
-      const res = await this.executeTaskNow(vaultId, proposal.taskId, true);
-      txHash = res.stellarTxHash;
+      const taskId = proposal.taskId;
+      await this.db.db.transaction(async () => {
+        await this.db.db.lockRow("vaults", vaultId);
+        // Claim once. A failed balance check rolls the claim back.
+        const claim = await this.db.db.prepare(
+          "UPDATE agent_proposals SET status = 'APPROVED', resolved_at = ? WHERE id = ? AND vault_id = ? AND status = 'PENDING_APPROVAL'"
+        ).run(new Date().toISOString(), proposalId, vaultId);
+        if (claim.changes) await this.executeTaskNow(vaultId, taskId, proposalId);
+      });
+      return this.getDashboardSnapshot(vaultId);
     }
 
     await this.db.db
@@ -1313,7 +1321,7 @@ export class PayFairService {
     await this.getVaultRowOrThrow(vaultId);
     await this.db.db
       .prepare(
-        "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE id = ? AND vault_id = ?"
+        "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE id = ? AND vault_id = ? AND status = 'PENDING_APPROVAL'"
       )
       .run(new Date().toISOString(), proposalId, vaultId);
     return await this.getDashboardSnapshot(vaultId);
@@ -1361,10 +1369,13 @@ export class PayFairService {
   }
 
   public async deleteTask(vaultId: string, taskId: string): Promise<DashboardSnapshot> {
-    await this.getVaultRowOrThrow(vaultId);
-    await this.db.db
-      .prepare("DELETE FROM agent_tasks WHERE id = ? AND vault_id = ?")
-      .run(taskId, vaultId);
+    await this.db.db.transaction(async () => {
+      await this.db.db.lockRow("vaults", vaultId);
+      await this.db.db.prepare(
+        "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE vault_id = ? AND task_id = ? AND status = 'PENDING_APPROVAL'"
+      ).run(new Date().toISOString(), vaultId, taskId);
+      await this.db.db.prepare("DELETE FROM agent_tasks WHERE id = ? AND vault_id = ?").run(taskId, vaultId);
+    });
     return await this.getDashboardSnapshot(vaultId);
   }
 
@@ -1385,6 +1396,14 @@ export class PayFairService {
     receiptUrl: string | null;
     snapshot: DashboardSnapshot;
   }> {
+    const result = await this.db.db.transaction(async () => {
+      await this.db.db.lockRow("vaults", vaultId);
+      return this.triggerLocked(vaultId, taskId);
+    });
+    return { ...result, snapshot: await this.getDashboardSnapshot(vaultId) };
+  }
+
+  private async triggerLocked(vaultId: string, taskId: string) {
     const vaultRow = await this.getVaultRowOrThrow(vaultId);
     const task = (await this.listTasks(vaultId)).find((t) => t.id === taskId);
     if (!task) throw new Error("Task not found.");
@@ -1393,13 +1412,24 @@ export class PayFairService {
       ? (JSON.parse(vaultRow.turbo_policy_json) as TurboPolicy)
       : null;
 
+    if (task.status !== "ACTIVE") throw new Error("Only active bills can be paid.");
+    const monthStart = new Date().toISOString().slice(0, 7) + "-01T00:00:00.000Z";
+    const month = turboPolicy && await this.db.db.prepare(
+      "SELECT SUM(amount_ngn) AS spent FROM ledger_transactions WHERE vault_id = ? AND kind = 'TASK_BATCH_PAYOUT' AND status IN ('SIMULATED','SETTLED') AND created_at >= ?"
+    ).get(vaultId, monthStart);
     const turboAllows =
       vaultRow.autonomy_mode === "TURBO" &&
       turboPolicy !== null &&
       !turboPolicy.killSwitchActive &&
+      turboPolicy.allowedTags.includes(task.tag) &&
+      Math.round(Number(month?.spent ?? 0) * 100) + Math.round(task.totalAmountNgn * 100) <= Math.round(turboPolicy.maxMonthlyNgn * 100) &&
       task.totalAmountNgn <= turboPolicy.maxPerTxNgn;
 
     if (!turboAllows) {
+      const pending = await this.db.db.prepare(
+        "SELECT id FROM agent_proposals WHERE vault_id = ? AND task_id = ? AND action_type = 'RUN_TASK' AND status = 'PENDING_APPROVAL'"
+      ).get(vaultId, taskId);
+      if (pending) return { mode: "QUEUED_FOR_APPROVAL" as const, stellarTxHash: null, receiptUrl: null };
       const now = new Date().toISOString();
       await this.db.db
         .prepare(
@@ -1413,8 +1443,8 @@ export class PayFairService {
           this.db.generateId("prop"),
           vaultId,
           "RUN_TASK",
-          `Approve "${task.title}" (${task.recipients.length} recipient${task.recipients.length === 1 ? "" : "s"})`,
-          `Ask-First safety is ON. Approving executes an atomic Stellar batch payment of ₦${task.totalAmountNgn.toLocaleString("en-NG")} tagged "${task.tag}".`,
+          `₦${task.totalAmountNgn.toLocaleString("en-NG")} · "${task.title}" (${task.recipients.length} recipient${task.recipients.length === 1 ? "" : "s"})`,
+          `Review the ${task.tag} payment. This demo uses Stellar Testnet or a simulation.`,
           task.linkedCardId,
           task.id,
           task.totalAmountNgn,
@@ -1426,34 +1456,27 @@ export class PayFairService {
         );
 
       return {
-        mode: "QUEUED_FOR_APPROVAL",
+        mode: "QUEUED_FOR_APPROVAL" as const,
         stellarTxHash: null,
         receiptUrl: null,
-        snapshot: await this.getDashboardSnapshot(vaultId),
       };
     }
 
-    const res = await this.executeTaskNow(vaultId, taskId, false);
-    return {
-      mode: "EXECUTED",
-      stellarTxHash: res.stellarTxHash,
-      receiptUrl: res.receiptUrl,
-      snapshot: res.snapshot,
-    };
+    const res = await this.executeTaskNow(vaultId, taskId);
+    return { mode: "EXECUTED" as const, ...res };
   }
 
   private async executeTaskNow(
     vaultId: string,
     taskId: string,
-    fromApproval: boolean
+    proposalId?: string
   ): Promise<{
     stellarTxHash: string | null;
     receiptUrl: string | null;
-    snapshot: DashboardSnapshot;
   }> {
     const vaultRow = await this.getVaultRowOrThrow(vaultId);
     const task = (await this.listTasks(vaultId)).find((t) => t.id === taskId);
-    if (!task) throw new Error("Task not found.");
+    if (!task || task.status !== "ACTIVE") throw new Error("Only active bills can be paid.");
 
     if (task.totalAmountNgn > vaultRow.main_balance_ngn) {
       throw new Error(
@@ -1494,7 +1517,7 @@ export class PayFairService {
         tag: task.tag,
         taskType: task.taskType,
         executedAt: now,
-        executionMode: fromApproval ? "ASK_FIRST_APPROVED" : "TURBO_AUTONOMOUS",
+        executionMode: proposalId ? "ASK_FIRST_APPROVED" : "TURBO_AUTONOMOUS",
         totalAmountNgn: task.totalAmountNgn,
         stellarTxHash: settlement.txHash,
         stellarExplorerUrl: settlement.explorerUrl,
@@ -1506,7 +1529,11 @@ export class PayFairService {
               : `PF-PAY-${String(88210 + i * 19)}`,
         })),
       }
-    );
+    ).catch(() => {
+      // A receipt export failure must not undo a confirmed payment or invite a second debit.
+      console.warn("Batch receipt export failed. Payment retained in the ledger.");
+      return null;
+    });
 
     await this.recordLedger({
       vaultId,
@@ -1518,16 +1545,23 @@ export class PayFairService {
       stellarTxHash: settlement.txHash,
       metadata: {
         taskId: task.id,
+        proposalId,
         recipientCount: task.recipients.length,
-        receiptUrl: receipt.url,
+        receiptUrl: receipt?.url ?? null,
         note: settlement.note,
       },
     });
 
+    // Retire older duplicate requests, including a queue superseded by Turbo.
+    await this.db.db.prepare(
+      "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE vault_id = ? AND task_id = ? AND action_type = 'RUN_TASK' AND status = 'PENDING_APPROVAL'"
+    ).run(now, vaultId, taskId);
+    if (proposalId) await this.db.db.prepare(
+      "UPDATE agent_proposals SET stellar_tx_hash = ? WHERE id = ? AND vault_id = ?"
+    ).run(settlement.txHash, proposalId, vaultId);
     return {
       stellarTxHash: settlement.txHash,
-      receiptUrl: receipt.url,
-      snapshot: await this.getDashboardSnapshot(vaultId),
+      receiptUrl: receipt?.url ?? null,
     };
   }
 
@@ -1732,9 +1766,9 @@ export class PayFairService {
   private async listProposals(vaultId: string): Promise<AgentProposal[]> {
     const rows = await this.db.db
       .prepare(
-        "SELECT * FROM agent_proposals WHERE vault_id = ? ORDER BY created_at DESC LIMIT 30"
+        "SELECT * FROM agent_proposals WHERE vault_id = ? AND (status = 'PENDING_APPROVAL' OR id IN (SELECT id FROM agent_proposals WHERE vault_id = ? ORDER BY created_at DESC LIMIT 30)) ORDER BY created_at DESC"
       )
-      .all(vaultId) as Array<Record<string, unknown>>;
+      .all(vaultId, vaultId) as Array<Record<string, unknown>>;
 
     const cardsById = new Map((await this.listCards(vaultId)).map((c) => [c.id, c]));
 

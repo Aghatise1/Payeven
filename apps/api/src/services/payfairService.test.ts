@@ -770,3 +770,66 @@ describe("PayFairService core treasury engine", () => {
     assert.match(dateReply.text, /Africa\/Lagos/);
   });
 });
+
+async function paymentFixture() {
+  const service = createTestService();
+  const id = (await service.createEmptyVault("Test")).vault.id;
+  const bill = async (title: string, tag = "Bills", amountNgn = 4500) => {
+    const state = await service.createTask(id, {
+      title, tag, taskType: "RECURRING_BILL", schedule: "ONE_TIME",
+      recipients: [{ name: "Test recipient", identifier: "0123456789", amountNgn }],
+    });
+    return state.tasks.find(t => t.title === title)!.id;
+  };
+  return {service, id, bill};
+}
+
+it("queues once, rolls back insufficient funds and prevents duplicate approvals", async () => {
+  const {service, id, bill} = await paymentFixture();
+  const task = await bill("Spotify");
+  await Promise.all([service.triggerTask(id, task), service.triggerTask(id, task)]);
+  const queued = await service.getDashboardSnapshot(id);
+  assert.equal(queued.proposals.length, 1);
+  const request = queued.proposals[0].id;
+  await assert.rejects(service.approveProposal(id, request), /Insufficient/);
+  const funded = await service.fundMainVault(id, 10000);
+  assert.equal(funded.proposals[0].status, "PENDING_APPROVAL");
+  await Promise.all([service.approveProposal(id, request), service.approveProposal(id, request)]);
+  const result = await service.rejectProposal(id, request);
+  assert.equal(result.proposals[0].status, "APPROVED");
+  assert.equal(result.vault.mainBalanceNgn, 5500);
+  assert.equal(result.transactions.filter(tx => tx.metadata?.proposalId === request).length, 1);
+  await assert.rejects(service.triggerTask(id, task), /active/);
+});
+
+it("respects Turbo categories and serialises competing payments against the monthly cap", async () => {
+  const {service, id, bill} = await paymentFixture();
+  await service.fundMainVault(id, 25000);
+  await service.signTurboAgreement(id, {signerName:"Test User", allowedTags:["Bills"], maxPerTxNgn:5000, maxMonthlyNgn:7000});
+  const other = await bill("Music", "Subscriptions");
+  const queued = await service.triggerTask(id, other);
+  assert.equal(queued.mode, "QUEUED_FOR_APPROVAL");
+  await service.rejectProposal(id, queued.snapshot.proposals[0].id);
+  await service.approveProposal(id, queued.snapshot.proposals[0].id);
+  const a = await bill("Internet");
+  const b = await bill("Electricity");
+  const runs = await Promise.all([service.triggerTask(id, a),service.triggerTask(id, b)]);
+  assert.deepEqual(runs.map(r => r.mode).sort(), ["EXECUTED", "QUEUED_FOR_APPROVAL"]);
+  assert.equal((await service.getDashboardSnapshot(id)).vault.mainBalanceNgn, 20500);
+});
+
+it("retires a deleted bill and keeps a payment if receipt export fails", async (t) => {
+  const {service, id, bill} = await paymentFixture();
+  const task = await bill("Old bill");
+  await service.triggerTask(id, task);
+  const deleted = await service.deleteTask(id, task);
+  assert.ok(!deleted.proposals.some(p => p.status === "PENDING_APPROVAL"));
+  await service.fundMainVault(id, 10000);
+  const queued = await service.triggerTask(id, await bill("New bill"));
+  const proposal = queued.snapshot.proposals.find(p => p.status === "PENDING_APPROVAL")!;
+  t.mock.method(LocalStorageProvider.prototype, "putJsonReceipt", async () => { throw new Error("offline"); });
+  await service.approveProposal(id, proposal.id);
+  const retry = await service.approveProposal(id, proposal.id);
+  assert.equal(retry.vault.mainBalanceNgn, 5500);
+  assert.equal(retry.transactions.find(tx => tx.metadata?.proposalId === proposal.id)?.metadata?.receiptUrl, null);
+});

@@ -194,7 +194,7 @@ export function ReceiptModal({
                   ? "Blocked by PayEven Guard"
                   : transaction.status === "SETTLED"
                     ? "Verified & Settled"
-                    : "Recorded on Ledger"}
+                    : "Simulation · No funds sent"}
               </span>
             </div>
 
@@ -203,7 +203,7 @@ export function ReceiptModal({
                 ? formatNgn(transaction.amountNgn)
                 : "Policy Action"}
             </p>
-            {transaction.amountXlm > 0 && (
+            {transaction.status === "SETTLED" && transaction.stellarTxHash && transaction.amountXlm > 0 && (
               <p className="mt-1 font-mono text-xs text-[var(--pe-muted)] tabular-nums">
                 &asymp; {transaction.amountXlm.toFixed(4)} XLM on Stellar Testnet
               </p>
@@ -272,7 +272,7 @@ export function ReceiptModal({
             )}
             {recipientCount !== null && (
               <div className="flex items-center justify-between gap-4 py-1.5">
-                <dt className="text-[var(--pe-muted)]">Recipients settled</dt>
+                <dt className="text-[var(--pe-muted)]">Recipients</dt>
                 <dd className="text-right font-mono tabular-nums">
                   {recipientCount}
                 </dd>
@@ -291,8 +291,9 @@ export function ReceiptModal({
             <div className="flex items-center justify-between gap-4 py-1.5">
               <dt className="text-[var(--pe-muted)]">Vault address</dt>
               <dd className="text-right font-mono text-[11px]">
-                {vault.stellarPublicKey.slice(0, 8)}...
-                {vault.stellarPublicKey.slice(-6)}
+                {vault.stellarPublicKey
+                  ? vault.stellarPublicKey.slice(0, 8) + "…" + vault.stellarPublicKey.slice(-6)
+                  : "No linked address"}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-4 py-1.5">

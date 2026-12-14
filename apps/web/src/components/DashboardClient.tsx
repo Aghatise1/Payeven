@@ -465,11 +465,21 @@ export function DashboardClient({ initial }: {
       );
       setSnapshot(updated);
       const resolved = updated.proposals.find((p) => p.id === proposalId);
-      const latestTx = updated.transactions[0] ?? null;
+      if (resolved?.status !== "APPROVED") {
+        notify("This request is no longer pending. Check your activity.");
+        return;
+      }
+      const latestTx = resolved.actionType === "RUN_TASK"
+        ? updated.transactions.find(tx => tx.metadata?.proposalId === proposalId) ?? null
+        : updated.transactions[0] ?? null;
       notify(
         cancellationMemo
           ? "Plan canceled with memo and idle balance swept to Yield."
-          : "Approved. Action settled on Testnet.",
+          : resolved.stellarTxHash
+            ? "Approved. Testnet transaction confirmed."
+            : latestTx?.status === "SIMULATED"
+              ? "Payment simulated. No funds were sent."
+              : "Approved. No network confirmation.",
         stellarExplorerTxUrl(resolved?.stellarTxHash ?? null),
         latestTx
       );
@@ -1268,7 +1278,7 @@ export function DashboardClient({ initial }: {
             aria-live="polite"
             className="border-b border-amber-500/30 bg-amber-500/12 px-4 py-2.5 text-center text-xs font-medium text-amber-900 dark:text-amber-200"
           >
-            You&apos;re offline. Your typed drafts stay safe—actions will wait until your connection returns.
+            You&apos;re offline. Reconnect and check your activity before retrying a payment.
           </div>
         )}
 
@@ -1381,12 +1391,12 @@ export function DashboardClient({ initial }: {
                   setSnapshot(res.snapshot);
                   if (res.mode === "QUEUED_FOR_APPROVAL") {
                     setActiveTab("alerts");
-                    notify("Queued under Alerts for confirmation.");
+                    notify("Review the amount in Approvals.");
                   } else {
                     notify(
-                      "Paid atomically on Testnet.",
+                      res.stellarTxHash ? "Testnet transaction confirmed." : "Payment simulated. No funds were sent.",
                       stellarExplorerTxUrl(res.stellarTxHash),
-                      res.snapshot.transactions[0] ?? null
+                      res.snapshot.transactions.find(tx => tx.metadata?.taskId === taskId) ?? null
                     );
                   }
                 });
