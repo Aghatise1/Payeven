@@ -1,3 +1,4 @@
+import { personalReply } from "./bobInsights.js";
 import { allocate, subscriptionDNA } from "./bobMoneyTools.js";
 import { quoteImpact } from "./bobBillCheck.js";
 import assert from "node:assert/strict";
@@ -283,4 +284,97 @@ it("keeps the prior order when two bills share a name and rolls back a failed le
   const after=await service.getDashboardSnapshot(id);
   assert.equal(after.vault.mainBalanceNgn,before.vault.mainBalanceNgn);
   assert.deepEqual(after.transactions,before.transactions);
+});
+
+const monday = Date.parse("2026-12-14T12:00:00Z");
+async function insightsFixture() {
+  const {db,service,snapshot} = await setup();
+  const id = snapshot.vault.id;
+  const other = (await service.createEmptyVault("Ben")).vault.id;
+  const ask = async (q:string, at=monday, account=id) =>
+    (await personalReply(db.db,account,q,at))?.text ?? "";
+  const add = async (stamp:string,n:number,kind="CARD_CHARGE",status="SETTLED",account=id,
+    title="Approved Spotify on Music (•••• 1234)") =>
+    db.db.prepare("INSERT INTO ledger_transactions (id,vault_id,kind,title,amount_ngn,amount_xlm,tag,status,created_at) VALUES (?,?,?,?,?,0,?,?,?)")
+      .run(db.generateId("tx"),account,kind,title,n,"Music",status,new Date(stamp).toISOString());
+  return {ask,add,db,id,other,service};
+}
+
+it("saves only explicit targets and supports selective deletion per account", async () => {
+  const {ask,other} = await insightsFixture();
+  for (const bad of ["remember my PIN is 1234","remember my weekly budget is ₦1,00","remember my weekly budget is ₦0","remember my weekly budget is ₦10?"])
+    assert.doesNotMatch(await ask(bad),/Saved|1234/);
+  assert.match(await ask("Show Bob memory"),/No saved goals/);
+  assert.match(await ask("Remember my weekly spending limit is ₦25,000"),/Saved/);
+  assert.match(await ask("Remember I want to save NGN 52,000 monthly"),/52,000/);
+  assert.match(await ask("What do you remember about me?"),/25,000[\s\S]*52,000/);
+  assert.match(await ask("Weekly report"),/12,000 per week/);
+  assert.match(await ask("Bob memory",monday,other),/No saved goals/);
+  assert.match(await ask("Forget my weekly spending limit"),/52,000/);
+  assert.match(await ask("How much can I spend this week?"),/No weekly limit/);
+  assert.match(await ask("Forget my goals"),/No saved goals/);
+});
+
+it("delivers one opted-in greeting per UTC week even for simultaneous requests", async () => {
+  const {ask,other} = await insightsFixture();
+  assert.equal(await ask("hello"),"");
+  await ask("Enable weekly reports");
+  assert.match(await ask("Weekly report"),/Weekly Bob Report/);
+  assert.equal((await Promise.all([ask("hello"),ask("hello")])).filter(Boolean).length,1);
+  assert.equal(await ask("hello",monday,other),"");
+  assert.equal(await ask("hello",Date.parse("2026-12-20T23:59:59Z")),"");
+  assert.match(await ask("hello",Date.parse("2026-12-21T00:00:00Z")),/weekly check-in/);
+  await ask("Disable weekly reports");
+  assert.equal(await ask("hello",monday+14*86400000),"");
+  await ask("Enable weekly reports");
+  assert.match(await ask("Clear Bob memory"),/reports: off/);
+});
+
+it("reports past the dashboard page, isolates accounts and separates current spending", async () => {
+  const {ask,add,other} = await insightsFixture();
+  await ask("Remember my weekly budget is ₦50");
+  await add("2026-12-06T23:59:59Z",10);
+  for(let i=0;i<41;i++) await add("2026-12-07",1);
+  await add("2026-12-13T23:59:59Z",2.5,"TASK_BATCH_PAYOUT");
+  await add("2026-12-10",500,"VAULT_FUND");
+  await add("2026-12-10",900,"CARD_ALLOCATION");
+  await add("2026-12-10",900,"CARD_CHARGE","BLOCKED");
+  await add("2026-12-10",900,"TASK_BATCH_PAYOUT","SIMULATED");
+  await add("2026-12-10",900,"CARD_CHARGE","SETTLED",other);
+  await add("2026-12-14",60);
+  const report = await ask("Weekly report");
+  assert.match(report,/Top-ups: ₦500. Spending: ₦43.50/);
+  assert.match(report,/₦33.50 more/);
+  assert.match(report,/₦6.50 remaining/);
+  assert.match(await ask("Check my weekly budget"),/₦10 over/);
+  assert.match(await ask("How much did I spend last week?"),/43.50 across 42/);
+});
+
+it("replays calendar months and exact merchant scenarios without changing the ledger",async()=>{
+  const {ask,add,id} = await insightsFixture();
+  await add("2026-10-31",5);
+  await add("2026-11-01",10);
+  await add("2026-11-30",20,"TASK_BATCH_PAYOUT","SETTLED",id,'Executed "Rent" (1 ops · Bills)');
+  await add("2026-12-01",100);
+  const before=await ask("Time machine last month");
+  assert.match(before,/₦30 across 2/);
+  assert.match(before,/Previous period: ₦5/);
+  assert.match(await ask("What if I hadn’t paid for Spotify last month?"),/from ₦30 to ₦20/);
+  assert.match(await ask("What if I skipped Rent last month?"),/Difference: ₦20/);
+  assert.match(await ask("What if I skipped Spot last month?"),/No matching/);
+  assert.equal(await ask("Where did my money go last month?"),before);
+});
+
+it("keeps bills, balance and the Autopilot buffer in the same units over year end",async()=>{
+  const {ask,id,service} = await insightsFixture();
+  await service.fundMainVault(id,50000);
+  for (const [title,schedule,amountNgn] of [
+    ["Food","WEEKLY",4000],["Rent","MONTHLY_1ST",30000],["Music","MONTHLY_28TH",1000]
+  ] as const) {
+    await service.createTask(id,{title,tag:"Bills",taskType:"RECURRING_BILL",schedule,
+      recipients:[{name:"Test",identifier:"0123456789",amountNgn}]});
+  }
+  assert.match((await service.bobMoneyTools(id,"Enable Autopilot: Food > Rent; keep ₦5,000"))!.text,/enabled/);
+  assert.match(await ask("Weekly report"),/₦4,000 for Food[\s\S]*₦41,000 left/);
+  assert.match(await ask("Weekly report",Date.parse("2026-12-31")),/₦35,000 for Food, Music, Rent[\s\S]*₦10,000 left/);
 });

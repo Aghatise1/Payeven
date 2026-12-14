@@ -192,6 +192,8 @@ const tablesSql = `
       );
     `;
 const migrations = [
+      "ALTER TABLE vaults ADD COLUMN bob_memory_json TEXT",
+      "CREATE INDEX IF NOT EXISTS ledger_vault_activity ON ledger_transactions(vault_id, created_at)",
       "ALTER TABLE vaults ADD COLUMN bob_autopilot_json TEXT",
       "ALTER TABLE users ADD COLUMN email_verified_at TEXT",
       "ALTER TABLE sub_cards ADD COLUMN is_free_trial INTEGER NOT NULL DEFAULT 0",

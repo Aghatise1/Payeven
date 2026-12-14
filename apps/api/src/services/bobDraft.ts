@@ -20,7 +20,7 @@ export function draftBobRequest(prompt: string): BobChatReply | null {
   const introduction = /\b(?:what(?:'s| is) your name|who are you|introduce yourself|what can (?:you|u) (?:do|help me with))\b/i;
   if (introduction.test(message)) {
     return {
-      text: "I’m Bob, your PayEven assistant. I help you review subscriptions, draft dedicated prepaid cards, and prepare bills and payouts for your review. I can also preview airtime and look up crypto prices. Try “Subscription DNA” to check for overlap, “Autopilot” to plan top-ups or “Emergency mode” to review essentials.",
+      text: "I’m Bob, your PayEven assistant. I help you review subscriptions, draft dedicated prepaid cards, and prepare bills and payouts for your review. I can also preview airtime and look up crypto prices. Try “Subscription DNA” to check for overlap, “Autopilot” to plan top-ups or “Emergency mode” to review essentials. Ask for “Bob Memory”, “Financial Time Machine” or “Weekly report” to explore your history and goals.",
       actions: [{ label: "Open Cards", kind: "cards" }, { label: "Open Bills", kind: "bills" }, { label: "Preview airtime", kind: "airtime" }],
     };
   }

@@ -1,3 +1,4 @@
+import { personalReply } from "./bobInsights.js";
 import { allocate, autopilot, emergency, readPriorities, subscriptionDNA } from "./bobMoneyTools.js";
 import type { BobWalletDraft } from "@payfair/shared";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
@@ -583,6 +584,8 @@ export class PayFairService {
   }
 
   public async bobMoneyTools(vaultId: string, question: string) {
+    const insights = await personalReply(this.db.db, vaultId, question);
+    if (insights) return insights;
     if (/\b(?:subscription dna|check my subscriptions for (?:overlap|duplicates)|which subscriptions overlap|overlapping subscriptions?|duplicate subscriptions?|subscriptions? (?:overlap|are duplicated)|paying (?:twice|for the same))\b/i.test(question)) {
       return subscriptionDNA(await this.listCards(vaultId));
     }
