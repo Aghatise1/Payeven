@@ -261,18 +261,18 @@ export function CardFlowerDeck({
             onClick={() => selectCardByIndex(selectedIndex - 1)}
             disabled={selectedIndex === 0}
             aria-label="Previous card"
-            className="pe-press flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] text-[var(--pe-ink)] disabled:cursor-not-allowed disabled:opacity-35"
+            className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] text-[var(--pe-ink)] disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <CaretLeft size={14} weight="bold" />
+            <CaretLeft size={16} weight="bold" />
           </button>
           <button
             type="button"
             onClick={() => selectCardByIndex(selectedIndex + 1)}
             disabled={selectedIndex === cards.length - 1}
             aria-label="Next card"
-            className="pe-press flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] text-[var(--pe-ink)] disabled:cursor-not-allowed disabled:opacity-35"
+            className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] text-[var(--pe-ink)] disabled:cursor-not-allowed disabled:opacity-35"
           >
-            <CaretRight size={14} weight="bold" />
+            <CaretRight size={16} weight="bold" />
           </button>
         </div>
       </div>

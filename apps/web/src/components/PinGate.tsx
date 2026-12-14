@@ -88,8 +88,17 @@ export function PinGate({ mode, onDone, onSignOut }: {
 
   return (
     <main className="pe-glass-canvas grid min-h-[100dvh] place-items-center p-4 text-[var(--pe-ink)]">
-      <form onSubmit={submit} className="pe-glass-panel w-full max-w-sm space-y-4 rounded-2xl p-6">
-        <h1 className="text-xl font-semibold">{mode === "setup" ? "Create your app PIN" : "Unlock PayEven"}</h1>
+      <form onSubmit={submit} className="pe-glass-panel pe-modal w-full max-w-sm space-y-5 rounded-2xl p-6">
+        <div className="space-y-1">
+          <h1 className="text-xl font-semibold tracking-tight">
+            {mode === "setup" ? "Create your app PIN" : "Unlock PayEven"}
+          </h1>
+          <p className="text-xs text-[var(--pe-muted)]">
+            {mode === "setup"
+              ? "Protects your cards, bills, and wallet on this device."
+              : "Enter your 4-digit PIN to continue."}
+          </p>
+        </div>
         <PinDigits label="Four-digit PIN" value={pin} onChange={handlePinChange}
           approved={approved} disabled={busy} autocomplete={mode === "setup" ? "new-password" : "current-password"} />
         {mode === "setup" && (
@@ -97,11 +106,17 @@ export function PinGate({ mode, onDone, onSignOut }: {
             approved={approved} disabled={busy} autocomplete="new-password" />
         )}
         {approved && <span className="sr-only" role="status">PIN accepted</span>}
-        {error && <p role="alert" className="text-sm">{error}</p>}
-        <button disabled={busy} className="pe-press w-full rounded-xl bg-[var(--pe-invert-bg)] p-3 font-semibold text-[var(--pe-invert-ink)] disabled:opacity-60">
+        {error && (
+          <p role="alert" className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-300">
+            {error}
+          </p>
+        )}
+        <button disabled={busy} className="pe-press min-h-11 w-full rounded-xl bg-[var(--pe-invert-bg)] px-4 py-3 text-sm font-semibold text-[var(--pe-invert-ink)] disabled:opacity-60">
           {approved ? "PIN accepted" : busy ? "Checking…" : mode === "setup" ? "Save PIN and continue" : "Unlock"}
         </button>
-        <button type="button" onClick={() => void onSignOut()} className="w-full text-sm text-[var(--pe-muted)]">Sign out</button>
+        <button type="button" onClick={() => void onSignOut()} className="pe-press min-h-11 w-full rounded-xl text-sm font-medium text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]">
+          Sign out
+        </button>
       </form>
     </main>
   );

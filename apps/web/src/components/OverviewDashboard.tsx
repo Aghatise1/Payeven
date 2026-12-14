@@ -306,16 +306,16 @@ export function OverviewDashboard({
 
         {/* Tile 3: Main Vault Cash (Smoked Glass) */}
         <div className="pe-glass-panel flex flex-col justify-between rounded-[20px] p-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs text-[var(--pe-muted)]">
-              <ShieldCheck size={14} weight="bold" className="text-[#93939f]" />
-              <span>Available balance</span>
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--pe-muted)]">
+              <ShieldCheck size={14} weight="bold" className="shrink-0 text-[var(--pe-accent)]" />
+              <span>Available</span>
             </span>
             <button
               type="button"
               disabled={busy}
               onClick={() => void onTopUp()}
-              className="pe-press shrink-0 cursor-pointer whitespace-nowrap rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--pe-ink)] hover:border-[var(--pe-accent)] disabled:opacity-50"
+              className="pe-press inline-flex min-h-8 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--pe-ink)] hover:border-[var(--pe-accent)] disabled:opacity-50"
             >
               +₦100k
             </button>
@@ -419,7 +419,7 @@ export function OverviewDashboard({
                       setChartRange(range);
                       setHoveredBar(null);
                     }}
-                    className={`relative cursor-pointer min-h-9 min-w-9 rounded-lg px-2 py-1 font-mono font-semibold uppercase ${
+                    className={`relative cursor-pointer min-h-11 min-w-11 rounded-lg px-2.5 py-1 font-mono font-semibold uppercase ${
                       active
                         ? "text-[var(--pe-invert-ink)]"
                         : "text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"

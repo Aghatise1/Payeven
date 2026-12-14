@@ -79,8 +79,14 @@ html[data-locked="true"] {
   --pe-focal-emerald-ink: #ffffff;
   --pe-specular: rgba(255, 255, 255, 0.72);
   --pe-shadow: 0 12px 32px rgba(10, 18, 15, 0.07);
-  --pe-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --pe-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --pe-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --pe-dur-press: 130ms;
+  --pe-dur-hover: 180ms;
+  --pe-dur-menu: 210ms;
+  --pe-dur-modal: 260ms;
+  --pe-dur-page: 280ms;
+  --pe-dur-success: 420ms;
   color-scheme: light;
 }
 
@@ -144,6 +150,7 @@ html {
   background-color: var(--pe-bg);
   color: var(--pe-ink);
   overflow-x: clip;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -156,7 +163,7 @@ body {
 }
 
 ::selection {
-  background-color: rgba(249, 115, 22, 0.25);
+  background-color: rgba(129, 211, 239, 0.28);
   color: var(--pe-ink);
 }
 
@@ -173,18 +180,18 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
-/* Tactile button press feedback (Emil Kowalski: 140ms ease-out, scale 0.97) */
+/* Tactile button press feedback (Phase 2 motion system: 130ms ease-out, scale 0.96) */
 .pe-press {
   transition:
-    transform 140ms var(--pe-ease-out),
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    opacity 150ms ease;
+    transform var(--pe-dur-press, 130ms) var(--pe-ease-out),
+    background-color var(--pe-dur-hover, 180ms) ease,
+    border-color var(--pe-dur-hover, 180ms) ease,
+    color var(--pe-dur-hover, 180ms) ease,
+    opacity var(--pe-dur-hover, 180ms) ease;
 }
 
 .pe-press:active:not(:disabled) {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 /* Modal & sheet entrance from scale(0.96), never scale(0) */
@@ -200,7 +207,7 @@ a {
 }
 
 .pe-modal {
-  animation: peFadeScale 200ms var(--pe-ease-out) both;
+  animation: peFadeScale var(--pe-dur-modal, 260ms) var(--pe-ease-out) both;
 }
 
 @keyframes peToastIn {
@@ -215,7 +222,7 @@ a {
 }
 
 .pe-toast {
-  animation: peToastIn 180ms var(--pe-ease-out) both;
+  animation: peToastIn var(--pe-dur-menu, 210ms) var(--pe-ease-out) both;
 }
 
 .pe-state-swap {

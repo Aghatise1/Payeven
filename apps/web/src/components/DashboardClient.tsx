@@ -814,10 +814,10 @@ export function DashboardClient({ initial }: {
                     aria-label={item.label}
                     title={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setActiveTab(item.id)}
-                    className={`pe-press relative flex cursor-pointer items-center rounded-xl text-[13px] font-medium transition-colors ${
+                    className={`pe-press relative flex min-h-11 cursor-pointer items-center rounded-xl text-[13px] font-medium transition-colors ${
                       sidebarCollapsed
                         ? "justify-center p-2.5"
-                        : "justify-between px-3 py-2"
+                        : "justify-between px-3 py-2.5"
                     } ${
                       active
                         ? "pe-focal-white font-semibold"
@@ -874,10 +874,10 @@ export function DashboardClient({ initial }: {
                     aria-label={item.label}
                     title={sidebarCollapsed ? item.label : undefined}
                     onClick={() => setActiveTab(item.id)}
-                    className={`pe-press relative flex cursor-pointer items-center rounded-xl text-[13px] font-medium transition-colors ${
+                    className={`pe-press relative flex min-h-11 cursor-pointer items-center rounded-xl text-[13px] font-medium transition-colors ${
                       sidebarCollapsed
                         ? "justify-center p-2.5"
-                        : "justify-between px-3 py-2"
+                        : "justify-between px-3 py-2.5"
                     } ${
                       active
                         ? "pe-focal-white font-semibold"
@@ -965,9 +965,9 @@ export function DashboardClient({ initial }: {
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
                 aria-expanded={mobileMenuOpen}
-                className="pe-press flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] lg:hidden"
+                className="pe-press flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] lg:hidden"
               >
-                {mobileMenuOpen ? <X size={17} /> : <List size={17} />}
+                {mobileMenuOpen ? <X size={18} /> : <List size={18} />}
               </button>
 
               <a href="/" className="hidden shrink-0 items-center gap-2 sm:inline-flex lg:hidden">
@@ -1417,7 +1417,7 @@ export function DashboardClient({ initial }: {
                             key={f.id}
                             type="button"
                             onClick={() => setTxFilter(f.id)}
-                            className={`relative cursor-pointer rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                            className={`relative min-h-10 cursor-pointer rounded-lg px-3 py-1.5 font-medium transition-colors ${
                               active
                                 ? "text-[var(--pe-invert-ink)]"
                                 : "text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"

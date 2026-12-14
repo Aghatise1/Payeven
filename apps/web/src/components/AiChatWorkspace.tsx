@@ -841,9 +841,9 @@ export function AiChatWorkspace({
                       }}
                       title={`Rename ${profile.name}`}
                       aria-label={`Rename ${profile.name}`}
-                      className="pe-press inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-md text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
+                      className="pe-press inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]"
                     >
-                      <PencilSimple size={11} />
+                      <PencilSimple size={14} />
                     </button>
                     <span className="text-[11px] text-[var(--pe-muted)]">
                       · {activeKindMeta.label}
@@ -873,13 +873,13 @@ export function AiChatWorkspace({
                       aria-label={k.label}
                       aria-pressed={active}
                       onClick={() => selectBobKind(k.id)}
-                      className={`pe-press flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition-colors ${
+                      className={`pe-press flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg transition-colors ${
                         active
                           ? "bg-[var(--pe-invert-bg)] shadow-xs"
-                          : "opacity-70 hover:opacity-100"
+                          : "opacity-75 hover:opacity-100"
                       }`}
                     >
-                      <OgletFace agent={k.id} size={20} trackPointer={false} />
+                      <OgletFace agent={k.id} size={22} trackPointer={false} />
                     </button>
                   );
                 })}
@@ -895,18 +895,18 @@ export function AiChatWorkspace({
                 type="button"
                 onClick={startNewChat}
                 disabled={thinking}
-                className="pe-press inline-flex shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
+                className="pe-press inline-flex min-h-11 shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
               >
-                <Plus size={12} weight="bold" />
+                <Plus size={13} weight="bold" />
                 <span>New chat</span>
               </button>
             </div>
           </div>
 
-          {/* Center Body: native page scroll on mobile (no trapped overscroll-contain), inner scroll on desktop */}
-          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-5 pb-28 sm:px-5 lg:overflow-y-auto lg:overscroll-contain lg:pb-5">
+          {/* Center Body: native page scroll on mobile (generous bottom clearance above fixed pill composer), inner scroll on desktop */}
+          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-5 pb-40 sm:px-5 sm:pb-36 lg:overflow-y-auto lg:overscroll-contain lg:pb-5">
             {messages.length === 0 ? (
-              <div className="flex min-h-full flex-col items-center justify-center py-3 text-center">
+              <div className="flex min-h-full flex-col items-center justify-center py-1 text-center sm:py-3">
                 <button
                   type="button"
                   aria-expanded={orbPromptsOpen}
@@ -916,7 +916,7 @@ export function AiChatWorkspace({
                       : `Reveal ${profile.name} suggested prompts`
                   }
                   onClick={() => setOrbPromptsOpen((v) => !v)}
-                  className="pe-press group relative flex cursor-pointer items-center justify-center rounded-full p-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
+                  className="pe-press group relative -my-6 flex scale-[0.72] cursor-pointer items-center justify-center rounded-full p-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] sm:my-0 sm:scale-100"
                 >
                   <AgentOrbCanvas
                     accentHex="#d2d2da"
@@ -937,15 +937,15 @@ export function AiChatWorkspace({
                   </div>
                 </button>
 
-                <h3 className="mt-5 text-xl font-semibold tracking-tight text-[var(--pe-ink)]">
+                <h3 className="mt-2 text-lg font-semibold tracking-tight text-[var(--pe-ink)] sm:mt-5 sm:text-xl">
                   Start a conversation with {profile.name}
                 </h3>
-                <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--pe-muted)]">
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--pe-muted)] sm:mt-1.5">
                   Tap {profile.name} to {orbPromptsOpen ? "hide" : "show"} starter prompts, switch Bob kinds above, or rename your Bob anytime.
                 </p>
 
                 {orbPromptsOpen && (
-                  <div className="mt-5 flex max-w-xl flex-wrap items-center justify-center gap-2">
+                  <div className="mt-3 flex max-w-xl flex-wrap items-center justify-center gap-1.5 sm:mt-5 sm:gap-2">
                     {[
                       "What is today's date?",
                       "Which free trials are expiring soon?",
