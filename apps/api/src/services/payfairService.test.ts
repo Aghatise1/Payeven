@@ -299,6 +299,12 @@ describe("PayFairService core treasury engine", () => {
     assert.equal(returning.user.vaultId, user.vaultId);
     assert.equal(await auth.pinAccess(returning.token, returning.user), "unlock");
     assert.equal((await auth.login({ email, password })).user.id, user.id);
+    await db.db.prepare("UPDATE users SET email_verified_at = NULL WHERE id = ?").run(user.id);
+    const legacy = await auth.exchangeSupabaseGoogleCode("code", "verifier");
+    assert.equal(legacy.user.id, user.id);
+    assert.equal(legacy.user.vaultId, user.vaultId);
+    assert.equal(await auth.pinAccess(legacy.token, legacy.user), "unlock");
+    assert.equal(await auth.emailVerified(user.id), false);
     await assert.rejects(auth.linkSupabaseGoogleCode(user, "code", "verifier", "wrong-password"), /Incorrect PayEven password/);
     await auth.linkSupabaseGoogleCode(user, "code", "verifier", password);
     const googleSession = await auth.exchangeSupabaseGoogleCode("code", "verifier");

@@ -395,22 +395,27 @@ export class LocalAuthService implements AuthRepository {
       | undefined;
 
     type GoogleAccount = NonNullable<typeof existing>;
-    // Allow a verified Google mailbox to start a PIN-locked session. Do not
-    // rewrite credentials or permanently link a provider before PIN unlock.
+    // Legacy accounts may predate local email verification. Only Google-owned
+    // Gmail addresses can use that path, and an existing PIN is mandatory.
+    // A locked session must never enable password recovery or change credentials.
+    const alreadyLinked = Boolean(existing);
     if (!existing) {
       const candidate = await this.db.db.prepare(
-        "SELECT id FROM users WHERE email = ? AND supabase_user_id IS NULL AND email_verified_at IS NOT NULL AND pin_hash IS NOT NULL"
-      ).get(email) as { id: string } | undefined;
+        "SELECT id, email_verified_at FROM users WHERE email = ? AND supabase_user_id IS NULL AND pin_hash IS NOT NULL"
+      ).get(email) as { id: string; email_verified_at: string | null } | undefined;
       const google = supaUser.identities?.find(identity => identity.provider === "google");
-      if (candidate && await this.verifyGoogleMailbox(providerToken, google?.id, email)) {
+      if (candidate && (candidate.email_verified_at || email.endsWith("@gmail.com")) &&
+          await this.verifyGoogleMailbox(providerToken, google?.id, email)) {
         existing = await this.db.db.prepare(
-          "SELECT * FROM users WHERE id = ? AND email = ? AND supabase_user_id IS NULL AND email_verified_at IS NOT NULL AND pin_hash IS NOT NULL"
+          "SELECT * FROM users WHERE id = ? AND email = ? AND supabase_user_id IS NULL AND pin_hash IS NOT NULL"
         ).get(candidate.id, email) as GoogleAccount | undefined;
       }
     }
     if (existing) {
-      await this.db.db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?")
-        .run(new Date().toISOString(), existing.id, email);
+      if (alreadyLinked) {
+        await this.db.db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?")
+          .run(new Date().toISOString(), existing.id, email);
+      }
       const token = await this.createSession(existing.id);
       void this.sendAccountAlert(existing.id, "New Google sign-in", "A new PayEven session signed in with Google.").catch(() => {});
       return {
