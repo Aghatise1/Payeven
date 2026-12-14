@@ -51,22 +51,22 @@ import {
 } from "@payfair/shared";
 import { ApiRequestError, getSavedAuthToken, payfairApi } from "@/lib/api";
 import { connectFreighterExtension } from "@/lib/freighter";
-import { CancellationMemoModal } from "./CancellationMemoModal";
 import type { CardStylePreference } from "./CardFlowerDeck";
 import { ConfirmModal } from "./ConfirmModal";
-import { CreateCardModal } from "./CreateCardModal";
 import { PinGate } from "./PinGate";
 import { PayEvenMark } from "./Navbar";
 import { OgletFace, type OgletAgentId } from "./OgletAgentCrew";
 import { OgletMiniBuddy } from "./OgletMiniBuddy";
 import { OverviewDashboard } from "./OverviewDashboard";
-import { ReceiptModal } from "./ReceiptModal";
 import { SearchModal, type SearchItem } from "./SiteUtilities";
 import { useTheme } from "./ThemeProvider";
-import { TurboAgreementModal } from "./TurboAgreementModal";
-import { WelcomeTutorialModal } from "./WelcomeTutorialModal";
 
 const renderTabLoading = () => <p className="py-8 text-sm text-[var(--pe-muted)]" role="status">Loading…</p>;
+const CreateCardModal = dynamic(() => import("./CreateCardModal").then(m => m.CreateCardModal), { loading: renderTabLoading });
+const ReceiptModal = dynamic(() => import("./ReceiptModal").then(m => m.ReceiptModal), { loading: renderTabLoading });
+const CancellationMemoModal = dynamic(() => import("./CancellationMemoModal").then(m => m.CancellationMemoModal), { loading: renderTabLoading });
+const TurboAgreementModal = dynamic(() => import("./TurboAgreementModal").then(m => m.TurboAgreementModal), { loading: renderTabLoading });
+const WelcomeTutorialModal = dynamic(() => import("./WelcomeTutorialModal").then(m => m.WelcomeTutorialModal), { loading: renderTabLoading });
 const CardFlowerDeck = dynamic(() => import("./CardFlowerDeck").then(m => m.CardFlowerDeck), { loading: renderTabLoading });
 const AgentsStudio = dynamic(() => import("./AgentsStudio").then(module => module.AgentsStudio), { loading: renderTabLoading });
 const AiChatWorkspace = dynamic(() => import("./AiChatWorkspace").then(module => module.AiChatWorkspace), { loading: renderTabLoading });
@@ -85,14 +85,16 @@ function isWorkspaceTab(value: string | null): value is TabId {
 
 type TxFilter = "all" | "yield" | "bills" | "blocked";
 
-export function DashboardClient() {
+export function DashboardClient({ initial }: {
+  initial?: { user: AuthUser; snapshot: DashboardSnapshot };
+}) {
   const router = useRouter();
   const reduceMotion = useReducedMotion();
   const { theme, toggleTheme } = useTheme();
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(initial?.user ?? null);
+  const [snapshot, setSnapshot] = useState<DashboardSnapshot | null>(initial?.snapshot ?? null);
   const [pinGate, setPinGate] = useState<"setup" | "unlock" | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initial);
   const slowStart = useStartupDelay(loading);
   const [vaultError, setVaultError] = useState("");
   const [walletCache, setWalletCache] = useState<{ vaultId: string; portfolio: MultiWalletPortfolio } | null>(null);
@@ -250,9 +252,9 @@ export function DashboardClient() {
     }
   }, [router]);
 
-  async function finishPin(user: AuthUser) {
+  async function finishPin(user: AuthUser, initial?: DashboardSnapshot) {
     try {
-      const data = await payfairApi.getVault(user.vaultId);
+      const data = initial ?? await payfairApi.getVault(user.vaultId);
       setAuthUser(user);
       setSnapshot(data);
       setVaultError("");
@@ -273,53 +275,66 @@ export function DashboardClient() {
   }, [readyVaultId]);
   useEffect(() => {
     if (!readyVaultId) return;
+    if (activeTab === "wallet" || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
     const timer = window.setTimeout(() => void import("./WalletHub").catch(() => {}), 650);
     return () => window.clearTimeout(timer);
-  }, [readyVaultId]);
-
-  useEffect(() => {
-    if (!readyVaultId || activeTab !== "wallet" || walletCache?.vaultId === readyVaultId || snapshot?.simulatedAssets?.length) return;
-    let current = true;
-    void payfairApi.getMultiWallet(readyVaultId).then(portfolio => {
-      if (current) cacheWallet(portfolio);
-    }).catch(() => {}); // WalletHub owns visible errors and retries.
-    return () => { current = false; };
-  }, [activeTab, readyVaultId, walletCache?.vaultId, snapshot?.simulatedAssets?.length, cacheWallet]);
+  }, [readyVaultId, activeTab]);
 
   async function handleLogout() {
-    await payfairApi.authLogout();
+    setSnapshot(null);
+    setWalletCache(null);
+    setPinGate(null);
+    void payfairApi.authLogout();
     router.replace("/login");
   }
 
   useEffect(() => {
-    loadVault();
-  }, [loadVault]);
+    if (!initial) void loadVault();
+  }, [loadVault, initial]);
 
   useEffect(() => {
     if (!snapshot || pinGate || !authUser?.pinTimeoutMinutes) return;
+    const limit = authUser.pinTimeoutMinutes * 60_000;
+    let lastActive = Date.now();
+    let stopped = false;
     let active = false;
-    const markActivity = () => { active = true; };
+    let expiry: number;
+    function expire() {
+      if (stopped) return;
+      const remaining = lastActive + limit - Date.now();
+      if (remaining > 0) expiry = window.setTimeout(expire, remaining);
+      else { stopped = true; setPinGate("unlock"); }
+    }
+    expire();
+    const markActivity = () => {
+      if (Date.now() - lastActive >= limit) return expire();
+      lastActive = Date.now();
+      active = true;
+    };
     let checking = false;
-    async function check() {
-      if (checking || document.hidden) return;
+    async function check(force = false) {
+      if (stopped || checking || document.hidden || (!active && !force)) return;
+      if (Date.now() - lastActive >= limit) return expire();
       checking = true;
       const recentActivity = active && document.visibilityState === "visible";
       active = false;
       try {
         const { pinAccess } = await payfairApi.authMe(recentActivity);
-        if (pinAccess !== "ready") setPinGate(pinAccess);
+        if (!stopped && pinAccess !== "ready") setPinGate(pinAccess);
       } catch {
         // The next API request also checks session validity.
       } finally {
         checking = false;
       }
     }
-    const interval = window.setInterval(() => void check(), 10_000);
-    const visibility = () => { if (document.visibilityState === "visible") void check(); };
+    const interval = window.setInterval(() => void check(), Math.min(60_000, limit / 2));
+    const visibility = () => { if (document.visibilityState === "visible") void check(true); };
     window.addEventListener("pointerdown", markActivity);
     window.addEventListener("keydown", markActivity);
     document.addEventListener("visibilitychange", visibility);
     return () => {
+      stopped = true;
+      window.clearTimeout(expiry);
       window.clearInterval(interval);
       window.removeEventListener("pointerdown", markActivity);
       window.removeEventListener("keydown", markActivity);
@@ -328,7 +343,7 @@ export function DashboardClient() {
   }, [Boolean(snapshot), pinGate, authUser?.pinTimeoutMinutes]);
 
   useEffect(() => {
-    const lock = () => setPinGate("unlock");
+    const lock = () => { setWalletCache(null); setPinGate("unlock"); };
     window.addEventListener("payeven-pin-lock", lock);
     return () => window.removeEventListener("payeven-pin-lock", lock);
   }, []);
@@ -345,7 +360,7 @@ export function DashboardClient() {
   }
 
   const searchItems = useMemo<SearchItem[]>(() => {
-    if (!snapshot) return [];
+    if (!snapshot || !searchOpen) return [];
     const items: SearchItem[] = [];
     for (const c of snapshot.cards) {
       items.push({
@@ -366,7 +381,7 @@ export function DashboardClient() {
       });
     }
     return items;
-  }, [snapshot]);
+  }, [snapshot, searchOpen]);
 
   async function handleNewDemoVault() {
     await withBusy(async () => {
@@ -1560,7 +1575,7 @@ export function DashboardClient() {
         extraItems={searchItems}
       />
 
-      <CreateCardModal
+      {createCardOpen && <CreateCardModal
         open={createCardOpen}
         currentCardCount={cards.length}
         busy={busy}
@@ -1577,9 +1592,9 @@ export function DashboardClient() {
             `Issued "${apiPayload.label}" (${network.toUpperCase()}) in your Spiral Deck.`
           );
         }}
-      />
+      />}
 
-      <CancellationMemoModal
+      {memoTarget && <CancellationMemoModal
         open={memoTarget !== null}
         card={memoTarget?.card ?? null}
         actionLabel={
@@ -1597,16 +1612,16 @@ export function DashboardClient() {
             await handleFreezeAndSweep(memoTarget.card.id, memo);
           }
         }}
-      />
+      />}
 
-      <ReceiptModal
+      {receiptTx && <ReceiptModal
         open={receiptTx !== null}
         transaction={receiptTx}
         vault={vault}
         onClose={() => setReceiptTx(null)}
-      />
+      />}
 
-      <TurboAgreementModal
+      {turboModalOpen && <TurboAgreementModal
         open={turboModalOpen}
         defaultSignerName={vault.displayName}
         busy={busy}
@@ -1624,7 +1639,7 @@ export function DashboardClient() {
             )
           );
         }}
-      />
+      />}
 
       <ConfirmModal
         open={confirmState !== null}
@@ -1641,7 +1656,7 @@ export function DashboardClient() {
         }}
       />
 
-      <WelcomeTutorialModal
+      {tutorialOpen && <WelcomeTutorialModal
         open={tutorialOpen}
         userName={authUser?.name || vault.displayName}
         onDismiss={dismissTutorial}
@@ -1649,7 +1664,7 @@ export function DashboardClient() {
           setActiveTab(target);
           if (target === "cards") setCreateCardOpen(true);
         }}
-      />
+      />}
     </div>
     </SolPaymentProvider>
   );

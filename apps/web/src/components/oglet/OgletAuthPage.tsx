@@ -283,7 +283,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     if (mode !== "login" || dashboardRequested.current) return;
     dashboardRequested.current = true;
     router.prefetch("/dashboard");
-    void import("../DashboardClient").catch(() => { dashboardRequested.current = false; });
+    // DashboardEntry loads the workspace after the PIN screen is ready.
   }
 
   // The form and idle faces work before the optional reaction code arrives.
@@ -347,6 +347,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting || googleBusy) return;
     moodRef.current.shy = 0;
     reactToInput.current();
 
@@ -543,7 +544,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                 type="email"
                 autoComplete="email"
                 value={mode === "login" ? undefined : email}
-                onFocus={(e) => focusInputTarget(e.currentTarget)}
+                onFocus={(e) => { focusInputTarget(e.currentTarget); prepareDashboard(); }}
                 onChange={(e) => {
                   setEmail(e.target.value);
                   setErrorMsg(null);

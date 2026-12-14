@@ -37,6 +37,13 @@ function acceptLandingWarmup(base: string) {
   } catch { /* Storage is optional. */ }
 }
 
+function markReady(base: string) {
+  const now = Date.now();
+  healthyUntil = now + HEALTH_FRESH_MS;
+  // Carry the short-lived readiness hint across the Google redirect, never credentials.
+  try { sessionStorage.setItem("payeven:ready:" + base, String(now)); } catch {}
+}
+
 function pauseForNetwork(ms: number) {
   return new Promise<void>((resolve) => {
     const finish = () => {
@@ -64,7 +71,7 @@ async function awaitHostedApi(base: string): Promise<void> {
           signal: AbortSignal.timeout(Math.min(12_000, Math.max(1, deadline - Date.now()))),
         });
         if (health.ok && (await health.json())?.ok === true) {
-          healthyUntil = Date.now() + HEALTH_FRESH_MS;
+          markReady(base);
           return;
         }
       } catch {
@@ -92,6 +99,11 @@ export function getSavedAuthToken(): string | null {
   }
 }
 
+export function pendingPinMode() {
+  if (!pendingPin || pendingPin.token !== getSavedAuthToken()) return null;
+  return pendingPin.user.hasPin ? "unlock" as const : "setup" as const;
+}
+
 export function saveAuthToken(token: string | null): void {
   pendingPin = undefined;
   if (typeof window === "undefined") return;
@@ -99,7 +111,7 @@ export function saveAuthToken(token: string | null): void {
     if (token) window.localStorage.setItem(TOKEN_KEY, token);
     else window.localStorage.removeItem(TOKEN_KEY);
   } catch {
-    // Ignore storage errors
+    if (token) throw new Error("Allow site storage in this browser to sign in to PayEven.");
   }
 }
 
@@ -113,14 +125,26 @@ export function prepareHostedApi(): void {
   void awaitHostedApi(resolveApiBase()).catch(() => {});
 }
 
+function rememberSession(session: AuthSessionResponse) {
+  if (!session?.token || !session.user?.vaultId) {
+    throw new ApiRequestError("Sign-in did not complete. Please try again.", 502);
+  }
+  saveAuthToken(session.token);
+  pendingPin = { token: session.token, user: session.user };
+  try { window.localStorage.setItem("payeven_vault_id", session.user.vaultId); } catch { /* Optional hint */ }
+  return session;
+}
+
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getSavedAuthToken();
   const base = resolveApiBase();
   init?.signal?.throwIfAborted();
   const read = !init?.method || init.method === "GET";
+  const auth = path.startsWith("/api/auth/");
+  const logout = path === "/api/auth/logout";
   const request = (signal = init?.signal) => fetch(base + path, {
     ...init,
-    signal,
+    signal: signal ?? AbortSignal.timeout(logout ? 5000 : auth ? 30000 : read ? 20000 : 90000),
     headers: {
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...(token ? { Authorization: "Bearer " + token } : {}),
@@ -147,20 +171,37 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     } else res = first;
   } else {
     // Reconnect before submitting credentials. Never replay a POST.
-    if (hosted && path === "/api/auth/login") await awaitHostedApi(base);
-    else if (hosted && pendingHealth) await pendingHealth;
+    if (hosted && auth && !logout && !path.startsWith("/api/auth/pin/")) await awaitHostedApi(base);
+    else if (hosted && pendingHealth && !logout) await pendingHealth;
     if (token !== getSavedAuthToken()) throw new ApiRequestError("Session changed. Please reload.", 409);
     init?.signal?.throwIfAborted();
-    res = await request();
+    try {
+      res = await request();
+    } catch (error) {
+      if (init?.signal?.aborted) throw error;
+      healthyUntil = 0;
+      throw new ApiRequestError(auth || read
+        ? "Could not reach PayEven. Check your connection and try again."
+        : "Confirmation unavailable. Check your activity before trying again.", 503);
+    }
   }
   if (hosted && ([502, 503, 504].includes(res.status) || res.headers.get("content-type")?.includes("text/html"))) {
     healthyUntil = 0;
     throw new ApiRequestError("PayEven is starting. Please try again shortly.", 503);
   }
-  if (hosted && res.ok) healthyUntil = Date.now() + HEALTH_FRESH_MS;
-  const data = await res.json().catch(() => ({}));
+  if (hosted && res.ok) markReady(base);
+  const data = await res.json().catch(() => null);
+  if (!logout && token !== getSavedAuthToken()) throw new ApiRequestError("Session changed. Please reload.", 409);
+  if (res.ok && data === null && res.status !== 204) {
+    throw new ApiRequestError(read || auth ? "Incomplete response. Please try again." :
+      "Confirmation unavailable. Check your activity before trying again.", 502);
+  }
   if (!res.ok) {
-    if (res.status === 401 && path.split("?")[0].endsWith("/auth/me") && token && token === getSavedAuthToken()) saveAuthToken(null);
+    if (res.status === 401 && token && (path.startsWith("/api/auth/me") ||
+        path.startsWith("/api/auth/pin/") || path.startsWith("/api/vault"))) {
+      saveAuthToken(null);
+      window.dispatchEvent(new Event("payeven-session-expired"));
+    }
     if (res.status === 423 && typeof window !== 'undefined') window.dispatchEvent(new Event('payeven-pin-lock'));
     const message =
       typeof data?.error === "string"
@@ -230,12 +271,7 @@ export const payfairApi = {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    saveAuthToken(res.token);
-    pendingPin = { token: res.token, user: res.user };
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem("payeven_vault_id", res.user.vaultId);
-    }
-    return res;
+    return rememberSession(res);
   },
 
   async authLogin(payload: { email: string; password: string }) {
@@ -243,12 +279,7 @@ export const payfairApi = {
       method: "POST",
       body: JSON.stringify(payload),
     });
-    saveAuthToken(res.token);
-    pendingPin = { token: res.token, user: res.user };
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem("payeven_vault_id", res.user.vaultId);
-    }
-    return res;
+    return rememberSession(res);
   },
 
   async dashboard(): Promise<{user: AuthUser; pinAccess: "setup" | "unlock" | "ready"; snapshot?: DashboardSnapshot}> {
@@ -264,19 +295,19 @@ export const payfairApi = {
     return apiFetch<{ user: AuthUser; pinAccess: "setup" | "unlock" | "ready" }>(`/api/auth/me${active ? "?active=1" : ""}`);
   },
 
-  submitPin(operation: "setup" | "unlock", pin: string) {
-    return apiFetch<{ user: AuthUser }>(`/api/auth/pin/${operation}`, {
+  async submitPin(operation: "setup" | "unlock", pin: string) {
+    const result = await apiFetch<{ user: AuthUser; snapshot?: DashboardSnapshot }>(`/api/auth/pin/${operation}?dashboard=1`, {
       method: "POST", body: JSON.stringify({ pin }),
     });
+    pendingPin = undefined;
+    return result;
   },
 
   async exchangeGoogle(code: string, verifier: string) {
     const session = await apiFetch<AuthSessionResponse>("/api/auth/google", {
       method: "POST", body: JSON.stringify({ code, verifier }),
     });
-    saveAuthToken(session.token);
-    pendingPin = { token: session.token, user: session.user };
-    return session;
+    return rememberSession(session);
   },
 
   linkGoogle(code: string, verifier: string, password: string) {
@@ -312,14 +343,10 @@ export const payfairApi = {
   },
 
   async authLogout() {
-    try {
-      await apiFetch<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
-    } finally {
-      saveAuthToken(null);
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem("payeven_vault_id");
-      }
-    }
+    const revoke = apiFetch<{ ok: boolean }>("/api/auth/logout", { method: "POST", keepalive: true });
+    saveAuthToken(null);
+    try { window.localStorage.removeItem("payeven_vault_id"); } catch { /* Storage restricted */ }
+    await revoke.catch(() => undefined);
   },
 
   getVault(vaultId?: string) {

@@ -1,7 +1,7 @@
 import "../utilities.css";
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { DashboardClient } from "@/components/DashboardClient";
+import { DashboardEntry } from "@/components/DashboardEntry";
 import "../workspace.css";
 
 export const metadata: Metadata = {
@@ -11,5 +11,5 @@ export const metadata: Metadata = {
 };
 
 export default function DashboardPage() {
-  return <div className="pe-workspace"><Suspense><DashboardClient /></Suspense></div>;
+  return <div className="pe-workspace"><Suspense><DashboardEntry /></Suspense></div>;
 }

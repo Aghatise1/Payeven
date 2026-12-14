@@ -20,11 +20,18 @@ export default function GoogleCallback() {
     if (attempted.current) return;
     attempted.current = true;
     const code = new URLSearchParams(window.location.search).get("code");
-    const verifier = sessionStorage.getItem("payeven_google_verifier");
-    const linkingAccount = sessionStorage.getItem("payeven_google_intent") === "link";
-    sessionStorage.removeItem("payeven_google_verifier");
-    sessionStorage.removeItem("payeven_google_intent");
+    let verifier: string | null;
+    let linkingAccount: boolean;
     window.history.replaceState(null, "", "/auth/callback");
+    try {
+      verifier = sessionStorage.getItem("payeven_google_verifier");
+      linkingAccount = sessionStorage.getItem("payeven_google_intent") === "link";
+      sessionStorage.removeItem("payeven_google_verifier");
+      sessionStorage.removeItem("payeven_google_intent");
+    } catch {
+      setError("Allow site storage and start Google sign-in again.");
+      return;
+    }
     setLinking(linkingAccount);
     if (!code || !verifier) {
       setError(linkingAccount
@@ -36,6 +43,7 @@ export default function GoogleCallback() {
       setPendingLink({ code, verifier });
       return;
     }
+    router.prefetch("/dashboard");
     void payfairApi.exchangeGoogle(code, verifier)
       .then(() => router.replace("/dashboard"))
       .catch((error: unknown) => setError(error instanceof Error ? error.message : "Google sign-in failed."));

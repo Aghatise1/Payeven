@@ -361,7 +361,10 @@ describe("PayFairService core treasury engine", () => {
       assert.equal((await request(dashboard, undefined, "invalid")).status, 401);
       assert.equal((await request("/vault")).status, 423);
       assert.equal((await request(`${vault}/wallet`, {})).status, 423);
-      assert.equal((await request("/auth/pin/setup", { pin: "5829" })).status, 200);
+      const setup = await request("/auth/pin/setup?dashboard=1", { pin: "5829" });
+      assert.equal(setup.status, 200);
+      assert.equal(setup.headers.get("cache-control"), "private, no-store");
+      assert.equal((await setup.json()).snapshot.vault.id, user.user.vaultId);
       assert.equal((await request("/auth/pin/setup", { pin: "9204" })).status, 409);
 
       const unlocked = await request(dashboard);
@@ -401,6 +404,16 @@ describe("PayFairService core treasury engine", () => {
       assert.equal((await request("/vault")).status, 200);
       const fresh = await auth.login(account);
       assert.equal((await request("/vault", undefined, fresh.token)).status, 423);
+      const pinRoute = "/auth/pin/unlock?dashboard=1";
+      const failed = await request(pinRoute, { pin: "9204" }, fresh.token);
+      assert.equal(failed.status, 403);
+      assert.equal((await failed.json()).snapshot, undefined);
+      assert.equal((await request("/vault", undefined, fresh.token)).status, 423);
+      const success = await request(pinRoute, { pin: "5829" }, fresh.token);
+      assert.equal(success.headers.get("cache-control"), "private, no-store");
+      assert.equal((await success.json()).snapshot.vault.id, user.user.vaultId);
+      await auth.logout(fresh.token);
+      assert.equal((await request(pinRoute, { pin: "5829" }, fresh.token)).status, 401);
     } finally {
       server.close();
     }

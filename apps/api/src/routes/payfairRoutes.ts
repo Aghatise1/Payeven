@@ -123,19 +123,26 @@ export function createPayFairRouter(
         res.status(401).json({ error: "Sign in first." });
         return;
       }
+      const finishUnlock = async (account: typeof user) => {
+        await auth.unlockSession(token);
+        // PIN setup is already committed. If the snapshot fails, let the
+        // client retry only the read rather than replaying PIN creation.
+        const snapshot = req.query.dashboard === "1"
+          ? await service.getDashboardSnapshot(account.vaultId).catch(() => undefined)
+          : undefined;
+        res.set("Cache-Control", "private, no-store").json({ user: account, pinAccess: "ready", snapshot });
+      };
       const operation = req.params.operation;
       const access = await auth.pinAccess(token, user);
       if (operation === "setup" && access === "setup") {
         const updated = await auth.setupPin(user.id, pinSchema.parse(req.body).pin);
-        await auth.unlockSession(token);
-        res.json({ user: updated, pinAccess: "ready" });
-      } else if (operation === "unlock" && access === "unlock") {
+        await finishUnlock(updated);
+      } else if (operation === "unlock" && (access === "unlock" || access === "ready")) {
         if (!(await auth.verifyPin(user.id, pinSchema.parse(req.body).pin))) {
           res.status(403).json({ error: "Incorrect PIN or too many attempts. Try again in a few minutes." });
           return;
         }
-        await auth.unlockSession(token);
-        res.json({ user, pinAccess: "ready" });
+        await finishUnlock(user);
       } else if (operation === "settings" && access === "ready") {
         const updated = await auth.updatePinSettings(user.id, timeoutSchema.parse(req.body).timeoutMinutes);
         await auth.unlockSession(token);

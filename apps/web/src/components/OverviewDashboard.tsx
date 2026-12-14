@@ -68,10 +68,10 @@ export function OverviewDashboard({
   const [evidenceTab, setEvidenceTab] = useState<EvidenceTab>("overview");
 
   const reportingMonth = useMemo(() => {
-    return new Intl.DateTimeFormat("en-US", {
-      month: "long",
-      year: "numeric",
-    }).format(new Date());
+    const today = new Date();
+    const months = ["January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"];
+    return months[today.getMonth()] + " " + today.getFullYear();
   }, []);
 
   const pendingProposals = useMemo(
