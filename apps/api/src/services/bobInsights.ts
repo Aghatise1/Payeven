@@ -42,7 +42,7 @@ function weekStart(now: number) {
 async function activity(db: DatabaseQueries, id: string, start: number, end: number) {
   const rows = await db
     .prepare(
-      "SELECT kind, amount_ngn, tag, title, created_at FROM ledger_transactions WHERE vault_id = ? AND status = 'SETTLED' AND kind IN ('VAULT_FUND','CARD_CHARGE','TASK_BATCH_PAYOUT') AND created_at >= ? AND created_at < ? ORDER BY created_at DESC",
+      "SELECT kind, amount_ngn, tag, title, created_at FROM ledger_transactions WHERE vault_id = ? AND status IN ('SETTLED','SIMULATED') AND kind IN ('VAULT_FUND','CARD_CHARGE','TASK_BATCH_PAYOUT') AND created_at >= ? AND created_at < ? ORDER BY created_at DESC",
     )
     .all(id, new Date(start).toISOString(), new Date(end).toISOString());
   return rows.map((r) => ({
@@ -71,7 +71,7 @@ function breakdown(spend: Rows) {
     .join(" · ");
 }
 const scope =
-  "PayEven records only. Includes settled card charges and bill payouts. Excludes blocked charges, internal transfers and simulated ledger entries.";
+  "PayEven records only. Includes recorded card charges and demo bill payouts. Excludes blocked charges and internal transfers.";
 async function report(
   db: DatabaseQueries,
   id: string,
@@ -174,7 +174,7 @@ async function rewind(db: DatabaseQueries, id: string, q: string, now: number) {
   if (whatIf) {
     const hits = period.filter((r) => r.name?.toLowerCase() === whatIf[1].toLowerCase());
     if (!hits.length)
-      return reply(header + "\nNo matching settled charges. Use the exact merchant or bill name. " + scope);
+      return reply(header + "\nNo matching recorded charges. Use the exact merchant or bill name. " + scope);
     return reply(
       [
         header,

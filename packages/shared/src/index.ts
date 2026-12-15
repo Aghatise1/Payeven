@@ -301,7 +301,7 @@ export const CreateTaskSchema = z.object({
         name: z.string().min(1).max(80),
         identifier: z.string().min(3).max(80),
         stellarAddress: z.string().optional(),
-        amountNgn: z.number().positive(),
+        amountNgn: z.number().positive().max(50_000_000).multipleOf(0.01),
         note: z.string().max(120).optional(),
       })
     )
@@ -397,6 +397,7 @@ export const ChainSendSchema = z.object({
 });
 
 export const SignUpSchema = z.object({
+  username: z.string().trim().regex(/^[A-Za-z0-9_]{3,24}$/, "Use 3–24 letters, numbers or underscores.").optional(),
   name: z.string().trim().min(2, "Enter your name").max(80),
   email: z.string().trim().toLowerCase().email("Enter a valid email address"),
   password: z.string().min(6, "Password must be at least 6 characters").max(128),

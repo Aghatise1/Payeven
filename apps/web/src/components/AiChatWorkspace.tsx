@@ -1,4 +1,6 @@
 "use client";
+import {BobTools} from "./BobTools";
+import {walletSummary} from "@/lib/connectedWallets";
 
 import { preparePayment, useSolPayment } from "./SolPayment";
 
@@ -132,6 +134,8 @@ export const OGLET_PROFILES: Array<{
 import type { CustomBob } from "./AgentsStudio";
 
 interface AiChatWorkspaceProps {
+  toolRequest?: {prompt:string};
+  onToolLoaded:()=>void;
   snapshot: DashboardSnapshot;
   busy: boolean;
   activeBobId?: string;
@@ -218,6 +222,7 @@ function chatId(): string {
 }
 
 export function AiChatWorkspace({
+  toolRequest,onToolLoaded,
   snapshot,
   busy,
   activeBobId,
@@ -542,6 +547,13 @@ export function AiChatWorkspace({
     openThread();
   }
 
+  useEffect(()=>{
+    if(toolRequest){
+      setInput(toolRequest.prompt);
+      onToolLoaded();
+    }
+  },[toolRequest,onToolLoaded]);
+
   async function sendPrompt(raw: string) {
     const numeric=/^[\d,.]+$/.test(raw.trim());
     if(walletSelection && numeric && !currency){
@@ -612,7 +624,7 @@ export function AiChatWorkspace({
         id: "a_" + Date.now(), role: "agent", agentId: selectedAgent, timestamp: nowLabel,
         text: conversion
           ? "I can check prices, but this Devnet checkout only transfers SOL. There’s no token swap or bridge connected."
-          : "Review the bill amount and enter the recipient. Phantom signs with its own Devnet SOL balance. Your PayEven balance stays unchanged.",
+          : "Review the bill amount and enter the recipient. Your selected wallet signs with its own Devnet SOL balance. Your PayEven balance stays unchanged.",
         checkoutUsd: conversion ? undefined : usd || "",
       }]);
       requestRef.current = null;
@@ -623,7 +635,9 @@ export function AiChatWorkspace({
     try {
       const isAmount = /^(?:(?:use|spend|with|ngn)\s+)?[₦$]?\s*[\d,.]+\s*[a-z]*$/i.test(text);
       if (!isAmount) setWalletSelection(undefined);
-      const reply = await payfairApi.chatWithBob(snapshot.vault.id, text, request.signal, undefined, isAmount ? walletSelection : undefined);
+      const reply = /^(?:show |check |list )?(?:my )?(?:connected|linked) wallets?(?: balances?)?\??$/i.test(text)
+        ? {text:await walletSummary(snapshot.vault.id),actions:[]}
+        : await payfairApi.chatWithBob(snapshot.vault.id, text, request.signal, undefined, isAmount ? walletSelection : undefined);
       if (request.signal.aborted) return;
       const buy = reply.actions.find(action=>action.kind==="buy_coin");
       if(buy?.kind==="buy_coin" && !buy.contract){setBuySymbol(buy.label.replace(/^Buy /i,"").toUpperCase());setWalletSelection(buy.token);selectNaira()}
@@ -890,6 +904,7 @@ export function AiChatWorkspace({
                 })}
               </div>
 
+              <BobTools choose={setInput} />
               <button type="button" aria-haspopup="dialog"
                 onClick={() => historyRef.current?.showModal()}
                 className="pe-press inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)]">

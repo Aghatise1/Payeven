@@ -8,10 +8,7 @@ import { formatSol } from "@/lib/formatSol";
 import type { Payment } from "@/components/SolPayment";
 import styles from "./checkout.module.css";
 
-type Wallet = {
-  connect(): Promise<{ publicKey: PublicKey }>;
-  signTransaction(transaction: Transaction): Promise<Transaction>;
-};
+import {connect,connections,solWallets,type SolWallet} from "@/lib/connectedWallets";
 type PendingTransfer = { signature: string; sender: string; lastValidBlockHeight: number };
 type Receipt = NonNullable<Awaited<ReturnType<typeof verifyTransfer>>>;
 
@@ -20,9 +17,10 @@ const loadClient = () => import("@/lib/solanaClient");
 const explorer = (signature: string) => "https://explorer.solana.com/tx/" + signature + "?cluster=devnet";
 
 import {describeRate,useNairaRate} from "@/lib/useNairaRate";
-export default function Checkout({ initial, storageKey, onDone }: {
-  initial: Payment; storageKey: string; onDone: () => void;
+export default function Checkout({ vaultId, initial, storageKey, onDone }: {
+  vaultId: string; initial: Payment; storageKey: string; onDone: () => void;
 }) {
+  const [providerName,setProviderName]=useState<SolWallet>(initial.wallet ?? [...connections(vaultId).keys()][0] ?? "Phantom");
   const [bill, setBill] = useState(initial.bill);
   const [amount, setAmount] = useState(initial.usd ?? "");
   const [recipient, setRecipient] = useState("");
@@ -123,18 +121,16 @@ export default function Checkout({ initial, storageKey, onDone }: {
   }
 
   function pay(currentQuote: CheckoutQuote) {
-    void run("Connecting to Phantom…", async () => {
-      const wallet = (window as Window & { phantom?: { solana?: Wallet } }).phantom?.solana;
-      if (!wallet) throw new Error("Open this checkout in a browser with Phantom and enable Solana Devnet.");
-      const { publicKey } = await wallet.connect();
+    void run("Connecting to " + providerName + "…", async () => {
+      const {wallet,publicKey}=await connect(vaultId,providerName,connections(vaultId).get(providerName));
       const { rpc, makeTransfer, assertQuotedTransfer, MAX_NETWORK_FEE } = await loadClient();
       const block = await rpc.getLatestBlockhash("confirmed");
       const transaction = makeTransfer(currentQuote, publicKey, block.blockhash);
-      setBusy("Review and sign the Devnet transfer in Phantom…");
+      setBusy("Review and sign the Devnet transfer in " + providerName + "…");
       if (!active.current) return;
       const signed = await wallet.signTransaction(transaction);
       if (signed.recentBlockhash !== block.blockhash || !signed.signature || !signed.verifySignatures()) {
-        throw new Error("Phantom did not return a valid signature for this Devnet transfer.");
+        throw new Error("Your wallet did not return a valid signature for this Devnet transfer.");
       }
       assertQuotedTransfer(signed, publicKey.toBase58(), currentQuote);
       const { value: fee } = await rpc.getFeeForMessage(signed.compileMessage(), "confirmed");
@@ -199,6 +195,9 @@ export default function Checkout({ initial, storageKey, onDone }: {
           </label>
           {!pending && <button disabled={!!busy || (!!bill && !fx)} type="submit" aria-live="polite">{busy === "Getting quote…" ? busy : "Get SOL quote"}</button>}
         </form>
+        {!pending && <label>Signing wallet <select className="min-h-11 rounded-lg bg-[var(--pe-subtle)] px-3" value={providerName} disabled={!!busy} onChange={e=>setProviderName(e.target.value as SolWallet)}>
+          {solWallets.map(name=><option key={name}>{name}</option>)}
+        </select></label>}
         {quote && (
           <section className={styles.result} aria-label="CoinGecko quote" aria-live="polite">
             <div className={styles.quoteHeading}>
@@ -209,7 +208,7 @@ export default function Checkout({ initial, storageKey, onDone }: {
             <p className={styles.source}>${quote.usd.toFixed(2)} ÷ ${quote.rate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 8 })} per SOL · before fees</p>
             {!pending && <p className={styles.source}>Devnet only · No real bill is paid.</p>}
             {!pending && expired && <p role="status">Quote expired. Get a new SOL quote.</p>}
-            {!pending && !expired && <button type="button" disabled={!!busy} onClick={() => pay(quote)}>Approve in Phantom</button>}
+            {!pending && !expired && <button type="button" disabled={!!busy} onClick={() => pay(quote)}>Approve in {providerName}</button>}
           </section>
         )}
         {pending && quote && (

@@ -1,3 +1,4 @@
+import { payoutDestinations, payoutStroops } from "../providers/stellar.js";
 import { personalReply } from "./bobInsights.js";
 import { allocate, autopilot, emergency, readPriorities, subscriptionDNA } from "./bobMoneyTools.js";
 import type { BobWalletDraft } from "@payfair/shared";
@@ -26,6 +27,13 @@ import { AIAgentProvider, suggestCheaperAlternative } from "../providers/aiAgent
 import type { CardIssuerProvider } from "../providers/cardIssuer.js";
 import { StellarTestnetProvider } from "../providers/stellar.js";
 import type { StorageProvider } from "../providers/storage.js";
+
+function paymentSummary(recipients:TaskRecipient[]) {
+  return recipients.map(r => {
+    const id = r.stellarAddress || r.identifier;
+    return r.name + " · " + (id.length > 4 ? "•••• " + id.slice(-4) : "••••") + " · ₦" + r.amountNgn.toLocaleString("en-NG");
+  });
+}
 
 export interface PayFairServiceDeps {
   db: PayFairDatabase;
@@ -1339,7 +1347,8 @@ export class PayFairService {
     }
   ): Promise<DashboardSnapshot> {
     await this.getVaultRowOrThrow(vaultId);
-    const total = input.recipients.reduce((sum, r) => sum + r.amountNgn, 0);
+    payoutDestinations(input.recipients);
+    const total = input.recipients.reduce((sum, r) => sum + Math.round(r.amountNgn * 100), 0) / 100;
     const now = new Date().toISOString();
 
     await this.db.db
@@ -1444,7 +1453,7 @@ export class PayFairService {
           vaultId,
           "RUN_TASK",
           `₦${task.totalAmountNgn.toLocaleString("en-NG")} · "${task.title}" (${task.recipients.length} recipient${task.recipients.length === 1 ? "" : "s"})`,
-          `Review the ${task.tag} payment. This demo uses Stellar Testnet or a simulation.`,
+          [payoutDestinations(task.recipients) ? "Stellar Testnet" : "Simulation only. No funds will be sent.", ...paymentSummary(task.recipients)].join("\n"),
           task.linkedCardId,
           task.id,
           task.totalAmountNgn,
@@ -1484,12 +1493,13 @@ export class PayFairService {
       );
     }
 
+    const addresses = payoutDestinations(task.recipients);
     const settlement = await this.stellar.submitAtomicBatchPayout({
       mainSecretKey: vaultRow.stellar_secret_key,
-      yieldPublicKey: vaultRow.yield_vault_public_key,
       tag: task.tag,
       recipients: task.recipients,
     });
+    if (addresses && (!settlement.settledOnChain || !settlement.txHash)) throw new Error("No Stellar confirmation. Check the payment before retrying.");
 
     const now = new Date().toISOString();
 
@@ -1538,6 +1548,7 @@ export class PayFairService {
     await this.recordLedger({
       vaultId,
       kind: "TASK_BATCH_PAYOUT",
+      amountXlm: addresses ? task.recipients.reduce((sum, r) => sum + payoutStroops(r.amountNgn), 0) / 1e7 : 0,
       title: `Executed "${task.title}" (${task.recipients.length} ops · ${task.tag})`,
       amountNgn: task.totalAmountNgn,
       tag: task.tag,
@@ -1547,6 +1558,7 @@ export class PayFairService {
         taskId: task.id,
         proposalId,
         recipientCount: task.recipients.length,
+        recipientSummary: paymentSummary(task.recipients),
         receiptUrl: receipt?.url ?? null,
         note: settlement.note,
       },
@@ -1831,6 +1843,7 @@ export class PayFairService {
     id?: string;
     vaultId: string;
     kind: LedgerTransaction["kind"];
+    amountXlm?: number;
     title: string;
     amountNgn: number;
     tag: string;
@@ -1851,7 +1864,7 @@ export class PayFairService {
         entry.kind,
         entry.title,
         entry.amountNgn,
-        ngnToXlm(entry.amountNgn),
+        entry.amountXlm ?? ngnToXlm(entry.amountNgn),
         entry.tag,
         entry.status,
         entry.stellarTxHash,

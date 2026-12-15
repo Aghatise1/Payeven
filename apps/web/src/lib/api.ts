@@ -216,7 +216,7 @@ export type NairaRate = { rate:number; date:string; source:string; cached:boolea
 // Share only concurrent reads for the same signed-in session. Never persist balances.
 const walletReads = new Map<string, Promise<MultiWalletPortfolio>>();
 export const payfairApi = {
-  nairaRate() { return apiFetch<NairaRate>("/api/market/usd-ngn"); },
+  nairaRate() { return apiFetch<NairaRate>("/api/market/usd-ngn", { signal: AbortSignal.timeout(8000) }); },
   get baseUrl() { return resolveApiBase(); },
 
   verifyUtility(serviceId: string, billersCode: string, signal?: AbortSignal) {
@@ -268,7 +268,7 @@ export const payfairApi = {
     });
   },
 
-  async authSignup(payload: { name: string; email: string; password: string; code?: string }) {
+  async authSignup(payload: { name: string; username?: string; email: string; password: string; code?: string }) {
     const res = await apiFetch<AuthSessionResponse>("/api/auth/signup", {
       method: "POST",
       body: JSON.stringify(payload),

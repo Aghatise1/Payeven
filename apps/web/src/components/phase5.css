@@ -1,0 +1,16 @@
+@media (max-width: 639px) {
+  .pe-mobile-title { line-height:1.1; overflow-wrap:anywhere; font-size:13px }
+  table.pe-activities { display:block; min-width:0; }
+  .pe-activities thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .pe-activities tbody { display:block; }
+  .pe-activities tbody tr { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; padding:12px; gap:6px; }
+  .pe-activities tbody td { padding:0; min-width:0; overflow-wrap:anywhere; }
+  .pe-activities tbody td:first-child { grid-column:1/-1; }
+  .pe-activities tbody td:nth-child(3) { grid-row:2; grid-column:2; }
+  .pe-activities tbody td:last-child { grid-column:1/-1; }
+  .pe-activities button { min-height:44px; }
+}
+@media (min-width:1024px) and (max-height:750px) {
+  aside nav { min-height:140px; scrollbar-width:thin; }
+  aside nav button { min-height:44px; }
+}

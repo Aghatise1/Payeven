@@ -1,4 +1,7 @@
 "use client";
+import {bobTools} from "./BobTools";
+import {clearConnections} from "@/lib/connectedWallets";
+import "./phase5.css";
 
 import { useStartupDelay } from "@/lib/useStartupDelay";
 
@@ -128,6 +131,7 @@ export function DashboardClient({ initial }: {
   const [focusedBobId, setFocusedBobId] = useState<string>("bob_primary");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [toolRequest,setToolRequest]=useState<{prompt:string}>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [createCardOpen, setCreateCardOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
@@ -293,6 +297,7 @@ export function DashboardClient({ initial }: {
   }, [readyVaultId, activeTab]);
 
   async function handleLogout() {
+    clearConnections();
     setSnapshot(null);
     setWalletCache(null);
     setPinGate(null);
@@ -373,7 +378,10 @@ export function DashboardClient({ initial }: {
 
   const searchItems = useMemo<SearchItem[]>(() => {
     if (!snapshot || !searchOpen) return [];
-    const items: SearchItem[] = [];
+    const items: SearchItem[] = bobTools.map(([title,prompt])=>({
+      id:"bob-"+title,title,subtitle:prompt,category:"Bob",
+      onSelect:()=>{setToolRequest({prompt});setActiveTab("chat")}
+    }));
     for (const c of snapshot.cards) {
       items.push({
         id: `card-${c.id}`,
@@ -817,7 +825,7 @@ export function DashboardClient({ initial }: {
 
           <nav
             aria-label="Vault navigation"
-            className="mt-6 flex min-h-0 flex-col gap-1 overflow-y-auto py-1 [scrollbar-width:thin] [&>*]:shrink-0"
+            className="mt-6 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-1 [scrollbar-width:thin] [&>*]:shrink-0"
           >
             {!sidebarCollapsed && (
               <p className="px-3 pb-1 text-[10px] font-semibold tracking-wider text-[var(--pe-muted)] uppercase">
@@ -1003,7 +1011,7 @@ export function DashboardClient({ initial }: {
                 <span className="hidden text-[var(--pe-muted)]/60 sm:inline">
                   ›
                 </span>
-                <h1 className="truncate text-sm font-semibold tracking-tight text-[var(--pe-ink)]">
+                <h1 className="pe-mobile-title text-sm font-semibold tracking-tight text-[var(--pe-ink)]">
                   {pageTitles[activeTab]}
                 </h1>
               </div>
@@ -1013,8 +1021,8 @@ export function DashboardClient({ initial }: {
               <button
                 type="button"
                 onClick={() => setSearchOpen(true)}
-                aria-label="Search vault"
-                className="pe-press inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 text-xs text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
+                aria-label="Search PayEven"
+                className="pe-press inline-flex min-h-11 min-w-11 justify-center cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 text-xs text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
               >
                 <MagnifyingGlass size={14} />
                 <span className="hidden sm:inline">Search</span>
@@ -1035,9 +1043,9 @@ export function DashboardClient({ initial }: {
               </button>
 
               {activeTab !== "chat" && activeTab !== "cards" && (
-                <button type="button" onClick={() => setActiveTab("chat")}
-                  className="pe-press inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3 text-xs font-semibold hover:bg-[var(--pe-subtle)]">
-                  <ChatCircleDots size={15} aria-hidden="true" /> Ask Bob
+                <button type="button" aria-label="Ask Bob" onClick={() => setActiveTab("chat")}
+                  className="pe-press inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] px-3 text-xs font-semibold hover:bg-[var(--pe-subtle)]">
+                  <ChatCircleDots size={15} aria-hidden="true" /><span className="hidden sm:inline">Ask Bob</span>
                 </button>
               )}
 
@@ -1309,6 +1317,7 @@ export function DashboardClient({ initial }: {
 
           {activeTab === "chat" && (
             <AiChatWorkspace
+              toolRequest={toolRequest} onToolLoaded={()=>setToolRequest(undefined)}
               key={snapshot.vault.id}
               snapshot={snapshot}
               busy={busy}
@@ -1515,7 +1524,7 @@ export function DashboardClient({ initial }: {
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
-                      <table className="w-full min-w-[560px] border-collapse text-left text-xs">
+                      <table className="pe-activities w-full min-w-[560px] border-collapse text-left text-xs">
                         <thead>
                           <tr className="border-b border-[var(--pe-border)] bg-[var(--pe-subtle)]/70 text-[var(--pe-muted)]">
                             <th className="px-5 py-3 font-medium">Event</th>

@@ -146,6 +146,7 @@ export function AlertsInbox({
                       <h3 className="text-sm font-semibold leading-snug text-[var(--pe-ink)] sm:text-base">
                         {prop.title}
                       </h3>
+                      {prop.actionType === "RUN_TASK" && <p className="mt-1 whitespace-pre-line text-sm text-[var(--pe-muted)]">{prop.reasoning.split("\n").slice(0,2).join("\n")}</p>}
                     </div>
                   </div>
 
@@ -182,7 +183,7 @@ export function AlertsInbox({
                 </div>
 
                 <div id={detailsId} hidden={!expanded} className="mt-4 space-y-3 border-t border-[var(--pe-border)] pt-4 text-sm leading-relaxed text-[var(--pe-muted)]">
-                  <p>{prop.reasoning}</p>
+                  <p className="whitespace-pre-line">{prop.reasoning}</p>
                   {prop.projectedAnnualYieldNgn > 0 && (
                     <p>Projected annual yield: {formatNgn(prop.projectedAnnualYieldNgn)}</p>
                   )}

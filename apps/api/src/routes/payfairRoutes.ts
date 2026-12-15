@@ -58,7 +58,7 @@ export function createPayFairRouter(
   const router = Router();
 
   router.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "payeven-api", network: "STELLAR_TESTNET" });
+    res.json({ ok: true, service: "payeven-api", release: process.env.RENDER_GIT_COMMIT?.slice(0, 12) || "local", network: "STELLAR_TESTNET" });
   });
 
   router.get("/market/usd-ngn", asyncHandler(async (_req,res)=>{

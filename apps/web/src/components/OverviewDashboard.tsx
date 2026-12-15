@@ -115,7 +115,7 @@ export function OverviewDashboard({
       let incoming = 0, outgoing = 0;
       for (const tx of snapshot.transactions) {
         const date = new Date(tx.createdAt);
-        if (tx.status !== "SETTLED" || date.getFullYear() !== month.getFullYear() ||
+        if (tx.status === "BLOCKED" || date.getFullYear() !== month.getFullYear() ||
             date.getMonth() !== month.getMonth()) continue;
         if (tx.kind === "VAULT_FUND") incoming += tx.amountNgn;
         if (tx.kind === "CARD_CHARGE" || tx.kind === "TASK_BATCH_PAYOUT") outgoing += tx.amountNgn;

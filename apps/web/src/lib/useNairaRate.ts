@@ -7,14 +7,17 @@ export function useNairaRate(enabled:boolean) {
     if (!enabled) return;
     let closed=false;
     let timer:number;
+    let deadline:number;
     async function refresh(){
+      deadline=window.setTimeout(()=>{if(!closed)setFx(null)},8000);
       const result=await payfairApi.nairaRate().catch(()=>null);
+      window.clearTimeout(deadline);
       if(closed)return;
       setFx(result);
       timer=window.setTimeout(refresh,result ? 900000 : 60000);
     }
     void refresh();
-    return ()=>{closed=true;window.clearTimeout(timer)};
+    return ()=>{closed=true;window.clearTimeout(deadline);window.clearTimeout(timer)};
   },[enabled]);
   return fx;
 }

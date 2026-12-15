@@ -335,11 +335,11 @@ it("reports past the dashboard page, isolates accounts and separates current spe
   await ask("Remember my weekly budget is ₦50");
   await add("2026-12-06T23:59:59Z",10);
   for(let i=0;i<41;i++) await add("2026-12-07",1);
-  await add("2026-12-13T23:59:59Z",2.5,"TASK_BATCH_PAYOUT");
+  await add("2026-12-13T23:59:59Z",2.5,"TASK_BATCH_PAYOUT","SIMULATED");
   await add("2026-12-10",500,"VAULT_FUND");
   await add("2026-12-10",900,"CARD_ALLOCATION");
   await add("2026-12-10",900,"CARD_CHARGE","BLOCKED");
-  await add("2026-12-10",900,"TASK_BATCH_PAYOUT","SIMULATED");
+  await add("2026-12-10",900,"BOB_WALLET_SIMULATION","SIMULATED");
   await add("2026-12-10",900,"CARD_CHARGE","SETTLED",other);
   await add("2026-12-14",60);
   const report = await ask("Weekly report");

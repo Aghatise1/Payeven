@@ -1,5 +1,6 @@
 "use client";
 
+import {WalletConnections} from "./WalletConnections";
 import {describeRate,useNairaRate} from "../lib/useNairaRate";
 import { preparePayment, useSolPayment } from "./SolPayment";
 
@@ -158,11 +159,10 @@ export function WalletHub(props:WalletHubProps) {
   const [simulation, setSimulation] = useState(assets.length > 0);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState("");
-  const openPayment = useSolPayment();
   const cash = snapshot.vault.mainBalanceNgn;
   const fx = useNairaRate(simulation);
   const history = [...(snapshot.simulatedHistory ?? snapshot.transactions.filter(t=>t.kind==="BOB_WALLET_SIMULATION")),
-    ...snapshot.transactions.filter(t=>t.kind==="VAULT_FUND")].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
+    ...snapshot.transactions.filter(t=>t.kind==="VAULT_FUND" || t.kind==="TASK_BATCH_PAYOUT" || t.kind==="CARD_CHARGE")].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
   async function fund(amount:number){
     if(adding)return;
     setAdding(true);
@@ -221,7 +221,6 @@ export function WalletHub(props:WalletHubProps) {
           </div>
         })}
       </section>
-      <button className="min-h-11 text-sm underline underline-offset-4" onClick={()=>openPayment({})}>Send SOL with Phantom · Devnet ↗</button>
     </>}
   </div>;
 }
@@ -447,7 +446,6 @@ function NetworkWallet({
           <h2 className="mt-4 text-xl font-semibold tracking-tight">
             Create your Wallet
           </h2>
-          <button type="button" className="inline-flex min-h-11 cursor-pointer items-center text-sm underline" onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => openPayment({})}>Send SOL with Phantom</button>
           <div className="mt-4 flex items-center justify-center -space-x-2">
             {(["stellar", "ethereum", "base", "polygon", "solana", "ton", "sui"] as WalletChainId[]).map(
               (cid) => (
@@ -465,15 +463,7 @@ function NetworkWallet({
               <Plus size={14} weight="bold" />
               <span>{actionBusy ? "Creating…" : "Create wallet"}</span>
             </button>
-            <button
-              type="button"
-              disabled={actionBusy || busy}
-              onClick={() => void onConnectFreighter()}
-              className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-4 py-2.5 text-xs font-medium hover:border-[var(--pe-accent)] disabled:opacity-50"
-            >
-              <PlugsConnected size={14} />
-              <span>Link Freighter</span>
-            </button>
+            <WalletConnections id={snapshot.vault.id} canLink={!snapshot.vault.stellarPublicKey} onFreighter={onConnectFreighter}/>
           </div>
         </div>
       </div>
@@ -586,6 +576,7 @@ function NetworkWallet({
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
+      <WalletConnections id={snapshot.vault.id} canLink={!snapshot.vault.stellarPublicKey} onFreighter={onConnectFreighter}/>
       {/* Main Balance Card — Clean, Colorful Logos, ONLY Receive / Send / Faucet */}
       <section className="pe-glass-panel rounded-2xl p-6 text-center">
         <span className="inline-block rounded-full border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--pe-muted)]">
@@ -791,7 +782,7 @@ function NetworkWallet({
                 </button>
                 <button type="button" onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => { setModal("none"); openPayment({}); }}
                   className="pe-press flex min-h-14 cursor-pointer items-center justify-between rounded-xl border border-[var(--pe-border-strong)] px-4 text-sm font-semibold">
-                  Phantom <span className="text-xs text-[var(--pe-muted)]">Solana Devnet →</span>
+                  Connected wallet <span className="text-xs text-[var(--pe-muted)]">Solana Devnet →</span>
                 </button>
               </div>
             ) : <form onSubmit={handleSendSubmit} className="mt-4 space-y-4">

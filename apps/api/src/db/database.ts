@@ -192,6 +192,8 @@ const tablesSql = `
       );
     `;
 const migrations = [
+      "ALTER TABLE users ADD COLUMN username TEXT",
+      "CREATE UNIQUE INDEX IF NOT EXISTS payeven_usernames ON users(username)",
       "ALTER TABLE vaults ADD COLUMN bob_memory_json TEXT",
       "CREATE INDEX IF NOT EXISTS ledger_vault_activity ON ledger_transactions(vault_id, created_at)",
       "ALTER TABLE vaults ADD COLUMN bob_autopilot_json TEXT",

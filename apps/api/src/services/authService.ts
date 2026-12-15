@@ -9,7 +9,7 @@ import { getEmailProviderStatus, sendAccountCode, sendSecurityAlertEmail } from 
  * Account authentication and PIN checks use the configured PayEven database.
  */
 export interface AuthRepository {
-  signUp(input: { name: string; email: string; password: string; code?: string }): Promise<AuthSessionResponse>;
+  signUp(input: { name: string; username?: string; email: string; password: string; code?: string }): Promise<AuthSessionResponse>;
   requestEmailCode(email: string, purpose: EmailCodePurpose): Promise<boolean>;
   resetPassword(email: string, code: string, password: string): Promise<void>;
   sendAccountAlert(userId: string, title: string, text: string): Promise<void>;
@@ -103,6 +103,7 @@ export class LocalAuthService implements AuthRepository {
   }
 
   public async signUp(input: {
+    username?: string;
     name: string;
     email: string;
     password: string;
@@ -117,6 +118,10 @@ export class LocalAuthService implements AuthRepository {
 
     if (existing?.id) {
       throw new Error("An account with that email already exists. Try signing in.");
+    }
+    const username = input.username?.trim().toLowerCase() ?? null;
+    if (username && await this.db.db.prepare("SELECT id FROM users WHERE username = ?").get(username)) {
+      throw new Error("Username already taken. Choose another username.");
     }
     if (this.codes.enabled && !(await this.codes.consume(email, "signup", input.code ?? ""))) {
       throw new Error("Enter the verification code sent to your email.");
@@ -135,10 +140,10 @@ export class LocalAuthService implements AuthRepository {
 
     await this.db.db
       .prepare(
-        `INSERT INTO users (id, name, email, password_hash, password_salt, vault_id, created_at, email_verified_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO users (id, name, email, password_hash, password_salt, vault_id, created_at, email_verified_at, username)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(userId, name, email, passwordHash, salt, vaultSnap.vault.id, now, this.codes.enabled ? now : null);
+      .run(userId, name, email, passwordHash, salt, vaultSnap.vault.id, now, this.codes.enabled ? now : null, username);
 
     const token = await this.createSession(userId);
     return {

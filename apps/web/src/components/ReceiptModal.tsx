@@ -33,7 +33,7 @@ function kindLabel(kind: LedgerTransaction["kind"]): string {
     case "YIELD_SWEEP":
       return "Plan Cancellation & Yield Sweep";
     case "TASK_BATCH_PAYOUT":
-      return "Atomic Bill / Batch Payout";
+      return "Bill payment";
     case "CARD_CHARGE":
       return "Virtual Card Settlement";
     case "CARD_CHARGE_BLOCKED":
@@ -193,7 +193,7 @@ export function ReceiptModal({
                 {isBlocked
                   ? "Blocked by PayEven Guard"
                   : transaction.status === "SETTLED"
-                    ? "Verified & Settled"
+                    ? "Settled"
                     : "Simulation · No funds sent"}
               </span>
             </div>
@@ -211,6 +211,9 @@ export function ReceiptModal({
             <p className="mt-2 text-xs font-medium text-[var(--pe-ink)]">
               {transaction.title}
             </p>
+            {Array.isArray(meta.recipientSummary) && <ul className="mt-2 text-left text-sm">
+              {meta.recipientSummary.map((line,i)=><li key={i} className="break-words">{String(line)}</li>)}
+            </ul>}
           </div>
 
           {/* Cancellation Memo Callout */}
