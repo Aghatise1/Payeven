@@ -121,4 +121,3 @@ export async function receipt(rpc: Connection, record: SwapRecord) {
     throw Error("The confirmed balances differ from the quote. Check Explorer.");
   return {received:display(output,opposite(record.from)),fee:display(BigInt(meta.fee),"SOL")};
 }
-
