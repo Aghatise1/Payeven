@@ -815,7 +815,7 @@ export function AiChatWorkspace({
       {/* Main 12-Col Chat Stage + Right Inspector Rail (Agentix Screen 3 layout) */}
       <div className="min-w-0">
         {/* Center Conversation Stage: native 60fps document scroll on mobile, inner scroll on desktop */}
-        <section className="pe-chat-stage pe-glass-panel flex min-h-[calc(100dvh-13rem)] flex-col rounded-[20px] min-w-0 lg:h-[calc(100dvh-11rem)] lg:overflow-hidden">
+        <section className="pe-chat-stage pe-glass-panel flex min-h-[calc(100dvh-13rem)] flex-col rounded-[20px] min-w-0 lg:h-[calc(100dvh-9rem)] lg:overflow-hidden">
           {/* Stage Top Bar: Active Bob + Inline Rename + 5-Kind Switcher + New Chat */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--pe-border)] px-5 py-3.5">
             <div className="flex min-w-0 items-center gap-3">
@@ -943,9 +943,9 @@ export function AiChatWorkspace({
           </div>
 
           {/* Center Body: native page scroll on mobile (generous bottom clearance above fixed pill composer), inner scroll on desktop */}
-          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-5 pb-48 sm:px-5 sm:pb-44 lg:overflow-y-auto lg:overscroll-contain lg:pb-8">
+          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-3 pb-44 sm:px-5 sm:pb-40 lg:overflow-y-auto lg:overscroll-contain lg:pt-4 lg:pb-6">
             {messages.length === 0 ? (
-              <div className="flex min-h-full flex-col items-center justify-center py-3 text-center sm:py-4">
+              <div className="flex min-h-full flex-col items-center justify-start py-1 text-center lg:justify-center lg:py-2">
                 <button
                   type="button"
                   aria-expanded={orbPromptsOpen}
@@ -955,19 +955,21 @@ export function AiChatWorkspace({
                       : `Reveal ${profile.name} suggested prompts`
                   }
                   onClick={() => setOrbPromptsOpen((v) => !v)}
-                  className="pe-press group relative -my-6 flex scale-[0.72] cursor-pointer items-center justify-center rounded-full p-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] sm:-my-2 sm:scale-[0.86] xl:my-0 xl:scale-100"
+                  className="pe-press group relative flex h-[112px] w-[112px] cursor-pointer items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] lg:h-[132px] lg:w-[132px] xl:h-[176px] xl:w-[176px]"
                 >
-                  <AgentOrbCanvas
-                    accentHex="#d2d2da"
-                    thinking={thinking}
-                    size={220}
-                  />
-                  {/* 3x Bigger Bob Mascot (96px instead of 32px) */}
+                  <div className="pointer-events-none flex scale-[0.52] items-center justify-center lg:scale-[0.6] xl:scale-[0.8]">
+                    <AgentOrbCanvas
+                      accentHex="#d2d2da"
+                      thinking={thinking}
+                      size={220}
+                    />
+                  </div>
+                  {/* Bob Mascot */}
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
-                    <div className="rounded-full border border-white/15 bg-black/35 p-3 shadow-lg">
+                    <div className="rounded-full border border-white/15 bg-black/35 p-2 shadow-lg xl:p-2.5">
                       <OgletFace
                         agent={profile.id}
-                        size={96}
+                        size={64}
                         mood={bobMood}
                         lookAt={composerFocused ? lookAt : null}
                         trackPointer={!composerFocused}
@@ -976,15 +978,15 @@ export function AiChatWorkspace({
                   </div>
                 </button>
 
-                <h3 className="mt-2 text-lg font-semibold tracking-tight text-[var(--pe-ink)] sm:mt-5 sm:text-xl">
+                <h3 className="mt-2 text-base font-semibold tracking-tight text-[var(--pe-ink)] sm:text-lg xl:mt-3 xl:text-xl">
                   Start a conversation with {profile.name}
                 </h3>
-                <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--pe-muted)] sm:mt-1.5">
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--pe-muted)]">
                   Tap {profile.name} to {orbPromptsOpen ? "hide" : "show"} starter prompts, switch Bob kinds above, or rename your Bob anytime.
                 </p>
 
                 {orbPromptsOpen && (
-                  <div className="mt-3 flex max-w-xl flex-wrap items-center justify-center gap-1.5 sm:mt-5 sm:gap-2">
+                  <div className="mt-2.5 flex max-w-xl flex-wrap items-center justify-center gap-1.5 sm:mt-3 sm:gap-2">
                     {[
                       "What is today's date?",
                       "Which free trials are expiring soon?",
