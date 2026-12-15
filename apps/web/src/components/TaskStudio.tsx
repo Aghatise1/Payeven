@@ -76,6 +76,26 @@ function formatFrequency(schedule: TaskSchedule): string {
   return "One-time";
 }
 
+type BillCategory = "SUBSCRIPTION" | TaskType;
+
+function inferDraftCategory(title: string): BillCategory {
+  if (/spotify|netflix|youtube|icloud|apple|prime|canva|chatgpt|claude|adobe|showmax|subscription/i.test(title)) {
+    return "SUBSCRIPTION";
+  }
+  return "RECURRING_BILL";
+}
+
+function toTaskType(category: BillCategory): TaskType {
+  return category === "SUBSCRIPTION" ? "RECURRING_BILL" : category;
+}
+
+function toCategoryTag(category: BillCategory): string {
+  if (category === "SUBSCRIPTION") return "Subscriptions";
+  if (category === "RECURRING_BILL") return "Bills";
+  if (category === "PEOPLE_PAYOUT") return "Payroll";
+  return "Batch";
+}
+
 export function TaskStudio({
   bobAction,
   vaultId,
@@ -94,7 +114,10 @@ export function TaskStudio({
 
   // Shared modal fields
   const [title, setTitle] = useState(draft ? draft.title : "Airtel Home Wi-Fi");
-  const [taskType, setTaskType] = useState<TaskType>("RECURRING_BILL");
+  const [category, setCategory] = useState<BillCategory>(
+    draft ? inferDraftCategory(draft.title) : "RECURRING_BILL"
+  );
+  const taskType = toTaskType(category);
   const [schedule, setSchedule] = useState<TaskSchedule | "">(draft ? draft.schedule ?? "" : "MONTHLY_1ST");
 
   // Single-bill fields
@@ -111,6 +134,9 @@ export function TaskStudio({
   const [parsing, setParsing] = useState(false);
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [invalidField, setInvalidField] = useState<
+    "title" | "schedule" | "recipientName" | "recipientIdentifier" | "singleAmount" | "rawText" | null
+  >(null);
 
   const totalScheduled = useMemo(
     () => tasks.reduce((sum, t) => sum + t.totalAmountNgn, 0),
@@ -119,6 +145,7 @@ export function TaskStudio({
 
   function openAddModal() {
     setFormError(null);
+    setInvalidField(null);
     setParsedRecipients([]);
     setParseSummary(null);
     setParseWarnings([]);
@@ -152,23 +179,33 @@ export function TaskStudio({
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
+    setInvalidField(null);
     if (title.trim().length < 2) {
-      setFormError("Enter a bill or payout name.");
+      setInvalidField("title");
+      setFormError("Enter a bill, subscription, or payout name (at least 2 characters).");
       return;
     }
 
     if (!schedule) {
+      setInvalidField("schedule");
       setFormError("Choose a due schedule.");
       return;
     }
 
     let recipients: TaskRecipient[] = [];
     if (entryMode === "single") {
-      if (recipientName.trim().length < 2 || recipientIdentifier.trim().length < 3) {
-        setFormError("Enter recipient name and account or phone identifier.");
+      if (recipientName.trim().length < 2) {
+        setInvalidField("recipientName");
+        setFormError("Enter a beneficiary or provider name (e.g. Spotify or Airtel Nigeria).");
         return;
       }
-      if (Number(singleAmount) <= 0) {
+      if (recipientIdentifier.trim().length < 3) {
+        setInvalidField("recipientIdentifier");
+        setFormError("Enter an account ID, email, or phone number for this beneficiary.");
+        return;
+      }
+      if (Number(singleAmount) <= 0 || Number.isNaN(Number(singleAmount))) {
+        setInvalidField("singleAmount");
         setFormError("Enter an amount above ₦0.");
         return;
       }
@@ -181,18 +218,14 @@ export function TaskStudio({
       ];
     } else {
       if (parsedRecipients.length === 0) {
+        setInvalidField("rawText");
         setFormError("Validate your pasted recipient list before saving.");
         return;
       }
       recipients = parsedRecipients;
     }
 
-    const categoryTag =
-      taskType === "RECURRING_BILL"
-        ? "Bills"
-        : taskType === "PEOPLE_PAYOUT"
-          ? "Payroll"
-          : "Batch";
+    const categoryTag = toCategoryTag(category);
 
     try {
       await onCreateBill({
@@ -231,7 +264,7 @@ export function TaskStudio({
         <button
           type="button"
           onClick={openAddModal}
-          className="pe-press inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-4 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90"
+          className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-4 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
         >
           <Plus size={14} weight="bold" />
           <span>Add bill or payout</span>
@@ -296,7 +329,7 @@ export function TaskStudio({
                         {task.recipients.length === 1 && (
                           <button type="button" disabled={busy}
                             onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => openPayment({ bill: { title: task.title, ngn: task.totalAmountNgn } })}
-                            className="pe-press min-h-10 cursor-pointer rounded-xl border border-[var(--pe-border-strong)] px-3 text-xs font-semibold">
+                            className="pe-press min-h-11 cursor-pointer rounded-xl border border-[var(--pe-border-strong)] px-3.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]">
                             Pay with SOL
                           </button>
                         )}
@@ -304,7 +337,7 @@ export function TaskStudio({
                           type="button"
                           disabled={busy}
                           onClick={() => void onRunBill(task.id)}
-                          className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-3 py-1.5 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90 disabled:opacity-50"
+                          className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-invert-bg)] px-3.5 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                         >
                           <Play size={12} weight="fill" />
                           <span>
@@ -319,7 +352,7 @@ export function TaskStudio({
                           onClick={() =>
                             setExpandedId(expanded ? null : task.id)
                           }
-                          className="pe-press inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[var(--pe-border-strong)] px-2.5 py-1.5 text-xs font-medium text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
+                          className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-xl border border-[var(--pe-border-strong)] px-3 text-xs font-medium text-[var(--pe-muted)] hover:text-[var(--pe-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                         >
                           <span>{expanded ? "Hide" : "Details"}</span>
                           <CaretDown
@@ -398,7 +431,7 @@ export function TaskStudio({
                         type="button"
                         disabled={busy}
                         onClick={() => onRequestDeleteBill(task)}
-                        className="pe-press inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)] disabled:opacity-50"
+                        className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1 rounded-xl px-3 text-xs text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                       >
                         <Trash size={13} />
                         <span>Delete bill</span>
@@ -455,8 +488,9 @@ export function TaskStudio({
                 onClick={() => {
                   setEntryMode("single");
                   setFormError(null);
+                  setInvalidField(null);
                 }}
-                className={`cursor-pointer rounded-lg px-3 py-1.5 font-medium ${
+                className={`min-h-11 cursor-pointer rounded-lg px-3.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] ${
                   entryMode === "single"
                     ? "bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
                     : "text-[var(--pe-muted)]"
@@ -469,8 +503,9 @@ export function TaskStudio({
                 onClick={() => {
                   setEntryMode("batch");
                   setFormError(null);
+                  setInvalidField(null);
                 }}
-                className={`cursor-pointer rounded-lg px-3 py-1.5 font-medium ${
+                className={`min-h-11 cursor-pointer rounded-lg px-3.5 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] ${
                   entryMode === "batch"
                     ? "bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
                     : "text-[var(--pe-muted)]"
@@ -480,48 +515,77 @@ export function TaskStudio({
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="mt-4 space-y-4">
-              <div className="flex flex-col gap-1">
+            <form onSubmit={handleSave} noValidate className="mt-4 space-y-4">
+              <p className="text-[11px] text-[var(--pe-muted)]">
+                Fields marked with <span className="font-semibold text-red-500" aria-hidden="true">*</span> are required.
+              </p>
+
+              <div className="flex flex-col gap-1.5">
                 <label htmlFor="bill-title" className="text-xs font-medium">
-                  Bill or payout name
+                  Bill or payout name <span className="text-red-500" aria-hidden="true">*</span>
                 </label>
                 <input
                   id="bill-title"
                   required
+                  aria-required="true"
+                  aria-invalid={invalidField === "title"}
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Airtel Home Wi-Fi"
-                  className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (invalidField === "title") setInvalidField(null);
+                  }}
+                  placeholder={
+                    category === "SUBSCRIPTION"
+                      ? "e.g. Spotify Premium"
+                      : category === "PEOPLE_PAYOUT"
+                        ? "e.g. Monthly Staff Salary"
+                        : "e.g. Airtel Home Wi-Fi"
+                  }
+                  className={`min-h-11 rounded-xl border bg-[var(--pe-subtle)] px-3 py-2 text-[16px] sm:text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] ${
+                    invalidField === "title"
+                      ? "border-red-500"
+                      : "border-[var(--pe-border-strong)]"
+                  }`}
                 />
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1.5">
                   <label htmlFor="bill-type" className="text-xs font-medium">
                     Category
                   </label>
                   <select
                     id="bill-type"
-                    value={taskType}
-                    onChange={(e) => setTaskType(e.target.value as TaskType)}
-                    className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as BillCategory)}
+                    className="min-h-11 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-[16px] sm:text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                   >
+                    <option value="SUBSCRIPTION">Subscription</option>
                     <option value="RECURRING_BILL">Utility / Rent bill</option>
                     <option value="PEOPLE_PAYOUT">Payroll / Person payout</option>
                     <option value="BATCH_REGISTRATION">Group batch</option>
                   </select>
                 </div>
 
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-1.5">
                   <label htmlFor="bill-schedule" className="text-xs font-medium">
-                    Due schedule
+                    Due schedule <span className="text-red-500" aria-hidden="true">*</span>
                   </label>
                   <select
                     id="bill-schedule"
                     required
+                    aria-required="true"
+                    aria-invalid={invalidField === "schedule"}
                     value={schedule}
-                    onChange={(e) => setSchedule(e.target.value as TaskSchedule | "")}
-                    className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
+                    onChange={(e) => {
+                      setSchedule(e.target.value as TaskSchedule | "");
+                      if (invalidField === "schedule") setInvalidField(null);
+                    }}
+                    className={`min-h-11 rounded-xl border bg-[var(--pe-subtle)] px-3 py-2 text-[16px] sm:text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] ${
+                      invalidField === "schedule"
+                        ? "border-red-500"
+                        : "border-[var(--pe-border-strong)]"
+                    }`}
                   >
                     <option value="" disabled>Choose a due schedule</option>
                     <option value="MONTHLY_1ST">1st of every month</option>
@@ -534,33 +598,59 @@ export function TaskStudio({
 
               {entryMode === "single" ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1.5">
                     <label htmlFor="rec-name" className="text-xs font-medium">
-                      Beneficiary
+                      Beneficiary <span className="text-red-500" aria-hidden="true">*</span>
                     </label>
                     <input
                       id="rec-name"
                       required
+                      aria-required="true"
+                      aria-invalid={invalidField === "recipientName"}
                       value={recipientName}
-                      onChange={(e) => setRecipientName(e.target.value)}
-                      className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs outline-none"
+                      onChange={(e) => {
+                        setRecipientName(e.target.value);
+                        if (invalidField === "recipientName") setInvalidField(null);
+                      }}
+                      placeholder={
+                        category === "SUBSCRIPTION" ? "e.g. Spotify" : "e.g. Airtel Nigeria"
+                      }
+                      className={`min-h-11 rounded-xl border bg-[var(--pe-subtle)] px-3 py-2 text-[16px] sm:text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] ${
+                        invalidField === "recipientName"
+                          ? "border-red-500"
+                          : "border-[var(--pe-border-strong)]"
+                      }`}
                     />
                   </div>
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1.5">
                     <label htmlFor="rec-id" className="text-xs font-medium">
-                      Account / Phone
+                      Account / Phone <span className="text-red-500" aria-hidden="true">*</span>
                     </label>
                     <input
                       id="rec-id"
                       required
+                      aria-required="true"
+                      aria-invalid={invalidField === "recipientIdentifier"}
                       value={recipientIdentifier}
-                      onChange={(e) => setRecipientIdentifier(e.target.value)}
-                      className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 font-mono text-xs outline-none"
+                      onChange={(e) => {
+                        setRecipientIdentifier(e.target.value);
+                        if (invalidField === "recipientIdentifier") setInvalidField(null);
+                      }}
+                      placeholder={
+                        category === "SUBSCRIPTION"
+                          ? "e.g. Account email or ID"
+                          : "e.g. 08024419902"
+                      }
+                      className={`min-h-11 rounded-xl border bg-[var(--pe-subtle)] px-3 py-2 font-mono text-[16px] sm:text-xs outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] ${
+                        invalidField === "recipientIdentifier"
+                          ? "border-red-500"
+                          : "border-[var(--pe-border-strong)]"
+                      }`}
                     />
                   </div>
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1.5">
                     <label htmlFor="rec-amt" className="text-xs font-medium">
-                      Amount (₦)
+                      Amount (₦) <span className="text-red-500" aria-hidden="true">*</span>
                     </label>
                     <input
                       id="rec-amt"
@@ -568,15 +658,25 @@ export function TaskStudio({
                       min={0.01}
                       step={0.01}
                       required
+                      aria-required="true"
+                      aria-invalid={invalidField === "singleAmount"}
                       value={singleAmount}
-                      onChange={(e) => setSingleAmount(e.target.value)}
-                      className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 font-mono text-xs tabular-nums outline-none"
+                      onChange={(e) => {
+                        setSingleAmount(e.target.value);
+                        if (invalidField === "singleAmount") setInvalidField(null);
+                      }}
+                      placeholder="e.g. 4500"
+                      className={`min-h-11 rounded-xl border bg-[var(--pe-subtle)] px-3 py-2 font-mono text-[16px] sm:text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] ${
+                        invalidField === "singleAmount"
+                          ? "border-red-500"
+                          : "border-[var(--pe-border-strong)]"
+                      }`}
                     />
                   </div>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1.5">
                     <label htmlFor="batch-default" className="text-xs font-medium">
                       Default amount per recipient (₦)
                     </label>
@@ -586,21 +686,31 @@ export function TaskStudio({
                       min={100}
                       value={defaultAmount}
                       onChange={(e) => setDefaultAmount(Number(e.target.value))}
-                      className="w-40 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 font-mono text-xs tabular-nums outline-none"
+                      placeholder="e.g. 7700"
+                      className="min-h-11 w-40 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 font-mono text-[16px] sm:text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                     />
                   </div>
 
-                  <div className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1.5">
                     <label htmlFor="batch-raw" className="text-xs font-medium">
-                      Paste recipients (Name, Account/Phone, Optional Amount)
+                      Paste recipients (Name, Account/Phone, Optional Amount) <span className="text-red-500" aria-hidden="true">*</span>
                     </label>
                     <textarea
                       id="batch-raw"
                       rows={5}
+                      aria-required="true"
+                      aria-invalid={invalidField === "rawText"}
                       value={rawText}
-                      onChange={(e) => setRawText(e.target.value)}
+                      onChange={(e) => {
+                        setRawText(e.target.value);
+                        if (invalidField === "rawText") setInvalidField(null);
+                      }}
                       placeholder={"1. Ibrahim Lawal, 08039914420, 7700\n2. Chioma Nwankwo, 08162209811, 7700"}
-                      className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] p-3 font-mono text-xs leading-relaxed outline-none"
+                      className={`rounded-xl border bg-[var(--pe-subtle)] p-3 font-mono text-[16px] sm:text-xs leading-relaxed outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] ${
+                        invalidField === "rawText"
+                          ? "border-red-500"
+                          : "border-[var(--pe-border-strong)]"
+                      }`}
                     />
                   </div>
 
@@ -608,7 +718,7 @@ export function TaskStudio({
                     type="button"
                     disabled={parsing}
                     onClick={() => void handleParseBatch()}
-                    className="pe-press inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-4 py-2 text-xs font-semibold hover:border-[var(--pe-accent)] disabled:opacity-50"
+                    className="pe-press inline-flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-4 py-2 text-xs font-semibold hover:border-[var(--pe-accent)] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                   >
                     <Sparkle size={14} weight="bold" />
                     <span>
@@ -634,7 +744,7 @@ export function TaskStudio({
               {formError && (
                 <p
                   role="alert"
-                  className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs font-medium"
+                  className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-600 dark:text-red-300"
                 >
                   {formError}
                 </p>
@@ -644,7 +754,7 @@ export function TaskStudio({
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] px-4 py-2 text-xs font-medium"
+                  className="pe-press min-h-11 cursor-pointer rounded-xl border border-[var(--pe-border-strong)] px-4 py-2 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                 >
                   Cancel
                 </button>
@@ -653,7 +763,7 @@ export function TaskStudio({
                   disabled={
                     busy || (entryMode === "batch" && parsedRecipients.length === 0)
                   }
-                  className="pe-press cursor-pointer rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-40"
+                  className="pe-press min-h-11 cursor-pointer rounded-xl bg-[var(--pe-invert-bg)] px-4 py-2 text-xs font-semibold text-[var(--pe-invert-ink)] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                 >
                   {busy
                     ? "Saving..."
