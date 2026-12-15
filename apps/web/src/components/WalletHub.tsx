@@ -577,6 +577,7 @@ function NetworkWallet({
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <WalletConnections id={snapshot.vault.id} canLink={!snapshot.vault.stellarPublicKey} onFreighter={onConnectFreighter}/>
+      <button type="button" className="pe-press min-h-11 rounded-xl border border-[var(--pe-border)] px-4 text-sm font-semibold" onClick={()=>openPayment({swap:{from:"SOL",value:""}})}>Swap SOL ⇄ USDC</button>
       {/* Main Balance Card — Clean, Colorful Logos, ONLY Receive / Send / Faucet */}
       <section className="pe-glass-panel rounded-2xl p-6 text-center">
         <span className="inline-block rounded-full border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[var(--pe-muted)]">

@@ -39,6 +39,7 @@ interface ChatMessage {
   timestamp: string;
   actions?: ChatAction[];
   checkoutUsd?: string;
+  swap?: {from:"SOL"|"USDC";value:string};
 }
 
 let pendingWrite = Promise.resolve();
@@ -636,13 +637,17 @@ export function AiChatWorkspace({
     const bill = /\b(?:pay|send|checkout)\b/i.test(text) && /\bsol(?:ana)?\b/i.test(text);
     const conversion = /\b(?:convert|swap|exchange|bridge)\b/i.test(text) && /\b(?:btc|bitcoin|sol|solana|usdt|usdc)\b/i.test(text);
     if (conversion || bill) {
+      const match = text.match(/\b(?:convert|swap|exchange)\s+(?:(\d+(?:\.\d+)?)\s*)?(sol(?:ana)?|usdc)\s+(?:for|to|into)\s+(sol(?:ana)?|usdc)\b/i);
+      const swap = match && /^sol/i.test(match[2]) !== /^sol/i.test(match[3]) && !/\b(?:btc|bitcoin|usdt|bridge)\b/i.test(text)
+        ? {from:/^sol/i.test(match[2]) ? "SOL" as const : "USDC" as const,value:match[1] || ""} : undefined;
       if (bill && !conversion) preparePayment();
       setWalletSelection(undefined);
       const usd = text.match(/(?:\$|\bUSD\s*)(\d+(?:\.\d{1,2})?)(?!\d|[.,]\d)/i)?.[1];
       setMessages(prev => [...prev, {
         id: "a_" + Date.now(), role: "agent", agentId: selectedAgent, timestamp: nowLabel,
-        text: conversion
-          ? "I can check prices, but this Devnet checkout only transfers SOL. There’s no token swap or bridge connected."
+        swap,
+        text: swap ? "Review the Devnet rate and minimum amount before signing in your wallet." : conversion
+          ? "I support SOL and USDC swaps on Solana Devnet. Try “Swap 0.01 SOL for USDC”. Other pairs and bridges aren’t available."
           : "Review the bill amount and enter the recipient. Your selected wallet signs with its own Devnet SOL balance. Your PayEven balance stays unchanged.",
         checkoutUsd: conversion ? undefined : usd || "",
       }]);
@@ -1042,6 +1047,7 @@ export function AiChatWorkspace({
                             part === "Market data by CoinGecko" ? <a key={i} className="underline underline-offset-2" href="https://www.coingecko.com/" target="_blank" rel="noreferrer">Price data by CoinGecko</a> : part
                           ) : msg.text}</p>
 
+                          {msg.swap && <button type="button" className="mt-2 inline-flex min-h-11 items-center underline" onClick={() => openPayment({swap:msg.swap})}>Review swap →</button>}
                           {msg.checkoutUsd !== undefined && <button type="button" className="mt-2 inline-flex min-h-11 cursor-pointer items-center underline" onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => openPayment({ usd: msg.checkoutUsd })}>Review SOL payment →</button>}
                           {msg.actions && msg.actions.length > 0 && (
                             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--pe-border)] pt-2.5">
