@@ -402,7 +402,7 @@ export function ProfileSettingsPanel({
                   Encrypted Wallet Backup
                 </p>
                 <p className="mt-0.5 text-[11px] text-[var(--pe-muted)]">
-                  Download an AES-256 encrypted recovery file protected by your PIN.
+                  Protect your Stellar recovery file with a separate backup passphrase.
                 </p>
               </div>
             </div>

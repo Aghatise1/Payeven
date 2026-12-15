@@ -102,7 +102,8 @@ export function DashboardClient({ initial }: {
   const [vaultError, setVaultError] = useState("");
   const [walletCache, setWalletCache] = useState<{ vaultId: string; portfolio: MultiWalletPortfolio } | null>(null);
   const [busy, setBusy] = useState(false);
-  const requestedTab = useSearchParams().get("tab");
+  const tabAlias = useSearchParams().get("tab");
+  const requestedTab = tabAlias === "bobs" ? "agents" : tabAlias;
   const activeTab = isWorkspaceTab(requestedTab) ? requestedTab : "dashboard";
   // Start the requested chunk while authentication or the outgoing transition runs.
   useEffect(() => {
@@ -382,6 +383,7 @@ export function DashboardClient({ initial }: {
       id:"bob-"+title,title,subtitle:prompt,category:"Bob",
       onSelect:()=>{setToolRequest({prompt});setActiveTab("chat")}
     }));
+    items.push({id:"your-bobs",title:"Bobs",subtitle:"Manage your assistants",category:"App",onSelect:()=>setActiveTab("agents")});
     for (const c of snapshot.cards) {
       items.push({
         id: `card-${c.id}`,
@@ -813,7 +815,7 @@ export function DashboardClient({ initial }: {
                 sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
               }
               title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              className="pe-press flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
+              className="pe-press flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
             >
               {sidebarCollapsed ? (
                 <CaretRight size={13} weight="bold" />
@@ -825,7 +827,7 @@ export function DashboardClient({ initial }: {
 
           <nav
             aria-label="Vault navigation"
-            className="mt-6 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-1 [scrollbar-width:thin] [&>*]:shrink-0"
+            className="mt-3 flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto py-1 [scrollbar-width:thin] [&>*]:shrink-0"
           >
             {!sidebarCollapsed && (
               <p className="px-3 pb-1 text-[10px] font-semibold tracking-wider text-[var(--pe-muted)] uppercase">
@@ -945,7 +947,7 @@ export function DashboardClient({ initial }: {
                 onClick={handleLogout}
                 title="Sign out"
                 aria-label="Sign out"
-                className="pe-press flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--pe-border-strong)] text-[var(--pe-muted)] hover:text-[var(--pe-accent)]"
+                className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border border-[var(--pe-border-strong)] text-[var(--pe-muted)] hover:text-[var(--pe-accent)]"
               >
                 <SignOut size={15} />
               </button>
@@ -1052,12 +1054,12 @@ export function DashboardClient({ initial }: {
               {activeTab === "cards" && (
                 <button
                   type="button"
-                  disabled={busy || cards.length >= MAX_SUB_CARDS}
+                  aria-label="New Card" disabled={busy || cards.length >= MAX_SUB_CARDS}
                   onClick={() => setCreateCardOpen(true)}
                   className="pe-press inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--pe-accent)] px-3.5 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90 disabled:opacity-40"
                 >
                   <Plus size={14} weight="bold" />
-                  <span>New Card</span>
+                  <span className="hidden sm:inline">New Card</span>
                 </button>
               )}
             </div>

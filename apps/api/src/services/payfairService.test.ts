@@ -833,3 +833,14 @@ it("retires a deleted bill and keeps a payment if receipt export fails", async (
   assert.equal(retry.vault.mainBalanceNgn, 5500);
   assert.equal(retry.transactions.find(tx => tx.metadata?.proposalId === proposal.id)?.metadata?.receiptUrl, null);
 });
+
+it("stores normalised usernames and prevents a case-only duplicate", async () => {
+  const db = new PayFairDatabase(":memory:");
+  const svc = new PayFairService({ db, cardIssuer:new SandboxCardIssuerProvider(), stellar:new MockStellarProvider(), ai:new AIAgentProvider(), storage:new LocalStorageProvider(os.tmpdir()) });
+  const auth = new LocalAuthService(db,svc,"");
+  const input={name:"Username test", username:"New_User",email:"first@example.test",password:"Sample-12!"};
+  const result=await auth.signUp(input);
+  assert.equal((await db.db.prepare("SELECT username FROM users WHERE id = ?").get(result.user.id))?.username,"new_user");
+  await assert.rejects(auth.signUp({...input,email:"second@example.test",username:"NEW_USER"}),/already taken/);
+  await db.close();
+});

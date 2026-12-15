@@ -1531,13 +1531,9 @@ export class PayFairService {
         totalAmountNgn: task.totalAmountNgn,
         stellarTxHash: settlement.txHash,
         stellarExplorerUrl: settlement.explorerUrl,
-        recipients: task.recipients.map((r, i) => ({
-          ...r,
-          confirmationCode:
-            task.taskType === "BATCH_REGISTRATION"
-              ? `JAMB-2026-${String(104820 + i * 37)}`
-              : `PF-PAY-${String(88210 + i * 19)}`,
-        })),
+        status: settlement.settledOnChain ? "SETTLED" : "SIMULATED",
+        network: settlement.settledOnChain ? "Stellar Testnet" : null,
+        recipients: paymentSummary(task.recipients),
       }
     ).catch(() => {
       // A receipt export failure must not undo a confirmed payment or invite a second debit.
@@ -1549,7 +1545,7 @@ export class PayFairService {
       vaultId,
       kind: "TASK_BATCH_PAYOUT",
       amountXlm: addresses ? task.recipients.reduce((sum, r) => sum + payoutStroops(r.amountNgn), 0) / 1e7 : 0,
-      title: `Executed "${task.title}" (${task.recipients.length} ops · ${task.tag})`,
+      title: `Executed "${task.title}" (${task.recipients.length} ${task.recipients.length === 1 ? "recipient" : "recipients"} · ${task.tag})`,
       amountNgn: task.totalAmountNgn,
       tag: task.tag,
       status: settlement.settledOnChain ? "SETTLED" : "SIMULATED",

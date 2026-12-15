@@ -124,6 +124,7 @@ export function ReceiptModal({
         linkedService,
         cardLast4,
         recipientCount,
+        recipients: meta.recipientSummary,
         cancellationMemo,
         cheaperAlternative,
       },

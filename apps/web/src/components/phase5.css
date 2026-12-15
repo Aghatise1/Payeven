@@ -14,3 +14,9 @@
   aside nav { min-height:140px; scrollbar-width:thin; }
   aside nav button { min-height:44px; }
 }
+
+body:has(#welcome-tutorial-title) [aria-label="Cookie notice"] { display:none; }
+.pe-mobile-title { overflow-wrap:anywhere; }
+@media (max-width: 380px) {
+  header.pe-glass-chrome button { flex-shrink:0; }
+}
