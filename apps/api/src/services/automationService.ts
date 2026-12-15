@@ -572,6 +572,7 @@ export class AutomationService {
         .run(nextTitle, nextSchedule, JSON.stringify(nextRecipients), nextTotal, taskId, vaultId);
 
       if (materialChanged) {
+        await this.db.db.prepare("UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE vault_id = ? AND task_id = ? AND action_type = 'RUN_TASK' AND status = 'PENDING_APPROVAL'").run(nowIso,vaultId,taskId);
         const res = await this.db.db
           .prepare(
             `UPDATE autopilot_authorisations
@@ -616,8 +617,6 @@ export class AutomationService {
         const turboPolicy: TurboPolicy | null = vault.turbo_policy_json
           ? (JSON.parse(vault.turbo_policy_json) as TurboPolicy)
           : null;
-        const isAskFirst =
-          vault.autonomy_mode !== "TURBO" || Boolean(turboPolicy?.killSwitchActive);
 
         let mainBalanceKobo = Math.round(Number(vault.main_balance_ngn) * 100);
         const nowIso = new Date(nowMs).toISOString();
@@ -659,13 +658,18 @@ export class AutomationService {
             continue;
           }
 
+          if (task.recipients.some(r=>r.stellarAddress)) {
+            results.push({taskId:task.id,title:task.title,status:"SKIPPED_NEEDS_REAPPROVAL",amountNgn:task.totalAmountNgn,cycleKey});
+            continue;
+          }
           // Idempotency check for concurrent runs / retries / restarts.
           const existingExec = await this.db.db
             .prepare(
               "SELECT id FROM autopilot_executions WHERE vault_id = ? AND task_id = ? AND cycle_key = ?",
             )
             .get(vaultId, task.id, cycleKey);
-          if (existingExec) {
+          const alreadyPaid = task.lastRunAt && cycleKeyForSchedule(task.schedule,Date.parse(task.lastRunAt)) === cycleKey;
+          if (existingExec || alreadyPaid) {
             results.push({
               taskId: task.id,
               title: task.title,
@@ -742,7 +746,17 @@ export class AutomationService {
           }
 
           // Honour Ask First: queue approval proposal instead of auto-debiting.
-          if (isAskFirst) {
+          // The schedule authorisation cannot grant more authority than the account policy.
+          // Read inside the vault lock so earlier payouts in this same tick count too.
+          const month = await this.db.db.prepare(
+            "SELECT SUM(amount_ngn) AS spent FROM ledger_transactions WHERE vault_id = ? AND kind = 'TASK_BATCH_PAYOUT' AND status IN ('SIMULATED','SETTLED') AND created_at >= ?"
+          ).get(vaultId, nowIso.slice(0, 7) + "-01T00:00:00.000Z");
+          const withinPolicy = vault.autonomy_mode === "TURBO" &&
+            turboPolicy && turboPolicy.killSwitchActive === false &&
+            Array.isArray(turboPolicy.allowedTags) && turboPolicy.allowedTags.includes(task.tag) &&
+            taskAmountKobo <= Math.round(turboPolicy.maxPerTxNgn * 100) &&
+            taskAmountKobo + Math.round(Number(month?.spent ?? 0) * 100) <= Math.round(turboPolicy.maxMonthlyNgn * 100);
+          if (!withinPolicy) {
             const pending = await this.db.db
               .prepare(
                 "SELECT id FROM agent_proposals WHERE vault_id = ? AND task_id = ? AND action_type = 'RUN_TASK' AND status = 'PENDING_APPROVAL'",
@@ -804,6 +818,8 @@ export class AutomationService {
           mainBalanceKobo -= fromMainKobo;
 
           const execId = this.db.generateId("autoexec");
+          // A queued Ask First approval must not survive a later automatic payment.
+          await this.db.db.prepare("UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE vault_id = ? AND task_id = ? AND action_type = 'RUN_TASK' AND status = 'PENDING_APPROVAL'").run(nowIso,vaultId,task.id);
           const ledgerTxId = this.db.generateId("tx");
 
           // Write execution lock row FIRST (enforced by UNIQUE(vault_id, task_id, cycle_key)).

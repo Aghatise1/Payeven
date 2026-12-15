@@ -428,3 +428,47 @@ it("enforces strict account isolation across vaults", async () => {
     automation.pauseEmergencyBills(vaultB, { taskIds: [taskA], confirm: true }),
   );
 });
+
+
+it("checks account-wide category, single-payment and cumulative limits before every automated debit", async () => {
+  for (const [maxPerTxNgn, maxMonthlyNgn, allowedTags, expected] of [
+    [5000,7000,["Subscriptions"],1],
+    [4000,20000,["Subscriptions"],0],
+    [5000,20000,["Bills"],0]
+  ] as const) {
+    const {db, service, automation, vaultA, clock} = await createEnv();
+    await service.fundMainVault(vaultA, 50000);
+    await enableTurbo(db, vaultA);
+    const row = await db.db.prepare("SELECT turbo_policy_json FROM vaults WHERE id = ?").get(vaultA);
+    const policy = {...JSON.parse(String(row?.turbo_policy_json)), maxPerTxNgn, maxMonthlyNgn, allowedTags};
+    await db.db.prepare("UPDATE vaults SET turbo_policy_json = ? WHERE id = ?").run(JSON.stringify(policy), vaultA);
+    for (const title of ["Music","Film"]) {
+      const snap = await service.createTask(vaultA, {title,tag:"Subscriptions",taskType:"RECURRING_BILL",schedule:"MONTHLY_1ST",
+        recipients:[{name:title,identifier:"example@example.com",amountNgn:4500}]});
+      const bill = snap.tasks.find(t=>t.title===title)!;
+      await automation.authoriseTask(vaultA,bill.id,{maxAmountNgn:5000, expiresAt:new Date(clock()+86400000).toISOString()});
+    }
+    const outcomes = await automation.runDueBills(vaultA);
+    assert.equal(outcomes.filter(o=>o.status==="EXECUTED").length,expected);
+    assert.equal((await service.getDashboardSnapshot(vaultA)).vault.mainBalanceNgn,50000-4500*expected);
+  }
+});
+
+
+it("Ask First consumes a bill's own allocation without charging twice in one month",async()=>{
+  const {service,automation,vaultA,clock}=await createEnv();
+  await service.fundMainVault(vaultA,5000);
+  const snap=await service.createTask(vaultA,{title:"Music",tag:"Subscriptions",taskType:"RECURRING_BILL",schedule:"MONTHLY_1ST",
+    recipients:[{name:"Music",identifier:"example@example.com",amountNgn:4500}]});
+  const taskId=snap.tasks[0].id;
+  await automation.persistAllocations(vaultA,{reserveNgn:500,allocations:[{taskId,amountNgn:4500}]});
+  await automation.authoriseTask(vaultA,taskId,{maxAmountNgn:4500,expiresAt:new Date(clock()+86400000).toISOString()});
+  await automation.runDueBills(vaultA);
+  const pending=(await service.getDashboardSnapshot(vaultA)).proposals.find(p=>p.taskId===taskId)!;
+  const paid=await service.approveProposal(vaultA,pending.id);
+  assert.equal(paid.autopilot?.allocatedTotalNgn,0);
+  assert.equal(paid.autopilot?.reserveNgn,500);
+  assert.equal(paid.vault.mainBalanceNgn,0);
+  const sameMonth=Date.parse(paid.tasks.find(t=>t.id===taskId)!.lastRunAt!);
+  assert.equal((await automation.runDueBills(vaultA,sameMonth))[0].status,"SKIPPED_DUPLICATE");
+});

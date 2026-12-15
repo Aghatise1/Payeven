@@ -1500,7 +1500,13 @@ export class PayFairService {
     const task = (await this.listTasks(vaultId)).find((t) => t.id === taskId);
     if (!task || task.status !== "ACTIVE") throw new Error("Only active bills can be paid.");
 
-    if (task.totalAmountNgn > vaultRow.main_balance_ngn) {
+    // Apply the same bill-specific reservation for manual and Ask First approvals.
+    const allocation = await this.db.db.prepare(
+      "SELECT allocated_kobo FROM autopilot_allocations WHERE vault_id = ? AND task_id = ?"
+    ).get(vaultId,taskId);
+    const cost = Math.round(task.totalAmountNgn * 100);
+    const reserved = Math.min(cost, Number(allocation?.allocated_kobo ?? 0));
+    if (cost - reserved > Math.round(Number(vaultRow.main_balance_ngn) * 100)) {
       throw new Error(
         "Insufficient Main Vault balance to execute this tagged task."
       );
@@ -1520,7 +1526,15 @@ export class PayFairService {
       .prepare(
         "UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?"
       )
-      .run(task.totalAmountNgn, vaultId);
+      .run((cost - reserved) / 100, vaultId);
+    if (reserved > 0) {
+      await this.db.db.prepare(
+        "UPDATE autopilot_allocations SET allocated_kobo = allocated_kobo - ?, updated_at = ? WHERE vault_id = ? AND task_id = ?"
+      ).run(reserved,now,vaultId,taskId);
+    }
+    await this.db.db.prepare(
+      "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE vault_id = ? AND task_id = ? AND action_type = 'RUN_TASK' AND status = 'PENDING_APPROVAL'"
+    ).run(now,vaultId,taskId);
 
     await this.db.db
       .prepare(
