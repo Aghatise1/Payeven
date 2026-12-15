@@ -27,6 +27,8 @@ import { AIAgentProvider, suggestCheaperAlternative } from "../providers/aiAgent
 import type { CardIssuerProvider } from "../providers/cardIssuer.js";
 import { StellarTestnetProvider } from "../providers/stellar.js";
 import type { StorageProvider } from "../providers/storage.js";
+import { AutomationService } from "./automationService.js";
+import { WeeklyReportService } from "./weeklyReportService.js";
 
 function paymentSummary(recipients:TaskRecipient[]) {
   return recipients.map(r => {
@@ -498,6 +500,8 @@ export class PayFairService {
       proposals,
       transactions,
       autopilotBufferKobo: readPriorities(vaultRow.bob_autopilot_json)?.buffer,
+      autopilot: await new AutomationService(this.db, this.storage).getAutopilotState(vaultId),
+      weeklyReport: await new WeeklyReportService(this.db).getSettings(vaultId),
       simulatedHistory: simulatedHistory.slice(0, 100),
       simulatedAssets: this.holdings(simulatedHistory),
       systemMeta: {
@@ -1380,6 +1384,15 @@ export class PayFairService {
   public async deleteTask(vaultId: string, taskId: string): Promise<DashboardSnapshot> {
     await this.db.db.transaction(async () => {
       await this.db.db.lockRow("vaults", vaultId);
+      const alloc = (await this.db.db
+        .prepare("SELECT allocated_kobo FROM autopilot_allocations WHERE vault_id = ? AND task_id = ?")
+        .get(vaultId, taskId)) as { allocated_kobo?: number } | undefined;
+      const refundKobo = Math.max(0, Math.round(Number(alloc?.allocated_kobo ?? 0)));
+      if (refundKobo > 0) {
+        await this.db.db
+          .prepare("UPDATE vaults SET main_balance_ngn = main_balance_ngn + ? WHERE id = ?")
+          .run(refundKobo / 100, vaultId);
+      }
       await this.db.db.prepare(
         "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE vault_id = ? AND task_id = ? AND status = 'PENDING_APPROVAL'"
       ).run(new Date().toISOString(), vaultId, taskId);

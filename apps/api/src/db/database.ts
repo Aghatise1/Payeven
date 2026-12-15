@@ -19,6 +19,7 @@ export interface VaultRow {
   autonomy_mode: string;
   turbo_policy_json: string | null;
   bob_autopilot_json?: string | null;
+  autopilot_reserve_kobo?: number;
   created_at: string;
 }
 
@@ -190,6 +191,92 @@ const tablesSql = `
         created_at TEXT NOT NULL,
         FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS autopilot_allocations (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        allocated_kobo INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        UNIQUE(vault_id, task_id),
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (task_id) REFERENCES agent_tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS autopilot_authorisations (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        max_amount_kobo INTEGER NOT NULL,
+        recurrence TEXT NOT NULL,
+        recipient_fingerprint TEXT NOT NULL,
+        recipient_summary TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        approved_at TEXT NOT NULL,
+        revoked_at TEXT,
+        revoked_reason TEXT,
+        UNIQUE(vault_id, task_id),
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (task_id) REFERENCES agent_tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS autopilot_executions (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        cycle_key TEXT NOT NULL,
+        status TEXT NOT NULL,
+        amount_kobo INTEGER NOT NULL,
+        ledger_tx_id TEXT,
+        receipt_url TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(vault_id, task_id, cycle_key),
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS emergency_pauses (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        released_kobo INTEGER NOT NULL DEFAULT 0,
+        paused_at TEXT NOT NULL,
+        resumed_at TEXT,
+        next_eligible_cycle TEXT,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (task_id) REFERENCES agent_tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS weekly_report_settings (
+        vault_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        timezone TEXT NOT NULL DEFAULT 'Africa/Lagos',
+        day_of_week INTEGER NOT NULL DEFAULT 1,
+        hour_local INTEGER NOT NULL DEFAULT 8,
+        unsubscribe_token TEXT NOT NULL UNIQUE,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS weekly_report_deliveries (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        week_key TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_retry_at TEXT,
+        sent_at TEXT,
+        email_id TEXT,
+        report_text TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(vault_id, week_key),
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
     `;
 const migrations = [
       "ALTER TABLE users ADD COLUMN username TEXT",
@@ -211,6 +298,10 @@ const migrations = [
       "ALTER TABLE users ADD COLUMN pin_blocked_until INTEGER NOT NULL DEFAULT 0",
       "ALTER TABLE users ADD COLUMN supabase_user_id TEXT",
       "CREATE UNIQUE INDEX IF NOT EXISTS users_supabase_identity ON users(supabase_user_id)",
+      "ALTER TABLE vaults ADD COLUMN autopilot_reserve_kobo INTEGER NOT NULL DEFAULT 0",
+      "CREATE INDEX IF NOT EXISTS autopilot_exec_vault_cycle ON autopilot_executions(vault_id, cycle_key)",
+      "CREATE INDEX IF NOT EXISTS emergency_pauses_vault_task ON emergency_pauses(vault_id, task_id, resumed_at)",
+      "CREATE INDEX IF NOT EXISTS weekly_report_deliveries_retry ON weekly_report_deliveries(status, next_retry_at)",
 ];
 
 class ExistingDatabase {
@@ -239,9 +330,9 @@ export class PayFairDatabase extends ExistingDatabase {
 
   static async postgres(url: string, manageSchema = true): Promise<PayFairDatabase> {
     const postgresTables = tablesSql.replace(/\bREAL\b/g, "DOUBLE PRECISION")
-      .replace(/(expires_at|resend_after) INTEGER/g, "$1 BIGINT");
+      .replace(/(expires_at|resend_after|allocated_kobo|max_amount_kobo|amount_kobo|released_kobo) INTEGER/g, "$1 BIGINT");
     const postgresMigrations = migrations.map((sql) => sql.replace("ADD COLUMN ", "ADD COLUMN IF NOT EXISTS ")
-      .replace(/(pin_active_at|pin_blocked_until) INTEGER/g, "$1 BIGINT"));
+      .replace(/(pin_active_at|pin_blocked_until|autopilot_reserve_kobo) INTEGER/g, "$1 BIGINT"));
     const { queries, close } = await connectPostgres(url, manageSchema ? [postgresTables, ...postgresMigrations].join(";\n") : null);
     return new ExistingDatabase(queries, close);
   }

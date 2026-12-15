@@ -1,14 +1,18 @@
 import type {
   AuthSessionResponse,
   AuthUser,
+  AutopilotAuthorisation,
+  AutopilotState,
   BobChatReply,
   CardCategory,
   DashboardSnapshot,
+  EmergencyModePreview,
   MultiWalletPortfolio,
   TaskRecipient,
   TaskSchedule,
   TaskType,
   WalletChainId,
+  WeeklyReportSettings,
 } from "@payfair/shared";
 
 function resolveApiBase(): string {
@@ -640,5 +644,86 @@ export const payfairApi = {
       attributionUrl: string;
       fetchedAt: string;
     }>(`/api/market/coingecko/lookup?q=${encodeURIComponent(query)}`);
+  },
+
+  persistAutopilotAllocations(
+    vaultId: string,
+    payload: { reserveNgn?: number; allocations: Array<{ taskId: string; amountNgn: number }> }
+  ) {
+    return apiFetch<{ autopilot: AutopilotState; snapshot: DashboardSnapshot }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/autopilot/allocations`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  authoriseAutopilotTask(
+    vaultId: string,
+    taskId: string,
+    payload: { maxAmountNgn: number; expiresAt: string }
+  ) {
+    return apiFetch<{ authorisation: AutopilotAuthorisation; snapshot: DashboardSnapshot }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/autopilot/authorisations/${encodeURIComponent(taskId)}`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  revokeAutopilotTask(vaultId: string, taskId: string) {
+    return apiFetch<{ snapshot: DashboardSnapshot }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/autopilot/authorisations/${encodeURIComponent(taskId)}`,
+      { method: "DELETE" }
+    );
+  },
+
+  runDueAutopilotBills(vaultId: string) {
+    return apiFetch<{
+      outcomes: Array<{ taskId: string; title: string; status: string; amountNgn: number; cycleKey: string | null }>;
+      snapshot: DashboardSnapshot;
+    }>(`/api/vault/${encodeURIComponent(vaultId)}/autopilot/run-due`, { method: "POST" });
+  },
+
+  previewEmergencyMode(vaultId: string) {
+    return apiFetch<EmergencyModePreview>(
+      `/api/vault/${encodeURIComponent(vaultId)}/emergency/preview`
+    );
+  },
+
+  pauseEmergencyBills(vaultId: string, taskIds: string[]) {
+    return apiFetch<{
+      pausedIds: string[];
+      releasedNgn: number;
+      disclaimer: string;
+      snapshot: DashboardSnapshot;
+    }>(`/api/vault/${encodeURIComponent(vaultId)}/emergency/pause`, {
+      method: "POST",
+      body: JSON.stringify({ taskIds, confirm: true }),
+    });
+  },
+
+  resumeEmergencyBills(vaultId: string, taskIds: string[]) {
+    return apiFetch<{
+      resumedIds: string[];
+      nextCycles: Record<string, string | null>;
+      snapshot: DashboardSnapshot;
+    }>(`/api/vault/${encodeURIComponent(vaultId)}/emergency/resume`, {
+      method: "POST",
+      body: JSON.stringify({ taskIds }),
+    });
+  },
+
+  updateWeeklyReportSettings(
+    vaultId: string,
+    payload: { enabled: boolean; timezone?: string; dayOfWeek?: number; hourLocal?: number }
+  ) {
+    return apiFetch<{ settings: WeeklyReportSettings; snapshot: DashboardSnapshot }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/weekly-report/settings`,
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  },
+
+  getWeeklyPrivateReport(vaultId: string, week?: string) {
+    const query = week ? `?week=${encodeURIComponent(week)}` : "";
+    return apiFetch<{ weekKey: string; text: string; sentAt: string | null }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/weekly-report${query}`
+    );
   },
 };

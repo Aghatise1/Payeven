@@ -13,6 +13,8 @@ import { LocalAuthService } from "./services/authService.js";
 import { MultiWalletService } from "./services/multiWalletService.js";
 import { PayFairService } from "./services/payfairService.js";
 import { PriceTriggerService } from "./services/priceTriggerService.js";
+import { AutomationService } from "./services/automationService.js";
+import { WeeklyReportService } from "./services/weeklyReportService.js";
 
 const PORT = Number(process.env.PORT || 4000);
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -136,10 +138,16 @@ export async function createApp(dbPath = DB_PATH) {
   const auth = new LocalAuthService(db, service);
   const multiWallet = new MultiWalletService(db, service);
   const priceTriggers = new PriceTriggerService(db);
+  const automation = new AutomationService(db, storage);
+  const weeklyReports = new WeeklyReportService(db);
   const priceTimer = setInterval(() => {
     void priceTriggers.evaluateActiveRules().catch(() => {});
   }, 60_000).unref();
-  app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth, multiWallet, priceTriggers));
+  const automationTimer = setInterval(() => {
+    void automation.runDueBills().catch(() => {});
+    void weeklyReports.runDueReports().catch(() => {});
+  }, 15 * 60_000).unref();
+  app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth, multiWallet, priceTriggers, automation, weeklyReports));
 
   app.use(
     (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -160,7 +168,17 @@ export async function createApp(dbPath = DB_PATH) {
     }
   );
 
-  return { app, service, close: async () => { clearInterval(priceTimer); await db.close(); } };
+  return {
+    app,
+    service,
+    automation,
+    weeklyReports,
+    close: async () => {
+      clearInterval(priceTimer);
+      clearInterval(automationTimer);
+      await db.close();
+    },
+  };
 }
 
 const isDirectRun =
