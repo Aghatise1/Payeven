@@ -17,3 +17,5 @@ Thumbs.db
 /apps/web/public/wake.js
 /apps/web/public/payeven.html
 /apps/web/public/landing-assets/
+
+/apps/api/data/outbox.jsonl

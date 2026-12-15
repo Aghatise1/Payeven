@@ -109,7 +109,7 @@ export class WeeklyReportService {
     private readonly mailer: WeeklyReportMailer = sendWeeklyBobReportEmail,
     private readonly clock: () => number = () => Date.now(),
     private readonly siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://payeven.app").replace(/\/+$/, ""),
-    private readonly apiBaseUrl = (process.env.PUBLIC_API_URL || "http://localhost:4000").replace(/\/+$/, ""),
+    private readonly apiBaseUrl = (process.env.PUBLIC_API_URL || process.env.RENDER_EXTERNAL_URL || "http://localhost:4000").replace(/\/+$/, ""),
   ) {}
 
   private async ensureSettingsRow(vaultId: string, userId: string): Promise<{
