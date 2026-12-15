@@ -27,6 +27,8 @@ import { AIAgentProvider, suggestCheaperAlternative } from "../providers/aiAgent
 import type { CardIssuerProvider } from "../providers/cardIssuer.js";
 import { StellarTestnetProvider } from "../providers/stellar.js";
 import type { StorageProvider } from "../providers/storage.js";
+import { AutomationService } from "./automationService.js";
+import { WeeklyReportService } from "./weeklyReportService.js";
 
 function paymentSummary(recipients:TaskRecipient[]) {
   return recipients.map(r => {
@@ -498,6 +500,8 @@ export class PayFairService {
       proposals,
       transactions,
       autopilotBufferKobo: readPriorities(vaultRow.bob_autopilot_json)?.buffer,
+      autopilot: await new AutomationService(this.db, this.storage).getAutopilotState(vaultId),
+      weeklyReport: await new WeeklyReportService(this.db).getSettings(vaultId),
       simulatedHistory: simulatedHistory.slice(0, 100),
       simulatedAssets: this.holdings(simulatedHistory),
       systemMeta: {
@@ -1380,6 +1384,15 @@ export class PayFairService {
   public async deleteTask(vaultId: string, taskId: string): Promise<DashboardSnapshot> {
     await this.db.db.transaction(async () => {
       await this.db.db.lockRow("vaults", vaultId);
+      const alloc = (await this.db.db
+        .prepare("SELECT allocated_kobo FROM autopilot_allocations WHERE vault_id = ? AND task_id = ?")
+        .get(vaultId, taskId)) as { allocated_kobo?: number } | undefined;
+      const refundKobo = Math.max(0, Math.round(Number(alloc?.allocated_kobo ?? 0)));
+      if (refundKobo > 0) {
+        await this.db.db
+          .prepare("UPDATE vaults SET main_balance_ngn = main_balance_ngn + ? WHERE id = ?")
+          .run(refundKobo / 100, vaultId);
+      }
       await this.db.db.prepare(
         "UPDATE agent_proposals SET status = 'REJECTED', resolved_at = ? WHERE vault_id = ? AND task_id = ? AND status = 'PENDING_APPROVAL'"
       ).run(new Date().toISOString(), vaultId, taskId);
@@ -1487,7 +1500,14 @@ export class PayFairService {
     const task = (await this.listTasks(vaultId)).find((t) => t.id === taskId);
     if (!task || task.status !== "ACTIVE") throw new Error("Only active bills can be paid.");
 
-    if (task.totalAmountNgn > vaultRow.main_balance_ngn) {
+    const allocRow = (await this.db.db
+      .prepare("SELECT id, allocated_kobo FROM autopilot_allocations WHERE vault_id = ? AND task_id = ?")
+      .get(vaultId, taskId)) as { id: string; allocated_kobo: number } | undefined;
+    const allocatedKobo = Math.max(0, Math.round(Number(allocRow?.allocated_kobo ?? 0)));
+    const taskKobo = Math.round(task.totalAmountNgn * 100);
+    const mainKobo = Math.round(vaultRow.main_balance_ngn * 100);
+
+    if (taskKobo > allocatedKobo + mainKobo) {
       throw new Error(
         "Insufficient Main Vault balance to execute this tagged task."
       );
@@ -1502,12 +1522,29 @@ export class PayFairService {
     if (addresses && (!settlement.settledOnChain || !settlement.txHash)) throw new Error("No Stellar confirmation. Check the payment before retrying.");
 
     const now = new Date().toISOString();
+    const fromAllocKobo = Math.min(allocatedKobo, taskKobo);
+    const fromMainKobo = taskKobo - fromAllocKobo;
+    const remainingAllocKobo = allocatedKobo - fromAllocKobo;
 
-    await this.db.db
-      .prepare(
-        "UPDATE vaults SET main_balance_ngn = main_balance_ngn - ? WHERE id = ?"
-      )
-      .run(task.totalAmountNgn, vaultId);
+    if (allocRow) {
+      if (remainingAllocKobo > 0) {
+        await this.db.db
+          .prepare("UPDATE autopilot_allocations SET allocated_kobo = ?, updated_at = ? WHERE id = ?")
+          .run(remainingAllocKobo, now, allocRow.id);
+      } else {
+        await this.db.db
+          .prepare("DELETE FROM autopilot_allocations WHERE id = ?")
+          .run(allocRow.id);
+      }
+    }
+
+    if (fromMainKobo > 0) {
+      await this.db.db
+        .prepare(
+          "UPDATE vaults SET main_balance_ngn = ? WHERE id = ?"
+        )
+        .run((mainKobo - fromMainKobo) / 100, vaultId);
+    }
 
     await this.db.db
       .prepare(

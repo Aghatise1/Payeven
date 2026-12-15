@@ -185,7 +185,10 @@ export interface LedgerTransaction {
     | "BOB_WALLET_SIMULATION"
     | "TASK_BATCH_PAYOUT"
     | "TURBO_AGREEMENT_ANCHOR"
-    | "KILL_SWITCH_REVOKE";
+    | "KILL_SWITCH_REVOKE"
+    | "AUTOPILOT_ALLOCATE"
+    | "AUTOPILOT_RELEASE"
+    | "EMERGENCY_RELEASE";
   title: string;
   amountNgn: number;
   amountXlm: number;
@@ -195,6 +198,71 @@ export interface LedgerTransaction {
   stellarExplorerUrl: string | null;
   metadata?: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface AutopilotAllocation {
+  taskId: string;
+  allocatedNgn: number;
+  allocatedKobo: number;
+  updatedAt: string;
+}
+
+export type AutopilotAuthorisationStatus =
+  | "ACTIVE"
+  | "REVOKED"
+  | "EXPIRED"
+  | "NEEDS_REAPPROVAL";
+
+export interface AutopilotAuthorisation {
+  id: string;
+  taskId: string;
+  maxAmountNgn: number;
+  recurrence: TaskSchedule;
+  recipientSummary: string;
+  expiresAt: string;
+  status: AutopilotAuthorisationStatus;
+  approvedAt: string;
+  revokedAt: string | null;
+  revokedReason: string | null;
+}
+
+export interface AutopilotState {
+  reserveNgn: number;
+  reserveKobo: number;
+  allocatedTotalNgn: number;
+  allocatedTotalKobo: number;
+  allocations: AutopilotAllocation[];
+  authorisations: AutopilotAuthorisation[];
+}
+
+export interface EmergencyBillItem {
+  taskId: string;
+  title: string;
+  tag: string;
+  schedule: TaskSchedule;
+  amountNgn: number;
+  allocatedNgn: number;
+  essential: boolean;
+  reason?: string;
+}
+
+export interface EmergencyModePreview {
+  protectedBills: EmergencyBillItem[];
+  eligibleBills: EmergencyBillItem[];
+  pausedBills: Array<EmergencyBillItem & { pausedAt: string; releasedNgn: number }>;
+  totalReleasableNgn: number;
+  disclaimer: string;
+}
+
+export interface WeeklyReportSettings {
+  enabled: boolean;
+  timezone: string;
+  dayOfWeek: number;
+  hourLocal: number;
+  emailVerified: boolean;
+  lastSentWeek: string | null;
+  lastSentAt: string | null;
+  lastStatus: string | null;
 }
 
 export const MAX_BOB_MESSAGE_LENGTH = 20_000;
@@ -238,6 +306,8 @@ export interface SimulatedAsset {
 
 export interface DashboardSnapshot {
   autopilotBufferKobo?: number;
+  autopilot?: AutopilotState;
+  weeklyReport?: WeeklyReportSettings;
   simulatedAssets?: SimulatedAsset[];
   simulatedHistory?: LedgerTransaction[];
   vault: VaultAccount;

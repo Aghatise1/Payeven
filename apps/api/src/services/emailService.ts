@@ -186,3 +186,40 @@ export async function sendSecurityAlertEmail(
     text: `Hi ${cleanName}, ${title}: ${detail}`,
   });
 }
+
+export async function sendWeeklyBobReportEmail(params: {
+  to: string;
+  name: string;
+  weekKey: string;
+  reportUrl: string;
+  unsubscribeUrl: string;
+  headline: string;
+}): Promise<EmailSendResult> {
+  const cleanName = params.name.trim() || "there";
+  const html = renderBrandedEmail({
+    heading: `Weekly Bob Report · ${params.weekKey}`,
+    greeting: `Hi ${cleanName},`,
+    bodyHtml: `
+      <p style="margin:0 0 12px">${escapeHtml(params.headline)}</p>
+      <p style="margin:0 0 12px;color:#a1a1aa">Sign in to PayEven and unlock your PIN to read your private weekly spending, bills, and Autopilot summary.</p>
+      <p style="margin:18px 0 0;font-size:12px;color:#71717a">
+        Prefer not to receive weekly emails?
+        <a href="${escapeHtml(params.unsubscribeUrl)}" style="color:#a1a1aa;text-decoration:underline">Unsubscribe</a>
+      </p>`,
+    ctaLabel: "Open Private Report",
+    ctaUrl: params.reportUrl,
+    footerNote: "PayEven · Opt-in Weekly Bob Report. Private balances are never exposed without sign-in.",
+  });
+  return sendTransactionalEmail({
+    to: params.to,
+    subject: `Your Weekly Bob Report (${params.weekKey})`,
+    html,
+    text: [
+      `Hi ${cleanName},`,
+      "",
+      params.headline,
+      `Open your private report (sign-in & PIN required): ${params.reportUrl}`,
+      `Unsubscribe from weekly report emails: ${params.unsubscribeUrl}`,
+    ].join("\n"),
+  });
+}

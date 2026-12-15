@@ -2,6 +2,7 @@ import { quoteImpact } from "../services/bobBillCheck.js";
 import { followup, isFollowup } from "../services/bobPlanning.js";
 import { normalizeBobQuestion } from "../services/bobQuestions.js";
 import {getRate, unavailable} from "../services/naira.js";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -33,6 +34,8 @@ import { AccountNotFoundError, type AuthRepository } from "../services/authServi
 import type { MultiWalletService } from "../services/multiWalletService.js";
 import type { PayFairService } from "../services/payfairService.js";
 import type { PriceTriggerService } from "../services/priceTriggerService.js";
+import type { AutomationService } from "../services/automationService.js";
+import type { WeeklyReportService } from "../services/weeklyReportService.js";
 
 function asyncHandler(
   fn: (req: Request, res: Response, next: NextFunction) => Promise<void>
@@ -53,7 +56,9 @@ export function createPayFairRouter(
   receiptsDir: string,
   auth?: AuthRepository,
   multiWallet?: MultiWalletService,
-  priceTriggers?: PriceTriggerService
+  priceTriggers?: PriceTriggerService,
+  automation?: AutomationService,
+  weeklyReports?: WeeklyReportService
 ): Router {
   const router = Router();
 
@@ -869,6 +874,155 @@ export function createPayFairRouter(
       });
     })
   );
+
+  // --- Financial Autopilot, Emergency Mode & Weekly Bob Report ---
+  if (automation) {
+    router.get("/vault/:vaultId/autopilot", asyncHandler(async (req, res) => {
+      res.set("Cache-Control", "private, no-store").json(
+        await automation.getAutopilotState(String(req.params.vaultId))
+      );
+    }));
+
+    router.post("/vault/:vaultId/autopilot/allocations", asyncHandler(async (req, res) => {
+      const body = z.object({
+        reserveNgn: z.number().min(0).max(500_000_000).optional(),
+        allocations: z.array(z.object({
+          taskId: z.string().min(1).max(80),
+          amountNgn: z.number().min(0).max(500_000_000),
+        })).max(50),
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const autopilot = await automation.persistAllocations(vaultId, body);
+      res.json({ autopilot, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.post("/vault/:vaultId/autopilot/apply-plan", asyncHandler(async (req, res) => {
+      const vaultId = String(req.params.vaultId);
+      const autopilot = await automation.applySavedAutopilotPlan(vaultId);
+      res.json({ autopilot, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.post("/vault/:vaultId/autopilot/authorisations/:taskId", asyncHandler(async (req, res) => {
+      const body = z.object({
+        maxAmountNgn: z.number().positive().max(500_000_000),
+        expiresAt: z.string().datetime(),
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const authorisation = await automation.authoriseTask(vaultId, String(req.params.taskId), body);
+      res.status(201).json({ authorisation, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.delete("/vault/:vaultId/autopilot/authorisations/:taskId", asyncHandler(async (req, res) => {
+      const vaultId = String(req.params.vaultId);
+      await automation.revokeAuthorisation(vaultId, String(req.params.taskId));
+      res.json({ snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.patch("/vault/:vaultId/tasks/:taskId", asyncHandler(async (req, res) => {
+      const body = CreateTaskSchema.partial().pick({
+        title: true,
+        schedule: true,
+        recipients: true,
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const result = await automation.updateTaskMaterially(vaultId, String(req.params.taskId), body);
+      res.json({ ...result, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.post("/vault/:vaultId/autopilot/run-due", asyncHandler(async (req, res) => {
+      const vaultId = String(req.params.vaultId);
+      const outcomes = await automation.runDueBills(vaultId);
+      res.json({ outcomes, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.get("/vault/:vaultId/emergency/preview", asyncHandler(async (req, res) => {
+      res.set("Cache-Control", "private, no-store").json(
+        await automation.previewEmergencyMode(String(req.params.vaultId))
+      );
+    }));
+
+    router.post("/vault/:vaultId/emergency/pause", asyncHandler(async (req, res) => {
+      const body = z.object({
+        taskIds: z.array(z.string().min(1).max(80)).min(1).max(50),
+        confirm: z.literal(true),
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const result = await automation.pauseEmergencyBills(vaultId, body);
+      res.json({ ...result, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.post("/vault/:vaultId/emergency/resume", asyncHandler(async (req, res) => {
+      const body = z.object({
+        taskIds: z.array(z.string().min(1).max(80)).min(1).max(50),
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const result = await automation.resumeEmergencyBills(vaultId, body);
+      res.json({ ...result, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+  }
+
+  if (weeklyReports) {
+    router.get("/vault/:vaultId/weekly-report/settings", asyncHandler(async (req, res) => {
+      res.set("Cache-Control", "private, no-store").json(
+        await weeklyReports.getSettings(String(req.params.vaultId))
+      );
+    }));
+
+    router.patch("/vault/:vaultId/weekly-report/settings", asyncHandler(async (req, res) => {
+      const user = await auth?.getSessionUser(extractBearerToken(req));
+      if (!user || user.vaultId !== req.params.vaultId) {
+        res.status(user ? 403 : 401).json({ error: "Sign in to update your weekly report preferences." });
+        return;
+      }
+      const body = z.object({
+        enabled: z.boolean(),
+        timezone: z.string().trim().min(1).max(80).optional(),
+        dayOfWeek: z.number().int().min(1).max(7).optional(),
+        hourLocal: z.number().int().min(0).max(23).optional(),
+      }).parse(req.body);
+      const settings = await weeklyReports.updateSettings(user.vaultId, user.id, body);
+      res.json({ settings, snapshot: await service.getDashboardSnapshot(user.vaultId) });
+    }));
+
+    router.get("/vault/:vaultId/weekly-report", asyncHandler(async (req, res) => {
+      const week = typeof req.query.week === "string" ? req.query.week.trim().slice(0, 16) : undefined;
+      res.set("Cache-Control", "private, no-store").json(
+        await weeklyReports.getPrivateReport(String(req.params.vaultId), week)
+      );
+    }));
+
+    router.get("/weekly-report/unsubscribe", asyncHandler(async (req, res) => {
+      const token = typeof req.query.token === "string" ? req.query.token : "";
+      const ok = await weeklyReports.unsubscribeByToken(token);
+      res
+        .status(ok ? 200 : 400)
+        .type("text/html")
+        .send(
+          ok
+            ? "<!doctype html><html lang='en'><body style='font-family:system-ui,sans-serif;padding:32px;max-width:480px;margin:auto'><h1>Unsubscribed</h1><p>Weekly Bob Report emails have been turned off for your PayEven account. You can turn them back on any time in Settings.</p></body></html>"
+            : "<!doctype html><html lang='en'><body style='font-family:system-ui,sans-serif;padding:32px;max-width:480px;margin:auto'><h1>Invalid unsubscribe link</h1><p>This unsubscribe link is invalid or expired. Sign in to PayEven Settings to manage weekly reports.</p></body></html>"
+        );
+    }));
+  }
+
+  // External cron / sleeping-API scheduler tick (requires AUTOMATION_CRON_SECRET)
+  router.post("/internal/automation/tick", asyncHandler(async (req, res) => {
+    const secret = process.env.AUTOMATION_CRON_SECRET?.trim();
+    if (!secret || secret.length < 16) {
+      res.status(503).json({ error: "Scheduler secret is not configured." });
+      return;
+    }
+    const provided = extractBearerToken(req);
+    const a = Buffer.from(provided, "utf8");
+    const b = Buffer.from(secret, "utf8");
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ error: "Unauthorized scheduler call." });
+      return;
+    }
+    const autopilotOutcomes = automation ? await automation.runDueBills() : [];
+    const reportResults = weeklyReports ? await weeklyReports.runDueReports() : [];
+    res.json({ ok: true, autopilotOutcomes, reportResults });
+  }));
 
   // --- Local Storage Receipt Serving (mirrors Cloudinary/R2 URLs) ---
   router.get("/media/receipts/:filename", (req, res) => {

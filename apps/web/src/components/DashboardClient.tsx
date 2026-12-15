@@ -1433,6 +1433,10 @@ export function DashboardClient({ initial }: {
                 cards={cards}
                 tasks={tasks}
                 stellarNetwork={systemMeta.stellarNetwork}
+                autopilot={snapshot.autopilot}
+                weeklyReport={snapshot.weeklyReport}
+                onSnapshotUpdated={setSnapshot}
+                onNotify={(msg) => notify(msg)}
               />
 
               <div>
