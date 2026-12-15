@@ -3,9 +3,9 @@
   --ink: #141218;
   --muted: #59565e;
   --placeholder: #6c6872;
-  --ok: #d6d6df;
+  --ok: #1f8a4c;
   --error: #b32131;
-  --weak: #f59e0b;
+  --weak: #d97706;
   --font: var(--font-outfit), "Outfit", ui-sans-serif, sans-serif;
 
   position: relative;
@@ -18,8 +18,8 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
-  padding: 72px 20px 96px;
+  overflow-x: hidden;
+  padding: 76px 20px 96px;
 }
 
 .topBar {
@@ -471,6 +471,180 @@
 
 .shake {
   animation: shakeX 420ms ease-out;
+}
+
+.topBar a:focus-visible,
+.eyeBtn:focus-visible,
+.submitBtn:focus-visible,
+.googleBtn:focus-visible,
+.secondaryBtn:focus-visible,
+.textLinkBtn:focus-visible,
+.switchRow a:focus-visible,
+.forgotLink:focus-visible {
+  outline: 2.5px solid #2b4bdb;
+  outline-offset: 2px;
+}
+
+.fieldHint {
+  padding-left: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.strengthMeta {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.statusMsg {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  background: rgba(43, 75, 219, 0.08);
+  border: 1px solid rgba(43, 75, 219, 0.18);
+  border-radius: 14px;
+  padding: 10px 14px;
+  line-height: 1.45;
+}
+
+.verifyBanner {
+  border-radius: 16px;
+  background: rgba(20, 18, 24, 0.045);
+  border: 1px solid rgba(20, 18, 24, 0.08);
+  padding: 12px 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.verifyBanner strong {
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.codeInput {
+  letter-spacing: 0.32em;
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 20px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.codeInput::placeholder {
+  letter-spacing: 0.12em;
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 400;
+}
+
+.verifyActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.textLinkBtn {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  transition: background-color 150ms ease, opacity 150ms ease;
+}
+
+.textLinkBtn:hover:not(:disabled) {
+  background: rgba(20, 18, 24, 0.05);
+}
+
+.textLinkBtn:disabled {
+  opacity: 0.55;
+  cursor: default;
+  text-decoration: none;
+}
+
+.secondaryBtn {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 999px;
+  background: transparent;
+  border: 1.5px solid rgba(20, 18, 24, 0.18);
+  padding: 11px 16px;
+  font-family: var(--font);
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--ink);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.secondaryBtn:hover:not(:disabled) {
+  background: rgba(20, 18, 24, 0.04);
+  border-color: rgba(20, 18, 24, 0.3);
+}
+
+.forgotLink {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: color 150ms ease;
+}
+
+.forgotLink:hover {
+  color: var(--ink);
+}
+
+.passkeyCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.passkeyCopy {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+  text-align: center;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shake {
+    animation: none;
+  }
+  .spinner {
+    animation: none;
+  }
+  .submitBtn,
+  .googleBtn,
+  .topBar a {
+    transition: none;
+  }
 }
 
 /* Idle motion stays independent of React updates and the pointer springs. */

@@ -245,6 +245,7 @@ export function AiChatWorkspace({
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const vaultId = snapshot.vault.id;
   const storageKey = "bob-current-"+vaultId;
+  const blankKey = storageKey + ":blank";
   const [currency,setCurrency] = useState("NGN");
   const [buySymbol,setBuySymbol] = useState("");
   const [balances,setBalances] = useState<NonNullable<DashboardSnapshot["simulatedAssets"]>>([]);
@@ -274,11 +275,17 @@ export function AiChatWorkspace({
   const [clearing,setClearing] = useState(false);
   const currentId = useRef("");
   const loaded = useRef<ChatMessage[]>([]);
-  function openThread(session?:ChatSession) {
+  const prevMsgCount = useRef(0);
+  function openThread(session?:ChatSession, explicitNew = false) {
     currentId.current = session?.id || chatId();
     loaded.current = session?.messages ?? [];
+    prevMsgCount.current = loaded.current.length;
     setMessages(loaded.current);
-    try {sessionStorage.setItem(storageKey,currentId.current)} catch {}
+    try {
+      sessionStorage.setItem(storageKey, currentId.current);
+      if (explicitNew) sessionStorage.setItem(blankKey, "1");
+      else sessionStorage.removeItem(blankKey);
+    } catch {}
     setInput("");
     setWalletSelection(undefined);
     selectNaira();
@@ -290,16 +297,22 @@ export function AiChatWorkspace({
       const list = rows.filter(row=>row.messages.length).map(row=>thread(row.id,row.messages,row.updatedAt));
       setSessions(old=>[...old,...list.filter(row=>!old.some(t=>t.id===row.id))]);
       let id="";
-      try{id=sessionStorage.getItem(storageKey)||""} catch {}
-      const saved=list.find(t=>t.id===id);
-      if(!currentId.current && saved){
+      let explicitBlank=false;
+      try{
+        id=sessionStorage.getItem(storageKey)||"";
+        explicitBlank=sessionStorage.getItem(blankKey)==="1";
+      } catch {}
+      const saved=list.find(t=>t.id===id) ?? list[0];
+      if(!currentId.current && !explicitBlank && saved){
         currentId.current=saved.id;
         loaded.current=saved.messages;
+        prevMsgCount.current=saved.messages.length;
+        try{sessionStorage.setItem(storageKey,saved.id)}catch{}
         setMessages(saved.messages);
       }
     }).catch(()=>{if(!cancelled)setHistoryError("Couldn’t load saved chats. Please refresh.")});
     return ()=>{cancelled=true};
-  },[vaultId,storageKey]);
+  },[vaultId,storageKey,blankKey]);
   useEffect(()=>{
     if(!messages.length || loaded.current===messages || thinking)return;
 
@@ -320,7 +333,10 @@ export function AiChatWorkspace({
     }
     loaded.current=messages;
     const id=currentId.current ||= chatId();
-    try{sessionStorage.setItem(storageKey,id)}catch{}
+    try{
+      sessionStorage.setItem(storageKey,id);
+      sessionStorage.removeItem(blankKey);
+    }catch{}
     const record=thread(id,messages);
     setSessions(old=>[record,...old.filter(t=>t.id!==id)].slice(0,30));
     pendingWrite=pendingWrite.then(()=>payfairApi.threads(vaultId,{method:"POST",body:JSON.stringify({id,messages:plain})}))
@@ -481,17 +497,19 @@ export function AiChatWorkspace({
     field.style.height = `${field.scrollHeight}px`;
   }, [input]);
   useEffect(() => {
-    if (!messages.length) return;
+    const grew = messages.length > prevMsgCount.current;
+    prevMsgCount.current = messages.length;
+    if (!messages.length || !grew) return;
     if (window.matchMedia("(min-width: 1024px)").matches) {
       const thread = threadRef.current;
       if (thread) thread.scrollTop = thread.scrollHeight;
     } else {
       window.scrollTo({
         top: document.documentElement.scrollHeight,
-        behavior: "smooth",
+        behavior: reduceMotion ? "auto" : "smooth",
       });
     }
-  }, [messages.length,scan]);
+  }, [messages.length, scan, reduceMotion]);
 
 
   function inferMoodFromText(text: string): BobMood {
@@ -539,7 +557,7 @@ export function AiChatWorkspace({
     if (thinking) return;
     if(approvingWallet.current.size)return;
     setChatError("");
-    openThread();
+    openThread(undefined, true);
   }
 
   async function sendPrompt(raw: string) {
@@ -553,6 +571,7 @@ export function AiChatWorkspace({
     const request = new AbortController();
     requestRef.current = request;
     setChatError("");
+    try { sessionStorage.removeItem(blankKey); } catch {}
 
     const nowLabel = new Date().toLocaleTimeString([], {
       hour: "2-digit",
@@ -782,7 +801,7 @@ export function AiChatWorkspace({
       {/* Main 12-Col Chat Stage + Right Inspector Rail (Agentix Screen 3 layout) */}
       <div className="min-w-0">
         {/* Center Conversation Stage: native 60fps document scroll on mobile, inner scroll on desktop */}
-        <section className="pe-chat-stage pe-glass-panel flex min-h-[calc(100dvh-13rem)] flex-col justify-between rounded-[20px] min-w-0 lg:h-[calc(100dvh-11rem)] lg:overflow-hidden">
+        <section className="pe-chat-stage pe-glass-panel flex min-h-[calc(100dvh-13rem)] flex-col rounded-[20px] min-w-0 lg:h-[calc(100dvh-9rem)] lg:overflow-hidden">
           {/* Stage Top Bar: Active Bob + Inline Rename + 5-Kind Switcher + New Chat */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--pe-border)] px-5 py-3.5">
             <div className="flex min-w-0 items-center gap-3">
@@ -817,9 +836,9 @@ export function AiChatWorkspace({
                     <button
                       type="submit"
                       aria-label="Save name"
-                      className="pe-press flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)]"
+                      className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl bg-[var(--pe-invert-bg)] text-[var(--pe-invert-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                     >
-                      <Check size={12} weight="bold" />
+                      <Check size={14} weight="bold" />
                     </button>
                     <button
                       type="button"
@@ -828,9 +847,9 @@ export function AiChatWorkspace({
                         setNameDraft(bobName);
                         setEditingName(false);
                       }}
-                      className="pe-press flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-[var(--pe-border-strong)] text-[var(--pe-muted)]"
+                      className="pe-press flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-[var(--pe-border-strong)] text-[var(--pe-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                     >
-                      <X size={12} weight="bold" />
+                      <X size={14} weight="bold" />
                     </button>
                   </form>
                 ) : (
@@ -909,9 +928,9 @@ export function AiChatWorkspace({
           </div>
 
           {/* Center Body: native page scroll on mobile (generous bottom clearance above fixed pill composer), inner scroll on desktop */}
-          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-5 pb-40 sm:px-5 sm:pb-36 lg:overflow-y-auto lg:overscroll-contain lg:pb-5">
+          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-3 pb-44 sm:px-5 sm:pb-40 lg:overflow-y-auto lg:overscroll-contain lg:pt-4 lg:pb-6">
             {messages.length === 0 ? (
-              <div className="flex min-h-full flex-col items-center justify-center py-1 text-center sm:py-3">
+              <div className="flex min-h-full flex-col items-center justify-start py-1 text-center lg:justify-center lg:py-2">
                 <button
                   type="button"
                   aria-expanded={orbPromptsOpen}
@@ -921,19 +940,21 @@ export function AiChatWorkspace({
                       : `Reveal ${profile.name} suggested prompts`
                   }
                   onClick={() => setOrbPromptsOpen((v) => !v)}
-                  className="pe-press group relative -my-6 flex scale-[0.72] cursor-pointer items-center justify-center rounded-full p-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] sm:my-0 sm:scale-100"
+                  className="pe-press group relative flex h-[112px] w-[112px] cursor-pointer items-center justify-center rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] lg:h-[132px] lg:w-[132px] xl:h-[176px] xl:w-[176px]"
                 >
-                  <AgentOrbCanvas
-                    accentHex="#d2d2da"
-                    thinking={thinking}
-                    size={220}
-                  />
-                  {/* 3x Bigger Bob Mascot (96px instead of 32px) */}
+                  <div className="pointer-events-none flex scale-[0.52] items-center justify-center lg:scale-[0.6] xl:scale-[0.8]">
+                    <AgentOrbCanvas
+                      accentHex="#d2d2da"
+                      thinking={thinking}
+                      size={220}
+                    />
+                  </div>
+                  {/* Bob Mascot */}
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center transition-transform duration-200 group-hover:scale-105">
-                    <div className="rounded-full border border-white/15 bg-black/35 p-3 shadow-lg">
+                    <div className="rounded-full border border-white/15 bg-black/35 p-2 shadow-lg xl:p-2.5">
                       <OgletFace
                         agent={profile.id}
-                        size={96}
+                        size={64}
                         mood={bobMood}
                         lookAt={composerFocused ? lookAt : null}
                         trackPointer={!composerFocused}
@@ -942,15 +963,15 @@ export function AiChatWorkspace({
                   </div>
                 </button>
 
-                <h3 className="mt-2 text-lg font-semibold tracking-tight text-[var(--pe-ink)] sm:mt-5 sm:text-xl">
+                <h3 className="mt-2 text-base font-semibold tracking-tight text-[var(--pe-ink)] sm:text-lg xl:mt-3 xl:text-xl">
                   Start a conversation with {profile.name}
                 </h3>
-                <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--pe-muted)] sm:mt-1.5">
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--pe-muted)]">
                   Tap {profile.name} to {orbPromptsOpen ? "hide" : "show"} starter prompts, switch Bob kinds above, or rename your Bob anytime.
                 </p>
 
                 {orbPromptsOpen && (
-                  <div className="mt-3 flex max-w-xl flex-wrap items-center justify-center gap-1.5 sm:mt-5 sm:gap-2">
+                  <div className="mt-2.5 flex max-w-xl flex-wrap items-center justify-center gap-1.5 sm:mt-3 sm:gap-2">
                     {[
                       "What is today's date?",
                       "Which free trials are expiring soon?",
@@ -961,7 +982,7 @@ export function AiChatWorkspace({
                         key={p}
                         type="button"
                         onClick={() => sendPrompt(p)}
-                        className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3.5 py-2 text-xs text-[var(--pe-ink)] transition-colors hover:border-[var(--pe-accent)]/60 hover:bg-[var(--pe-accent-soft)]"
+                        className="pe-press min-h-11 cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3.5 py-2 text-xs text-[var(--pe-ink)] transition-colors hover:border-[var(--pe-accent)]/60 hover:bg-[var(--pe-accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                       >
                         {p}
                       </button>
@@ -996,13 +1017,13 @@ export function AiChatWorkspace({
                         )}
 
                         <div
-                          className={`min-w-0 max-w-[88%] rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+                          className={`min-w-0 max-w-[88%] overflow-hidden rounded-2xl px-4 py-3 text-xs leading-relaxed ${
                             isUser
                               ? "pe-focal-white font-medium"
                               : "border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-ink)]"
                           }`}
                         >
-                          <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{msg.role === "agent" ? msg.text.split(/(Market data by CoinGecko)/g).map((part,i) =>
+                          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{msg.role === "agent" ? msg.text.split(/(Market data by CoinGecko)/g).map((part,i) =>
                             part === "Market data by CoinGecko" ? <a key={i} className="underline underline-offset-2" href="https://www.coingecko.com/" target="_blank" rel="noreferrer">Price data by CoinGecko</a> : part
                           ) : msg.text}</p>
 
@@ -1035,12 +1056,12 @@ export function AiChatWorkspace({
                                     <p role="status">Dismissed</p>
                                   ) : (
                                     <div className="flex flex-wrap gap-2">
-                                      <button type="button" className="pe-press rounded-lg bg-[var(--pe-accent)] px-3 py-1.5 font-semibold text-[var(--pe-accent-ink)]"
+                                      <button type="button" className="pe-press min-h-11 rounded-lg bg-[var(--pe-accent)] px-3.5 py-2 font-semibold text-[var(--pe-accent-ink)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                                         disabled={walletReviews[act.token]?.status === "sending"}
                                         onClick={() => void approveWallet(act)}>
                                         {walletReviews[act.token]?.status === "sending" ? "Approving…" : "Approve"}
                                       </button>
-                                      <button type="button" className="rounded-lg border border-[var(--pe-border)] px-3 py-1.5"
+                                      <button type="button" className="min-h-11 rounded-lg border border-[var(--pe-border)] px-3.5 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                                         disabled={walletReviews[act.token]?.status === "sending"}
                                         onClick={() => setWalletReviews(previous => ({ ...previous, [act.token]: { status: "dismissed" } }))}>
                                         Dismiss
@@ -1056,7 +1077,7 @@ export function AiChatWorkspace({
                                   type="button"
                                   disabled={busy}
                                   onClick={() => void executeAction(act)}
-                                  className="pe-press inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--pe-accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--pe-accent-ink)] hover:opacity-90 disabled:opacity-50"
+                                  className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--pe-accent)] px-3.5 py-2 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                                 >
                                   <Sparkle size={12} weight="fill" />
                                   <span>{act.label}</span>
@@ -1118,7 +1139,7 @@ export function AiChatWorkspace({
               e.preventDefault();
               sendPrompt(input);
             }}
-            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pointer-events-auto lg:static lg:inset-auto lg:z-auto lg:px-5 lg:pb-5"
+            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pointer-events-auto lg:static lg:inset-auto lg:z-auto lg:border-t lg:border-[var(--pe-border)] lg:bg-[var(--pe-card-solid)]/80 lg:px-5 lg:pt-3 lg:pb-4"
           >
             {historyError && <p role="alert" className="px-4 text-xs">{historyError}</p>}
             {chatError && (
@@ -1143,7 +1164,7 @@ export function AiChatWorkspace({
                 maxLength={MAX_BOB_MESSAGE_LENGTH}
                 aria-label={`Message ${profile.name}`}
                 placeholder={walletSelection ? (currency ? "Amount in "+(currency==="NGN"?"naira (₦)":currency) : "Choose an asset") : `Ask ${profile.name} anything…`}
-                className="text-[16px] sm:text-sm"
+                className="max-h-36 overflow-y-auto text-[16px] sm:text-sm"
                 onChange={(e) => {
                   setInput(e.target.value);
                   updateLookAtComposer(e.target.value.length);
@@ -1176,9 +1197,9 @@ export function AiChatWorkspace({
                 type="submit"
                 disabled={!input.trim() || thinking}
                 aria-label="Send message"
-                className="pe-press flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--pe-accent)] text-[var(--pe-accent-ink)] transition-opacity hover:opacity-90 disabled:opacity-40"
+                className="pe-press flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--pe-accent)] text-[var(--pe-accent-ink)] transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] focus-visible:ring-offset-2"
               >
-                <PaperPlaneTilt size={15} weight="fill" />
+                <PaperPlaneTilt size={16} weight="fill" />
               </button>
             </div>
           </form>
@@ -1191,8 +1212,17 @@ export function AiChatWorkspace({
               <form method="dialog"><button className="pe-press min-h-11 rounded-lg px-3 text-sm">Close</button></form>
             </div>
 
-            {historyError && <p role="alert">{historyError}</p>}
-            {!!sessions.length && <button className="text-xs underline min-h-10" disabled={thinking||clearing} onClick={clearHistory}>Delete all chats</button>}
+            {historyError && <p role="alert" className="mt-2 text-xs text-red-500">{historyError}</p>}
+            {!!sessions.length && (
+              <button
+                type="button"
+                className="mt-3 inline-flex min-h-11 cursor-pointer items-center rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-500/20 disabled:opacity-50 dark:text-red-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                disabled={thinking || clearing}
+                onClick={clearHistory}
+              >
+                {clearing ? "Deleting chats..." : "Delete all chats"}
+              </button>
+            )}
             {sessions.length === 0 ? (
               <p className="mt-3 text-xs leading-relaxed text-[var(--pe-muted)]">
                 Your chats with {profile.name} will appear here.
@@ -1210,7 +1240,7 @@ export function AiChatWorkspace({
                       openThread(s);
                       historyRef.current?.close();
                     }}
-                    className="pe-press flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] px-3 py-2 text-left text-xs hover:border-[var(--pe-accent)]/50"
+                    className="pe-press flex min-h-11 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] px-3 py-2 text-left text-xs hover:border-[var(--pe-accent)]/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)]"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <OgletFace agent={s.agentId} size={18} trackPointer={false} />

@@ -146,6 +146,8 @@ const lineStyle = {
 } as const;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_RE = /^[a-zA-Z0-9_]{3,24}$/;
+const RESEND_COOLDOWN_SECONDS = 60;
 
 function idleSmile([x, y, width]: BotSpec["mouth"]) {
   return `M${x - width} ${y} Q${x} ${y + width * 0.2125} ${x + width} ${y}Z`;
@@ -219,20 +221,28 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   const botsLayerRef = useRef<HTMLDivElement>(null);
 
   const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const emailInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
+  const codeInput = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [googleBusy, setGoogleBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<
+    "name" | "username" | "email" | "password" | "confirmPassword" | "code" | null
+  >(null);
   const [shakeTick, setShakeTick] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const slowStart = useStartupDelay(submitting && mode === "login");
   const [verificationEmail, setVerificationEmail] = useState("");
   const [emailCode, setEmailCode] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendingCode, setResendingCode] = useState(false);
   const [doneName, setDoneName] = useState<string | null>(null);
   const [passkeyStep, setPasskeyStep] = useState(false);
   const [passkeyBusy, setPasskeyBusy] = useState(false);
@@ -251,6 +261,24 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   });
 
   const emailValid = EMAIL_RE.test(email.trim());
+  const usernameTrimmed = username.trim();
+  const usernameValid = USERNAME_RE.test(usernameTrimmed);
+  const verificationStep =
+    mode === "signup" && !doneName && !passkeyStep && verificationEmail.length > 0;
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
+
+  useEffect(() => {
+    if (verificationStep) {
+      window.setTimeout(() => codeInput.current?.focus(), 60);
+    }
+  }, [verificationStep]);
 
   useEffect(() => {
     moodRef.current.relief = emailValid && !errorMsg && !doneName ? 1 : 0;
@@ -337,47 +365,112 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     reactToInput.current();
   }
 
-  function triggerError(msg: string) {
+  function triggerError(
+    msg: string,
+    field: "name" | "username" | "email" | "password" | "confirmPassword" | "code" | null = null
+  ) {
     setErrorMsg(msg);
+    setErrorField(field);
+    setStatusMsg(null);
     setShakeTick((n) => n + 1);
     moodRef.current.worry = 1;
     moodRef.current.errorKick += 1;
     reactToInput.current();
   }
 
+  function handleCodeChange(raw: string) {
+    const cleaned = raw.replace(/\D/g, "").slice(0, 6);
+    setEmailCode(cleaned);
+    setErrorMsg(null);
+    setErrorField(null);
+    moodRef.current.worry = 0;
+  }
+
+  function handleCodePaste(e: React.ClipboardEvent<HTMLInputElement>) {
+    e.preventDefault();
+    const pasted = e.clipboardData.getData("text");
+    handleCodeChange(pasted);
+  }
+
+  async function handleResendCode() {
+    if (!verificationEmail || resendCooldown > 0 || resendingCode || submitting) return;
+    setResendingCode(true);
+    setErrorMsg(null);
+    setErrorField(null);
+    setStatusMsg(null);
+    try {
+      await payfairApi.requestEmailCode(verificationEmail, "signup");
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+      setStatusMsg(`We sent a new 6-digit code to ${verificationEmail}.`);
+      codeInput.current?.focus();
+    } catch (err) {
+      triggerError(
+        err instanceof Error ? err.message : "Could not resend verification code. Try again.",
+        "code"
+      );
+    } finally {
+      setResendingCode(false);
+    }
+  }
+
+  function handleChangeEmail() {
+    if (submitting || resendingCode) return;
+    setVerificationEmail("");
+    setEmailCode("");
+    setResendCooldown(0);
+    setErrorMsg(null);
+    setErrorField(null);
+    setStatusMsg(null);
+    window.setTimeout(() => emailInput.current?.focus(), 60);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (submitting || googleBusy) return;
+    if (submitting || googleBusy || resendingCode) return;
     moodRef.current.shy = 0;
     reactToInput.current();
 
     // Read what the browser actually filled, even during hydration or autofill.
-    const submittedEmail = (emailInput.current?.value ?? email).trim();
-    const submittedPassword = passwordInput.current?.value ?? password;
-    if (mode === "signup" && name.trim().length < 2) {
-      triggerError("Enter your name first");
-      return;
+    const submittedEmail = (verificationStep ? verificationEmail : emailInput.current?.value ?? email).trim();
+    const submittedPassword = verificationStep ? password : passwordInput.current?.value ?? password;
+    const submittedUsername = username.trim();
+
+    if (mode === "signup" && !verificationStep) {
+      if (name.trim().length < 2) {
+        triggerError("Enter your name first (at least 2 characters).", "name");
+        return;
+      }
+      if (!USERNAME_RE.test(submittedUsername)) {
+        triggerError("Username must be 3–24 letters, digits, or underscores.", "username");
+        return;
+      }
     }
     if (!EMAIL_RE.test(submittedEmail)) {
-      triggerError("Enter a valid email address");
+      triggerError("Enter a valid email address.", "email");
       return;
     }
     if (submittedPassword.length < 6) {
-      triggerError("Password must be at least 6 characters");
+      triggerError("Password must be at least 6 characters.", "password");
       return;
     }
-    if (mode === "signup" && confirmPassword !== submittedPassword) {
-      triggerError("Passwords do not match");
+    if (mode === "signup" && !verificationStep && confirmPassword !== submittedPassword) {
+      triggerError("Passwords do not match.", "confirmPassword");
+      return;
+    }
+    if (verificationStep && emailCode.length !== 6) {
+      triggerError("Enter the 6-digit verification code from your email.", "code");
       return;
     }
 
     setErrorMsg(null);
+    setErrorField(null);
+    setStatusMsg(null);
     moodRef.current.worry = 0;
     setSubmitting(true);
     prepareDashboard();
 
     try {
-      if (mode === "signup" && verificationEmail !== submittedEmail.toLowerCase()) {
+      if (mode === "signup" && !verificationStep) {
         try {
           await payfairApi.authLogin({ email: submittedEmail, password: submittedPassword });
           router.replace("/dashboard");
@@ -389,17 +482,23 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
         if (required) {
           setVerificationEmail(submittedEmail.toLowerCase());
           setEmailCode("");
+          setResendCooldown(RESEND_COOLDOWN_SECONDS);
+          setStatusMsg(`We sent a 6-digit code to ${submittedEmail}.`);
           return;
         }
       }
+      const signupPayload = {
+        name: name.trim(),
+        username: submittedUsername,
+        email: submittedEmail,
+        password: submittedPassword,
+        code: verificationStep ? emailCode : undefined,
+      };
       const session =
         mode === "signup"
-          ? await payfairApi.authSignup({
-              name: name.trim(),
-              email: submittedEmail,
-              password: submittedPassword,
-              code: verificationEmail === submittedEmail.toLowerCase() ? emailCode : undefined,
-            })
+          ? await payfairApi.authSignup(
+              signupPayload as Parameters<typeof payfairApi.authSignup>[0]
+            )
           : await payfairApi.authLogin({
               email: submittedEmail,
               password: submittedPassword,
@@ -416,7 +515,10 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
       moodRef.current.hopKick += 1;
       window.setTimeout(() => setPasskeyStep(true), 380);
     } catch (err) {
-      triggerError(err instanceof Error ? err.message : "Could not sign in.");
+      triggerError(
+        err instanceof Error ? err.message : "Could not sign in.",
+        verificationStep ? "code" : null
+      );
     } finally {
       setSubmitting(false);
     }
@@ -482,12 +584,22 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
 
   const strengthPct = Math.min(100, Math.round((password.length / 8) * 100));
   const strengthColor = password.length < 6 ? "var(--weak)" : "var(--ok)";
+  const strengthLabel =
+    password.length === 0
+      ? "Not entered"
+      : password.length < 6
+        ? "Too short (minimum 6 characters)"
+        : password.length < 10
+          ? "Good"
+          : "Strong";
 
   const heading = doneName
     ? `You're in, ${doneName}!`
-    : mode === "signup"
-      ? "Join PayEven"
-      : "Welcome back";
+    : verificationStep
+      ? "Verify your email"
+      : mode === "signup"
+        ? "Join PayEven"
+        : "Welcome back";
 
   return (
     <div className={s.viewport}>
@@ -504,219 +616,356 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
       <main id="main-content" className={s.formCard}>
         <h1 className={s.title}>{heading}</h1>
 
-        <form onSubmit={handleSubmit} className={s.form} noValidate>
-          {mode === "signup" && (
-            <div className={s.fieldGroup}>
-              <label htmlFor="auth-name" className={s.label}>
-                Name
-              </label>
-              <div className={s.inputBox}>
-                <input
-                  id="auth-name"
-                  type="text"
-                  autoComplete="name"
-                  value={name}
-                  onFocus={(e) => focusInputTarget(e.currentTarget)}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setErrorMsg(null);
-                    moodRef.current.worry = 0;
-                  }}
-                  placeholder="Your name"
-                  className={s.input}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className={s.fieldGroup}>
-            <label htmlFor="auth-email" className={s.label}>
-              Email
-            </label>
-            <div
-              key={mode === "login" ? "email" : `email-${shakeTick}`}
-              className={`${s.inputBox} ${errorMsg && !emailValid ? s.shake : ""}`}
-              data-state={errorMsg && !emailValid ? "error" : ""}
-            >
-              <input
-                id="auth-email"
-                ref={emailInput}
-                type="email"
-                autoComplete="email"
-                value={mode === "login" ? undefined : email}
-                onFocus={(e) => { focusInputTarget(e.currentTarget); prepareDashboard(); }}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  setErrorMsg(null);
-                  moodRef.current.worry = 0;
-                }}
-                placeholder="you@email.com"
-                className={s.input}
-              />
-              {emailValid && (
-                <span className={s.check} aria-label="Valid email">
-                  ✓
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className={s.fieldGroup}>
-            <label htmlFor="auth-password" className={s.label}>
-              Password
-            </label>
-            <div
-              key={mode === "login" ? "password" : `pw-${shakeTick}`}
-              className={`${s.inputBox} ${errorMsg && emailValid ? s.shake : ""}`}
-              data-state={errorMsg && emailValid ? "error" : ""}
-            >
-              <input
-                id="auth-password"
-                ref={passwordInput}
-                type={showPassword ? "text" : "password"}
-                autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                value={mode === "login" ? undefined : password}
-                onFocus={(e) => { focusInputTarget(e.currentTarget, true); prepareDashboard(); }}
-                onBlur={() => {
-                  moodRef.current.shy = 0;
-                  reactToInput.current();
-                }}
-                onChange={(e) => {
-                  if (mode === "signup") setPassword(e.target.value);
-                  setErrorMsg(null);
-                  moodRef.current.worry = 0;
-                }}
-                placeholder={mode === "signup" ? "6+ characters" : "Enter password"}
-                className={s.input}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                className={s.eyeBtn}
-              >
-                {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-
-            {mode === "signup" && (
-              <div className={s.meter} aria-hidden="true">
-                <div
-                  className={s.strength}
-                  style={{ width: `${strengthPct}%`, backgroundColor: strengthColor }}
-                />
-              </div>
-            )}
-          </div>
-
-          {mode === "signup" && (
-            <div className={s.fieldGroup}>
-              <label htmlFor="auth-confirm-password" className={s.label}>
-                Confirm password
-              </label>
-              <div
-                key={`cpw-${shakeTick}`}
-                className={`${s.inputBox} ${errorMsg === "Passwords do not match" ? s.shake : ""}`}
-                data-state={
-                  passwordMismatch || errorMsg === "Passwords do not match" ? "error" : ""
-                }
-              >
-                <input
-                  id="auth-confirm-password"
-                  type={showConfirmPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onFocus={(e) => focusInputTarget(e.currentTarget, true)}
-                  onBlur={() => {
-                    moodRef.current.shy = 0;
-                    reactToInput.current();
-                  }}
-                  onChange={(e) => {
-                    setConfirmPassword(e.target.value);
-                    setErrorMsg(null);
-                    moodRef.current.worry = 0;
-                  }}
-                  placeholder="Re-enter password"
-                  className={s.input}
-                />
-                {passwordsMatch && (
-                  <span className={s.check} aria-label="Passwords match">
-                    ✓
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword((v) => !v)}
-                  aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
-                  className={s.eyeBtn}
-                >
-                  {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {mode === "signup" && !doneName && verificationEmail === email.trim().toLowerCase() && (
-            <div className={s.field}>
-              <label htmlFor="signup-email-code">Email verification code</label>
-              <div className={s.inputBox}>
-                <input id="signup-email-code" autoComplete="one-time-code" inputMode="numeric"
-                  maxLength={6} value={emailCode} onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, ""))}
-                  className={s.input} placeholder="6-digit code" />
-              </div>
-              <small>Check your email. Codes expire after 10 minutes.</small>
-              <button type="button" disabled={submitting} className="text-sm underline"
-                onClick={() => { setVerificationEmail(""); setEmailCode(""); }}>
-                Request a new code
-              </button>
-            </div>
-          )}
-          {slowStart && <p role="status">Connecting to PayEven… This can take up to a minute.</p>}
-          {errorMsg && (
-            <p role="alert" className={s.errorMsg}>
-              {errorMsg}
+        {passkeyStep ? (
+          <div className={s.passkeyCard}>
+            <p className={s.passkeyCopy}>
+              <strong>Recommended:</strong> Protect your account with a device passkey (fingerprint, Face ID, or Windows Hello). You can also set this up later in Security Settings.
             </p>
-          )}
-
-          {passkeyStep ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 8 }}>
-              <p style={{ fontSize: 13, lineHeight: 1.5, color: "#4f4b46", textAlign: "center" }}>
-                <strong>Recommended:</strong> Protect your vault with a device passkey (fingerprint, Face ID, or Windows Hello). You can always set this up later in Security Settings.
+            {passkeyNote && (
+              <p role="status" className={s.errorMsg}>
+                {passkeyNote}
               </p>
-              {passkeyNote && (
-                <p role="status" className={s.errorMsg}>
-                  {passkeyNote}
-                </p>
-              )}
-              <button
-                type="button"
-                disabled={passkeyBusy}
-                onClick={() => void handleSignupPasskey()}
-                className={s.submitBtn}
-              >
-                <span>{passkeyBusy ? "Checking device..." : "Set up passkey"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => router.push("/dashboard")}
-                style={{
-                  background: "transparent",
-                  border: "1px solid rgba(20,18,24,0.18)",
-                  borderRadius: 14,
-                  padding: "11px 16px",
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  color: "#141218",
-                }}
-              >
-                Skip for now
-              </button>
-            </div>
-          ) : (
+            )}
+            <button
+              type="button"
+              disabled={passkeyBusy}
+              onClick={() => void handleSignupPasskey()}
+              className={s.submitBtn}
+            >
+              <span>{passkeyBusy ? "Checking device..." : "Set up passkey"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push("/dashboard")}
+              className={s.secondaryBtn}
+            >
+              Skip for now
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className={s.form} noValidate>
+            {verificationStep ? (
+              <>
+                <div className={s.verifyBanner}>
+                  Enter the 6-digit code sent to <strong>{verificationEmail}</strong>. Codes expire in 10 minutes.
+                </div>
+
+                <div className={s.fieldGroup}>
+                  <label htmlFor="signup-email-code" className={s.label}>
+                    6-digit verification code
+                  </label>
+                  <div
+                    key={`code-${shakeTick}`}
+                    className={`${s.inputBox} ${errorField === "code" ? s.shake : ""}`}
+                    data-state={errorField === "code" ? "error" : ""}
+                  >
+                    <input
+                      id="signup-email-code"
+                      ref={codeInput}
+                      type="text"
+                      autoComplete="one-time-code"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      value={emailCode}
+                      aria-describedby="signup-code-hint"
+                      aria-invalid={errorField === "code"}
+                      onFocus={(e) => focusInputTarget(e.currentTarget)}
+                      onPaste={handleCodePaste}
+                      onChange={(event) => handleCodeChange(event.target.value)}
+                      placeholder="000000"
+                      className={`${s.input} ${s.codeInput}`}
+                    />
+                  </div>
+                  <p id="signup-code-hint" className={s.fieldHint}>
+                    You can paste the 6-digit code directly from your email.
+                  </p>
+                </div>
+
+                <div className={s.verifyActions}>
+                  <button
+                    type="button"
+                    disabled={submitting || resendingCode || resendCooldown > 0}
+                    className={s.textLinkBtn}
+                    onClick={() => void handleResendCode()}
+                  >
+                    {resendingCode
+                      ? "Sending code..."
+                      : resendCooldown > 0
+                        ? `Resend code in ${resendCooldown}s`
+                        : "Resend code"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting || resendingCode}
+                    className={s.textLinkBtn}
+                    onClick={handleChangeEmail}
+                  >
+                    Change email
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {mode === "signup" && (
+                  <>
+                    <div className={s.fieldGroup}>
+                      <label htmlFor="auth-name" className={s.label}>
+                        Full name
+                      </label>
+                      <div
+                        key={`name-${shakeTick}`}
+                        className={`${s.inputBox} ${errorField === "name" ? s.shake : ""}`}
+                        data-state={errorField === "name" ? "error" : ""}
+                      >
+                        <input
+                          id="auth-name"
+                          type="text"
+                          autoComplete="name"
+                          required
+                          value={name}
+                          aria-invalid={errorField === "name"}
+                          onFocus={(e) => focusInputTarget(e.currentTarget)}
+                          onChange={(e) => {
+                            setName(e.target.value);
+                            setErrorMsg(null);
+                            setErrorField(null);
+                            moodRef.current.worry = 0;
+                          }}
+                          placeholder="Your full name"
+                          className={s.input}
+                        />
+                      </div>
+                    </div>
+
+                    <div className={s.fieldGroup}>
+                      <label htmlFor="auth-username" className={s.label}>
+                        Username
+                      </label>
+                      <div
+                        key={`username-${shakeTick}`}
+                        className={`${s.inputBox} ${errorField === "username" ? s.shake : ""}`}
+                        data-state={
+                          errorField === "username" ||
+                          (usernameTrimmed.length > 0 && !usernameValid)
+                            ? "error"
+                            : ""
+                        }
+                      >
+                        <input
+                          id="auth-username"
+                          type="text"
+                          autoComplete="username"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          minLength={3}
+                          maxLength={24}
+                          pattern="[A-Za-z0-9_]{3,24}"
+                          required
+                          value={username}
+                          aria-describedby="auth-username-hint"
+                          aria-invalid={
+                            errorField === "username" ||
+                            (usernameTrimmed.length > 0 && !usernameValid)
+                          }
+                          onFocus={(e) => focusInputTarget(e.currentTarget)}
+                          onChange={(e) => {
+                            setUsername(e.target.value.replace(/\s+/g, ""));
+                            setErrorMsg(null);
+                            setErrorField(null);
+                            moodRef.current.worry = 0;
+                          }}
+                          placeholder="e.g. ada_payeven"
+                          className={s.input}
+                        />
+                        {usernameValid && (
+                          <span className={s.check} aria-label="Valid username">
+                            ✓
+                          </span>
+                        )}
+                      </div>
+                      <p id="auth-username-hint" className={s.fieldHint}>
+                        3–24 letters, digits, or underscores.
+                      </p>
+                    </div>
+                  </>
+                )}
+
+                <div className={s.fieldGroup}>
+                  <label htmlFor="auth-email" className={s.label}>
+                    Email
+                  </label>
+                  <div
+                    key={mode === "login" ? "email" : `email-${shakeTick}`}
+                    className={`${s.inputBox} ${errorField === "email" || (errorMsg && !emailValid && !errorField) ? s.shake : ""}`}
+                    data-state={errorField === "email" || (errorMsg && !emailValid && !errorField) ? "error" : ""}
+                  >
+                    <input
+                      id="auth-email"
+                      ref={emailInput}
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={mode === "login" ? undefined : email}
+                      aria-invalid={errorField === "email"}
+                      onFocus={(e) => { focusInputTarget(e.currentTarget); prepareDashboard(); }}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setErrorMsg(null);
+                        setErrorField(null);
+                        moodRef.current.worry = 0;
+                      }}
+                      placeholder="you@email.com"
+                      className={s.input}
+                    />
+                    {emailValid && (
+                      <span className={s.check} aria-label="Valid email">
+                        ✓
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className={s.fieldGroup}>
+                  <label htmlFor="auth-password" className={s.label}>
+                    Password
+                  </label>
+                  <div
+                    key={mode === "login" ? "password" : `pw-${shakeTick}`}
+                    className={`${s.inputBox} ${errorField === "password" || (errorMsg && emailValid && !errorField) ? s.shake : ""}`}
+                    data-state={errorField === "password" || (errorMsg && emailValid && !errorField) ? "error" : ""}
+                  >
+                    <input
+                      id="auth-password"
+                      ref={passwordInput}
+                      type={showPassword ? "text" : "password"}
+                      autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                      required
+                      value={mode === "login" ? undefined : password}
+                      aria-invalid={errorField === "password"}
+                      onFocus={(e) => { focusInputTarget(e.currentTarget, true); prepareDashboard(); }}
+                      onBlur={() => {
+                        moodRef.current.shy = 0;
+                        reactToInput.current();
+                      }}
+                      onChange={(e) => {
+                        if (mode === "signup") setPassword(e.target.value);
+                        setErrorMsg(null);
+                        setErrorField(null);
+                        moodRef.current.worry = 0;
+                      }}
+                      placeholder={mode === "signup" ? "6+ characters" : "Enter password"}
+                      className={s.input}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      className={s.eyeBtn}
+                    >
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+
+                  {mode === "signup" && (
+                    <>
+                      <div
+                        className={s.meter}
+                        role="progressbar"
+                        aria-label="Password strength"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={strengthPct}
+                        aria-valuetext={strengthLabel}
+                      >
+                        <div
+                          className={s.strength}
+                          style={{ width: `${strengthPct}%`, backgroundColor: strengthColor }}
+                        />
+                      </div>
+                      <div className={s.strengthMeta}>
+                        <span>Password strength</span>
+                        <span>{strengthLabel}</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {mode === "signup" && (
+                  <div className={s.fieldGroup}>
+                    <label htmlFor="auth-confirm-password" className={s.label}>
+                      Confirm password
+                    </label>
+                    <div
+                      key={`cpw-${shakeTick}`}
+                      className={`${s.inputBox} ${errorField === "confirmPassword" ? s.shake : ""}`}
+                      data-state={
+                        passwordMismatch || errorField === "confirmPassword" ? "error" : ""
+                      }
+                    >
+                      <input
+                        id="auth-confirm-password"
+                        type={showConfirmPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        required
+                        value={confirmPassword}
+                        aria-invalid={passwordMismatch || errorField === "confirmPassword"}
+                        onFocus={(e) => focusInputTarget(e.currentTarget, true)}
+                        onBlur={() => {
+                          moodRef.current.shy = 0;
+                          reactToInput.current();
+                        }}
+                        onChange={(e) => {
+                          setConfirmPassword(e.target.value);
+                          setErrorMsg(null);
+                          setErrorField(null);
+                          moodRef.current.worry = 0;
+                        }}
+                        placeholder="Re-enter password"
+                        className={s.input}
+                      />
+                      {passwordsMatch && (
+                        <span className={s.check} aria-label="Passwords match">
+                          ✓
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword((v) => !v)}
+                        aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                        className={s.eyeBtn}
+                      >
+                        {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {slowStart && (
+              <p role="status" className={s.statusMsg}>
+                Connecting to PayEven… This can take up to a minute.
+              </p>
+            )}
+            {statusMsg && !errorMsg && (
+              <p role="status" className={s.statusMsg}>
+                {statusMsg}
+              </p>
+            )}
+            {errorMsg && (
+              <p role="alert" className={s.errorMsg}>
+                {errorMsg}
+              </p>
+            )}
+
             <button
               type="submit"
-              disabled={submitting || Boolean(doneName)}
+              disabled={
+                submitting ||
+                Boolean(doneName) ||
+                (verificationStep && emailCode.length !== 6)
+              }
               data-done={doneName ? "true" : "false"}
               className={s.submitBtn}
             >
@@ -727,19 +976,28 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                     ? "Welcome aboard"
                     : "Welcome back"
                   : submitting
-                    ? mode === "signup"
-                      ? "Creating..."
-                      : "Signing in..."
-                    : mode === "signup"
-                      ? verificationEmail ? "Verify and create account" : "Create account"
-                      : "Sign in"}
+                    ? verificationStep
+                      ? "Verifying..."
+                      : mode === "signup"
+                        ? "Creating..."
+                        : "Signing in..."
+                    : verificationStep
+                      ? "Verify and create account"
+                      : mode === "signup"
+                        ? "Create account"
+                        : "Sign in"}
               </span>
             </button>
-          )}
-          {mode === "login" && <Link prefetch={false} href="/forgot-password">Forgot password?</Link>}
-        </form>
 
-        {!passkeyStep && (
+            {mode === "login" && (
+              <Link prefetch={false} href="/forgot-password" className={s.forgotLink}>
+                Forgot password?
+              </Link>
+            )}
+          </form>
+        )}
+
+        {!passkeyStep && !verificationStep && (
           <>
             <div className={s.divider} role="separator">
               <span>or</span>
