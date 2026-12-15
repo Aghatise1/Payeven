@@ -5,7 +5,7 @@ import { sendSecurityAlertEmail } from "./emailService.js";
 export interface PriceTriggerRule {
   id: string;
   vaultId: string;
-  side: "BUY" | "SELL";
+  side: "BUY" | "SELL" | "ALERT";
   assetSymbol: string;
   direction: "BELOW" | "ABOVE";
   targetPriceUsd: number;
@@ -20,7 +20,7 @@ export interface PriceTriggerRule {
 interface RuleRow {
   id: string;
   vault_id: string;
-  side: "BUY" | "SELL";
+  side: "BUY" | "SELL" | "ALERT";
   asset_symbol: string;
   direction: "BELOW" | "ABOVE";
   target_price_usd: number;
@@ -64,7 +64,7 @@ export class PriceTriggerService {
   public async createRule(
     vaultId: string,
     input: {
-      side: "BUY" | "SELL";
+      side: "BUY" | "SELL" | "ALERT";
       assetSymbol: string;
       direction: "BELOW" | "ABOVE";
       targetPriceUsd: number;

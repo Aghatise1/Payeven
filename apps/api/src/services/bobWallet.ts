@@ -1,3 +1,4 @@
+import { normalizeBobQuestion } from "./bobQuestions.js";
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { BobChatReply, BobWalletDraft } from "@payfair/shared";
 import { lookupCoinGeckoToken, type CoinGeckoTokenIntel } from "./coingeckoService.js";
@@ -89,6 +90,12 @@ async function quoteSpend(vaultId: string, raw: string, target: string, coinId?:
 
 export async function bobWalletReply(vaultId: string, message: string, selection?: string): Promise<BobChatReply | null> {
   const reply = (text: string): BobChatReply => ({ text, actions: [] });
+  message = normalizeBobQuestion(message);
+  if (/\b(?:if|when|once)\b/i.test(message) && /\b(?:hits|reaches|drops|below|above|rises|falls|goes|alert|notify)\b/i.test(message)) return null;
+  if (/\b(?:don't|do not|not|avoid|cancel|stop|never|no wan|without)\b/i.test(message) && /\b(?:send|transfer|buy|sell)\b/i.test(message)) {
+    const target = parseCoinIntent(message)?.asset.name;
+    return reply(target ? "Understood. I’ll leave " + target + " alone." : "Understood. I haven’t prepared a transaction.");
+  }
   if (selection) {
     const pending = readWalletApproval<{ type: string; contract: string; coinId?: string; coinName?: string }>(vaultId, selection);
     if (pending?.details.type !== "selection") return reply("That quote expired. Paste the contract again to refresh it.");
@@ -152,6 +159,12 @@ export async function bobWalletReply(vaultId: string, message: string, selection
     const match = coinAliases.find(([aliases]) => new RegExp("^(?:" + aliases + ")$", "i").test(target));
     if (match && (direct || /[a-z₦$]/i.test(raw))) return quoteSpend(vaultId, raw, match[2]);
   }
+  const funded = message.match(/^(?:i (?:want|would like) to )?(?:use|spend)\s+((?:₦|\$|ngn\s*)?[\d,.]+\s*(?:usdt|usdc|ngn|usd|naira|sol|eth|btc)?)\s+(?:to buy|on|for)\s+([a-z]+)[.!?]?$/i);
+  if (funded) {
+    const target = coinAliases.find(([aliases])=>new RegExp("^(?:"+aliases+")$","i").test(funded[2]));
+    if (target && /[a-z₦$]/i.test(funded[1])) return quoteSpend(vaultId, funded[1], target[2]);
+    return reply("Specify a currency and supported asset, for example “Use 10 USDC to buy BTC”.");
+  }
   const named = parseCoinIntent(message);
   if (named) {
     const { asset, intent, amountUsd } = named;
@@ -170,6 +183,7 @@ export async function bobWalletReply(vaultId: string, message: string, selection
       return reply(asset.name + " is at USD $" + price + ". " + context +
         "\nA one-day move alone is too short to judge an entry. Consider the longer-term trend, fees, and how much downside you can tolerate.\n" + intel.attribution + ".");
     }
+    if (/\b(?:if|once|unless|when)\b/i.test(message)) return reply("I haven’t prepared a purchase. Specify a price alert or ask for a quote now.");
     if (amountUsd !== null) {
       const intel = await lookupCoinGeckoToken(asset.symbol);
       if (!intel.priceUsd) return reply("I understood that you want to buy " + asset.name + " for $" + amountUsd.toFixed(2) + ". Market pricing is unavailable, so I couldn’t prepare a quote. Try again shortly.");

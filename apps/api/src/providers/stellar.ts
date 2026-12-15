@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  StrKey,
   Asset,
   Horizon,
   Keypair,
@@ -8,7 +9,27 @@ import {
   Operation,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
-import { ngnToXlm, stellarExplorerTxUrl, type TaskRecipient } from "@payfair/shared";
+import { NGN_PER_XLM, stellarExplorerTxUrl, type TaskRecipient } from "@payfair/shared";
+
+// Convert each recipient independently, rounding once to the nearest stroop.
+export function payoutStroops(ngn: number) {
+  const kobo = Math.round(ngn * 100);
+  if (!Number.isSafeInteger(kobo) || kobo < 1 || kobo > 5_000_000_000 || kobo / 100 !== ngn)
+    throw new Error("Use a positive amount with at most two decimal places, up to ₦50 million.");
+  return Math.round(kobo * 100000 / NGN_PER_XLM);
+}
+
+export function payoutDestinations(recipients: TaskRecipient[]) {
+  if (!recipients.length || recipients.length > 50) throw new Error("Choose 1 to 50 recipients.");
+  const addresses = recipients.map(r => {
+    payoutStroops(r.amountNgn);
+    return r.stellarAddress?.trim() || "";
+  });
+  if (recipients.every(r => r.stellarAddress === undefined)) return null;
+  if (!addresses.every(address => StrKey.isValidEd25519PublicKey(address)))
+    throw new Error("Every recipient needs a valid Stellar address. No payment sent.");
+  return addresses;
+}
 
 export interface ProvisionedStellarVault {
   mainPublicKey: string;
@@ -118,119 +139,55 @@ export class StellarTestnetProvider {
       };
     }
 
-    try {
-      const sourceKp = Keypair.fromSecret(params.mainSecretKey);
-      const sourceAccount = await this.server.loadAccount(sourceKp.publicKey());
-      const xlmAmount = Math.max(0.5, Math.min(250, ngnToXlm(params.amountNgn))).toFixed(4);
-      const fee = await this.server.fetchBaseFee();
-
-      const tx = new TransactionBuilder(sourceAccount, {
-        fee: String(Math.max(fee, 100)),
-        networkPassphrase: this.networkPassphrase,
-      })
-        .addOperation(
-          Operation.payment({
-            destination: params.yieldPublicKey,
-            asset: Asset.native(),
-            amount: xlmAmount,
-          })
-        )
-        .addMemo(Memo.text(`PF:YIELD:${params.cardLast4}`.slice(0, 28)))
-        .setTimeout(30)
-        .build();
-
-      tx.sign(sourceKp);
-      const response = await this.server.submitTransaction(tx);
-      return {
-        settledOnChain: true,
-        txHash: response.hash,
-        explorerUrl: stellarExplorerTxUrl(response.hash),
-        note: `Settled ${xlmAmount} XLM into Stellar Testnet Yield Vault`,
-      };
-    } catch (error) {
-      return {
-        settledOnChain: false,
-        txHash: null,
-        explorerUrl: null,
-        note: `Testnet RPC fallback: ${error instanceof Error ? error.message : "offline"}`,
-      };
-    }
+    const signer = Keypair.fromSecret(params.mainSecretKey);
+    const amount = (payoutStroops(params.amountNgn) / 1e7).toFixed(7);
+    const tx = new TransactionBuilder(await this.server.loadAccount(signer.publicKey()), {
+      fee: String(Math.max(100, await this.server.fetchBaseFee())),
+      networkPassphrase: this.networkPassphrase,
+    }).addOperation(Operation.payment({
+      destination: params.yieldPublicKey, asset: Asset.native(), amount,
+    })).addMemo(Memo.text("PF:YIELD:" + params.cardLast4)).setTimeout(30).build();
+    tx.sign(signer);
+    return this.confirmPayment(tx);
   }
 
-  /**
-   * Executes an entire Salary, Bills, or JAMB Batch list in ONE atomic Stellar
-   * multi-operation transaction (Stellar supports up to 100 ops per tx).
-   */
+  private async confirmPayment(tx: ReturnType<TransactionBuilder["build"]>): Promise<StellarSettlementResult> {
+    const hash = tx.hash().toString("hex");
+    const result = await this.server.submitTransaction(tx).catch(() =>
+      this.server.transactions().transaction(hash).call().catch(() => null)
+    );
+    if (!result?.successful || result.hash !== hash)
+      throw new Error("Stellar did not confirm this payment. Check " + hash + " before retrying.");
+    return { settledOnChain: true, txHash: hash, explorerUrl: stellarExplorerTxUrl(hash),
+      note: "Confirmed on Stellar Testnet" };
+  }
+
   public async submitAtomicBatchPayout(params: {
     mainSecretKey: string | null;
-    yieldPublicKey: string;
     tag: string;
     recipients: TaskRecipient[];
   }): Promise<StellarSettlementResult> {
-    if (!params.mainSecretKey) {
-      return {
-        settledOnChain: false,
-        txHash: null,
-        explorerUrl: null,
-        note: "External wallet — batch prepared for Freighter approval",
-      };
-    }
-
-    try {
-      const sourceKp = Keypair.fromSecret(params.mainSecretKey);
-      const sourceAccount = await this.server.loadAccount(sourceKp.publicKey());
-      const fee = await this.server.fetchBaseFee();
-
-      let builder = new TransactionBuilder(sourceAccount, {
-        fee: String(Math.max(fee, 100) * Math.max(1, params.recipients.length)),
-        networkPassphrase: this.networkPassphrase,
-      });
-
-      for (const recipient of params.recipients.slice(0, 20)) {
-        // Use valid Stellar address if provided & funded; otherwise route through
-        // verified Testnet settlement escrow (yieldPublicKey) so atomic batch never fails on unfunded demo addresses.
-        const destination =
-          recipient.stellarAddress &&
-          recipient.stellarAddress.startsWith("G") &&
-          recipient.stellarAddress.length === 56
-            ? recipient.stellarAddress
-            : params.yieldPublicKey;
-
-        const xlmAmount = Math.max(
-          0.25,
-          Math.min(100, ngnToXlm(recipient.amountNgn))
-        ).toFixed(4);
-
-        builder = builder.addOperation(
-          Operation.payment({
-            destination,
-            asset: Asset.native(),
-            amount: xlmAmount,
-          })
-        );
-      }
-
-      const tx = builder
-        .addMemo(Memo.text(`PF:BATCH:${params.tag}`.slice(0, 28)))
-        .setTimeout(30)
-        .build();
-
-      tx.sign(sourceKp);
-      const response = await this.server.submitTransaction(tx);
-      return {
-        settledOnChain: true,
-        txHash: response.hash,
-        explorerUrl: stellarExplorerTxUrl(response.hash),
-        note: `Atomic ${params.recipients.length}-op Stellar batch settled`,
-      };
-    } catch (error) {
-      return {
-        settledOnChain: false,
-        txHash: null,
-        explorerUrl: null,
-        note: `Testnet RPC fallback: ${error instanceof Error ? error.message : "offline"}`,
-      };
-    }
+    const destinations = payoutDestinations(params.recipients);
+    if (!destinations) return {
+      settledOnChain: false, txHash: null, explorerUrl: null,
+      note: "Demo bill only. No merchant or bank transfer was sent.",
+    };
+    if (!params.mainSecretKey) throw new Error("A signing wallet is required. No payment sent.");
+    const signer = Keypair.fromSecret(params.mainSecretKey);
+    const builder = new TransactionBuilder(await this.server.loadAccount(signer.publicKey()), {
+      fee: String(Math.max(100, await this.server.fetchBaseFee())),
+      networkPassphrase: this.networkPassphrase,
+    });
+    params.recipients.forEach((recipient, index) => builder.addOperation(Operation.payment({
+      destination: destinations[index],
+      asset: Asset.native(),
+      amount: (payoutStroops(recipient.amountNgn) / 1e7).toFixed(7),
+    })));
+    const memo = "PF:BATCH:" + params.tag;
+    const tx = builder.addMemo(Memo.text(Buffer.byteLength(memo) <= 28 ? memo : "PF:BATCH"))
+      .setTimeout(30).build();
+    tx.sign(signer);
+    return this.confirmPayment(tx);
   }
 
   public async anchorTurboAgreement(params: {

@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-export const MAX_SUB_CARDS = 10;
-export const NGN_PER_XLM = 420; // Display conversion rate for Testnet simulation
+export * from "./display.js";
 
 export const AutonomyModeSchema = z.enum(["ASK_FIRST", "TURBO"]);
 export type AutonomyMode = z.infer<typeof AutonomyModeSchema>;
@@ -238,6 +237,7 @@ export interface SimulatedAsset {
 }
 
 export interface DashboardSnapshot {
+  autopilotBufferKobo?: number;
   simulatedAssets?: SimulatedAsset[];
   simulatedHistory?: LedgerTransaction[];
   vault: VaultAccount;
@@ -301,7 +301,7 @@ export const CreateTaskSchema = z.object({
         name: z.string().min(1).max(80),
         identifier: z.string().min(3).max(80),
         stellarAddress: z.string().optional(),
-        amountNgn: z.number().positive(),
+        amountNgn: z.number().positive().max(50_000_000).multipleOf(0.01),
         note: z.string().max(120).optional(),
       })
     )
@@ -397,6 +397,7 @@ export const ChainSendSchema = z.object({
 });
 
 export const SignUpSchema = z.object({
+  username: z.string().trim().regex(/^[A-Za-z0-9_]{3,24}$/, "Use 3–24 letters, numbers or underscores.").optional(),
   name: z.string().trim().min(2, "Enter your name").max(80),
   email: z.string().trim().toLowerCase().email("Enter a valid email address"),
   password: z.string().min(6, "Password must be at least 6 characters").max(128),
@@ -406,20 +407,3 @@ export const LoginSchema = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email address"),
   password: z.string().min(1, "Enter your password").max(128),
 });
-
-export function formatNgn(amount: number): string {
-  return new Intl.NumberFormat("en-NG", {
-    style: "currency",
-    currency: "NGN",
-    maximumFractionDigits: 0,
-  }).format(Math.round(amount));
-}
-
-export function ngnToXlm(ngn: number): number {
-  return Number((ngn / NGN_PER_XLM).toFixed(4));
-}
-
-export function stellarExplorerTxUrl(txHash: string | null): string | null {
-  if (!txHash) return null;
-  return `https://stellar.expert/explorer/testnet/tx/${txHash}`;
-}

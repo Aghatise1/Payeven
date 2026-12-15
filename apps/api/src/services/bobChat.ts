@@ -1,3 +1,4 @@
+import { planningReply } from "./bobPlanning.js";
 import crypto from "node:crypto";
 import {
   formatNgn,
@@ -83,7 +84,7 @@ function buildRedactedVaultContext(
   }
   const { vault, cards, tasks, proposals, transactions } = snapshot;
   const allocated = cards.reduce((s, c) => s + c.allocatedBalanceNgn, 0);
-  const reservedBills = tasks.reduce((s, t) => s + t.totalAmountNgn, 0);
+  const reservedBills = tasks.filter(t => t.status === "ACTIVE" && t.schedule !== "MANUAL").reduce((s, t) => s + t.totalAmountNgn, 0);
   const summary = {
     ...clockContext,
     vault: {
@@ -242,6 +243,16 @@ function answerBasicPrompt(prompt: string): BobChatReply | null {
   return { text: `${left} ${symbol} ${right} ${rounded === result ? "=" : "≈"} ${rounded}.`, actions: [] };
 }
 
+function localRequest(prompt: string, snapshot: DashboardSnapshot) {
+  const plan = planningReply(prompt, snapshot);
+  if (plan) return plan;
+  if (/\b(?:don't|do not|never|avoid|cancel|stop|no longer|no wan)\b/i.test(prompt) &&
+      /\b(?:schedule|draft|send|pay|buy|sell|transfer|alert|create|add|notify)\b/i.test(prompt)) {
+    return {text:"I haven’t created or changed anything. Check your existing schedules separately.",actions:[]};
+  }
+  return draftBobRequest(prompt);
+}
+
 export function buildBobReply(
   prompt: string,
   snapshot: DashboardSnapshot,
@@ -252,7 +263,7 @@ export function buildBobReply(
   const firstName = (userProfile?.name || snapshot.vault.displayName).trim().split(/\s+/)[0] || "there";
   const quickAnswer = answerBobGreeting(prompt, firstName) || answerFinanceQuestion(prompt);
   if (quickAnswer) return quickAnswer;
-  const draft = draftBobRequest(prompt);
+  const draft = localRequest(prompt, snapshot);
   if (draft) return draft;
   const direct = answerBasicPrompt(prompt);
   if (direct) return direct;
@@ -264,7 +275,7 @@ export function buildBobReply(
     (c) => c.status !== "FROZEN" && c.activity.daysInactive >= c.inactivityThresholdDays
   );
   const allocated = cards.reduce((s, c) => s + c.allocatedBalanceNgn, 0);
-  const reservedBills = tasks.reduce((s, t) => s + t.totalAmountNgn, 0);
+  const reservedBills = tasks.filter(t => t.status === "ACTIVE" && t.schedule !== "MANUAL").reduce((s, t) => s + t.totalAmountNgn, 0);
   const totalTreasury = vault.mainBalanceNgn + vault.yieldBalanceNgn + allocated;
 
   // User profile identity queries (name, email, account details)
@@ -609,35 +620,23 @@ function parsePriceTriggerPrompt(prompt: string): {
   targetPriceUsd: number;
   amountUsd: number;
 } | null {
-  // Supports BOTH orders:
-  // "When Bitcoin hits $46,000, buy $50 of Bitcoin"
-  // "Buy $50 of ETH if it drops to 2000"
-  // "Once SOL reaches 80, sell $30"
-  const condMatch = prompt.match(
-    /(?:when|once|if)\s+(?:it|the price|\$?(?:btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|wif))\s+(hits|reaches|drops to|drops below|falls to|falls below|goes to|goes below|rises to|rises above|goes above|is below|is above|at)\s+\$?([0-9,]+(?:\.[0-9]+)?)/i
-  );
-  const actMatch = prompt.match(
-    /\b(buy|sell)\s+\$?([0-9,]+(?:\.[0-9]+)?)\s*(?:dollars?|usd)?\s*(?:worth\s+of\s+|of\s+)?\$?(btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|wif)?/i
-  );
-  const anyCoin = prompt.match(
-    /\b\$?(btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|wif)\b/i
-  );
-  if (!condMatch || !actMatch || !anyCoin) return null;
-
-  const assetSymbol = normalizeSymbol(actMatch[3] || anyCoin[1]);
-  const verb = condMatch[1].toLowerCase();
-  const targetPriceUsd = Number(condMatch[2].replace(/,/g, ""));
-  const side = actMatch[1].toUpperCase() as "BUY" | "SELL";
-  const amountUsd = Number(actMatch[2].replace(/,/g, ""));
-  if (!Number.isFinite(targetPriceUsd) || targetPriceUsd <= 0) return null;
-  if (!Number.isFinite(amountUsd) || amountUsd <= 0) return null;
-
-  const direction: "BELOW" | "ABOVE" =
-    verb.includes("below") || verb.includes("drops") || verb.includes("falls") || (side === "BUY" && !verb.includes("above") && !verb.includes("rises"))
-      ? "BELOW"
-      : "ABOVE";
-
-  return { side, assetSymbol, direction, targetPriceUsd, amountUsd };
+  // Only accept a complete, unambiguous rule. A question must never save a trade.
+  const parts = prompt.trim().replace(/[!.]$/, "").split(/,\s+(?=if|when|once|buy|sell)|\s+(?=if\b|when\b|once\b|buy\b|sell\b)/i);
+  if (parts.length !== 2) return null;
+  const [condition, action] = /^(if|when|once)\b/i.test(parts[0]) ? parts : parts.reverse();
+  const cond = condition.match(/^(?:if|when|once)\s+(it|the price|\$?[a-z]+)\s+(hits|reaches|drops to|drops below|falls to|falls below|goes to|goes below|rises to|rises above|goes above|is below|is above|at)\s+\$?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,9})?)$/i);
+  const act = action.match(/^(buy|sell)\s+(\$?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?:\s*(usd|dollars?))?(?:\s+(?:worth of |of )?\$?([a-z]+))?$/i);
+  if (!cond || !act || (!act[2] && !act[4])) return null;
+  const symbol = /^(it|the price)$/i.test(cond[1]) ? "" : normalizeSymbol(cond[1].replace("$",""));
+  const assetSymbol = act[5] ? normalizeSymbol(act[5]) : symbol;
+  if ((symbol && symbol !== assetSymbol) || !/^(BTC|ETH|SOL|XLM|POL|TON|SUI|BONK|JUP|WIF)$/.test(assetSymbol)) return null;
+  const targetPriceUsd = Number(cond[3].replaceAll(",",""));
+  const amountUsd = Number(act[3].replaceAll(",",""));
+  if (!Number.isFinite(targetPriceUsd) || targetPriceUsd <= 0 || !(amountUsd > 0 && amountUsd <= 10000)) return null;
+  const side = act[1].toUpperCase() as "BUY" | "SELL";
+  const verb = cond[2].toLowerCase();
+  const below = /below|drops|falls/.test(verb) || (side === "BUY" && !/above|rises/.test(verb));
+  return { side, assetSymbol, direction: below ? "BELOW" : "ABOVE", targetPriceUsd, amountUsd };
 }
 
 export async function buildBobReplyAsync(
@@ -652,13 +651,26 @@ export async function buildBobReplyAsync(
   const firstName = (userProfile?.name || snapshot.vault.displayName).trim().split(/\s+/)[0] || "there";
   const quickAnswer = answerBobGreeting(prompt, firstName) || answerFinanceQuestion(prompt);
   if (quickAnswer) return quickAnswer;
-  const draft = draftBobRequest(prompt);
+  const draft = localRequest(prompt, snapshot);
   if (draft) return draft;
 
-  // Autonomous CoinGecko Price-Trigger Rules ("When BTC hits $46,000, buy $50 of BTC")
+  // Price rules record a threshold. They do not execute trades.
   if (priceTriggers) {
-    const triggerReq = parsePriceTriggerPrompt(prompt);
+    const alert = prompt.match(/^(?:alert me|notify me|let me know|flag it)\s+(?:when|if|once)\s+(btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|wif)\s+(?:is |goes |drops |falls |rises |moves )?(above|below|hits|reaches)\s+\$?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,9})?)[!.]?$/i);
+    const triggerReq = alert ? {
+      side:"ALERT" as const, assetSymbol:normalizeSymbol(alert[1]),
+      direction:alert[2].toLowerCase()==="below" ? "BELOW" as const : "ABOVE" as const,
+      targetPriceUsd:Number(alert[3].replaceAll(",","")), amountUsd:0
+    } : parsePriceTriggerPrompt(prompt);
+    if (alert && (!triggerReq || !Number.isFinite(triggerReq.targetPriceUsd) || triggerReq.targetPriceUsd <= 0 ||
+        /^(hits|reaches)$/i.test(alert[2]))) {
+      return {text:"Choose a direction, for example “Alert me when BTC goes below $50,000” or “Alert me when BTC goes above $70,000”.",actions:[]};
+    }
     if (triggerReq) {
+      const existing = (await priceTriggers.listRules(snapshot.vault.id)).find(r =>
+        r.status === "ACTIVE" && r.side === triggerReq.side && r.assetSymbol === triggerReq.assetSymbol &&
+        r.amountUsd === triggerReq.amountUsd && r.direction === triggerReq.direction && r.targetPriceUsd === triggerReq.targetPriceUsd);
+      if (existing) return {text:"That price rule is already active. Ask me to show my alerts to check it.",actions:[]};
       const { rule, livePriceUsd, attribution } = await priceTriggers.createRule(
         snapshot.vault.id,
         triggerReq
@@ -669,15 +681,18 @@ export async function buildBobReplyAsync(
           : "unavailable";
       return {
         text: [
-          `Saved cloud price rule (${rule.id}): ${rule.side} $${rule.amountUsd} of ${rule.assetSymbol} when ${rule.assetSymbol} is ${rule.direction === "BELOW" ? "≤" : "≥"} $${rule.targetPriceUsd.toLocaleString("en-US")}.`,
+          `Saved ${rule.side === "ALERT" ? "an alert for" : rule.side+" $"+rule.amountUsd+" of"} ${rule.assetSymbol} when ${rule.assetSymbol} is ${rule.direction === "BELOW" ? "≤" : "≥"} $${rule.targetPriceUsd.toLocaleString("en-US",{maximumFractionDigits:9})}.`,
           `Live mainnet price right now: ${liveText} · Status: ${rule.status === "TRIGGERED" ? "TRIGGERED (price condition met)" : "ACTIVE (checks resume when market data is available)"}.`,
+          "Check it here with “show my alerts”. This rule tracks prices only. No trade will execute.",
           ...(attribution ? [attribution] : []),
         ].join("\n"),
         actions: [],
       };
     }
 
-    if (/(my price rules|my triggers|list triggers|check triggers|active rules)/i.test(prompt)) {
+    if (/\b(?:if|when|once)\b/i.test(prompt) && /\b(?:buy|sell|alert|notify)\b/i.test(prompt) && /\d/.test(prompt))
+      return {text:"No rule was saved. Specify one asset, direction and USD price, for example “Alert me when BTC goes below $50,000”.", actions:[]};
+    if (/(my alerts|my price alerts|list alerts|my price rules|my triggers|list triggers|check triggers|active rules)/i.test(prompt)) {
       await priceTriggers.evaluateActiveRules(snapshot.vault.id);
       const rules = await priceTriggers.listRules(snapshot.vault.id);
       if (rules.length === 0) {
@@ -688,7 +703,7 @@ export async function buildBobReplyAsync(
       }
       const lines = rules.slice(0, 6).map(
         (r) =>
-          `• [${r.status}] ${r.side} $${r.amountUsd} ${r.assetSymbol} when ${r.direction === "BELOW" ? "≤" : "≥"} $${r.targetPriceUsd.toLocaleString("en-US")}${r.lastCheckedPriceUsd ? ` (last market quote: $${r.lastCheckedPriceUsd.toLocaleString("en-US")})` : ""}`
+          `• [${r.status}] ${r.side === "ALERT" ? "Alert" : r.side+" $"+r.amountUsd} ${r.assetSymbol} when ${r.direction === "BELOW" ? "≤" : "≥"} $${r.targetPriceUsd.toLocaleString("en-US",{maximumFractionDigits:9})}${r.lastCheckedPriceUsd ? ` (last market quote: $${r.lastCheckedPriceUsd.toLocaleString("en-US")})` : ""}`
       );
       return {
         text: `Your Bob cloud price rules (${rules.length}):\n${lines.join("\n")}`,

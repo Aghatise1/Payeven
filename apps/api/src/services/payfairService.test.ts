@@ -361,7 +361,10 @@ describe("PayFairService core treasury engine", () => {
       assert.equal((await request(dashboard, undefined, "invalid")).status, 401);
       assert.equal((await request("/vault")).status, 423);
       assert.equal((await request(`${vault}/wallet`, {})).status, 423);
-      assert.equal((await request("/auth/pin/setup", { pin: "5829" })).status, 200);
+      const setup = await request("/auth/pin/setup?dashboard=1", { pin: "5829" });
+      assert.equal(setup.status, 200);
+      assert.equal(setup.headers.get("cache-control"), "private, no-store");
+      assert.equal((await setup.json()).snapshot.vault.id, user.user.vaultId);
       assert.equal((await request("/auth/pin/setup", { pin: "9204" })).status, 409);
 
       const unlocked = await request(dashboard);
@@ -401,6 +404,16 @@ describe("PayFairService core treasury engine", () => {
       assert.equal((await request("/vault")).status, 200);
       const fresh = await auth.login(account);
       assert.equal((await request("/vault", undefined, fresh.token)).status, 423);
+      const pinRoute = "/auth/pin/unlock?dashboard=1";
+      const failed = await request(pinRoute, { pin: "9204" }, fresh.token);
+      assert.equal(failed.status, 403);
+      assert.equal((await failed.json()).snapshot, undefined);
+      assert.equal((await request("/vault", undefined, fresh.token)).status, 423);
+      const success = await request(pinRoute, { pin: "5829" }, fresh.token);
+      assert.equal(success.headers.get("cache-control"), "private, no-store");
+      assert.equal((await success.json()).snapshot.vault.id, user.user.vaultId);
+      await auth.logout(fresh.token);
+      assert.equal((await request(pinRoute, { pin: "5829" }, fresh.token)).status, 401);
     } finally {
       server.close();
     }
@@ -756,4 +769,78 @@ describe("PayFairService core treasury engine", () => {
     assert.match(dateReply.text, /Today is /);
     assert.match(dateReply.text, /Africa\/Lagos/);
   });
+});
+
+async function paymentFixture() {
+  const service = createTestService();
+  const id = (await service.createEmptyVault("Test")).vault.id;
+  const bill = async (title: string, tag = "Bills", amountNgn = 4500) => {
+    const state = await service.createTask(id, {
+      title, tag, taskType: "RECURRING_BILL", schedule: "ONE_TIME",
+      recipients: [{ name: "Test recipient", identifier: "0123456789", amountNgn }],
+    });
+    return state.tasks.find(t => t.title === title)!.id;
+  };
+  return {service, id, bill};
+}
+
+it("queues once, rolls back insufficient funds and prevents duplicate approvals", async () => {
+  const {service, id, bill} = await paymentFixture();
+  const task = await bill("Spotify");
+  await Promise.all([service.triggerTask(id, task), service.triggerTask(id, task)]);
+  const queued = await service.getDashboardSnapshot(id);
+  assert.equal(queued.proposals.length, 1);
+  const request = queued.proposals[0].id;
+  await assert.rejects(service.approveProposal(id, request), /Insufficient/);
+  const funded = await service.fundMainVault(id, 10000);
+  assert.equal(funded.proposals[0].status, "PENDING_APPROVAL");
+  await Promise.all([service.approveProposal(id, request), service.approveProposal(id, request)]);
+  const result = await service.rejectProposal(id, request);
+  assert.equal(result.proposals[0].status, "APPROVED");
+  assert.equal(result.vault.mainBalanceNgn, 5500);
+  assert.equal(result.transactions.filter(tx => tx.metadata?.proposalId === request).length, 1);
+  await assert.rejects(service.triggerTask(id, task), /active/);
+});
+
+it("respects Turbo categories and serialises competing payments against the monthly cap", async () => {
+  const {service, id, bill} = await paymentFixture();
+  await service.fundMainVault(id, 25000);
+  await service.signTurboAgreement(id, {signerName:"Test User", allowedTags:["Bills"], maxPerTxNgn:5000, maxMonthlyNgn:7000});
+  const other = await bill("Music", "Subscriptions");
+  const queued = await service.triggerTask(id, other);
+  assert.equal(queued.mode, "QUEUED_FOR_APPROVAL");
+  await service.rejectProposal(id, queued.snapshot.proposals[0].id);
+  await service.approveProposal(id, queued.snapshot.proposals[0].id);
+  const a = await bill("Internet");
+  const b = await bill("Electricity");
+  const runs = await Promise.all([service.triggerTask(id, a),service.triggerTask(id, b)]);
+  assert.deepEqual(runs.map(r => r.mode).sort(), ["EXECUTED", "QUEUED_FOR_APPROVAL"]);
+  assert.equal((await service.getDashboardSnapshot(id)).vault.mainBalanceNgn, 20500);
+});
+
+it("retires a deleted bill and keeps a payment if receipt export fails", async (t) => {
+  const {service, id, bill} = await paymentFixture();
+  const task = await bill("Old bill");
+  await service.triggerTask(id, task);
+  const deleted = await service.deleteTask(id, task);
+  assert.ok(!deleted.proposals.some(p => p.status === "PENDING_APPROVAL"));
+  await service.fundMainVault(id, 10000);
+  const queued = await service.triggerTask(id, await bill("New bill"));
+  const proposal = queued.snapshot.proposals.find(p => p.status === "PENDING_APPROVAL")!;
+  t.mock.method(LocalStorageProvider.prototype, "putJsonReceipt", async () => { throw new Error("offline"); });
+  await service.approveProposal(id, proposal.id);
+  const retry = await service.approveProposal(id, proposal.id);
+  assert.equal(retry.vault.mainBalanceNgn, 5500);
+  assert.equal(retry.transactions.find(tx => tx.metadata?.proposalId === proposal.id)?.metadata?.receiptUrl, null);
+});
+
+it("stores normalised usernames and prevents a case-only duplicate", async () => {
+  const db = new PayFairDatabase(":memory:");
+  const svc = new PayFairService({ db, cardIssuer:new SandboxCardIssuerProvider(), stellar:new MockStellarProvider(), ai:new AIAgentProvider(), storage:new LocalStorageProvider(os.tmpdir()) });
+  const auth = new LocalAuthService(db,svc,"");
+  const input={name:"Username test", username:"New_User",email:"first@example.test",password:"Sample-12!"};
+  const result=await auth.signUp(input);
+  assert.equal((await db.db.prepare("SELECT username FROM users WHERE id = ?").get(result.user.id))?.username,"new_user");
+  await assert.rejects(auth.signUp({...input,email:"second@example.test",username:"NEW_USER"}),/already taken/);
+  await db.close();
 });

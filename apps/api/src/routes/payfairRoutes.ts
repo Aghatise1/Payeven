@@ -1,3 +1,6 @@
+import { quoteImpact } from "../services/bobBillCheck.js";
+import { followup, isFollowup } from "../services/bobPlanning.js";
+import { normalizeBobQuestion } from "../services/bobQuestions.js";
 import {getRate, unavailable} from "../services/naira.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -55,7 +58,7 @@ export function createPayFairRouter(
   const router = Router();
 
   router.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "payeven-api", network: "STELLAR_TESTNET" });
+    res.json({ ok: true, service: "payeven-api", release: process.env.RENDER_GIT_COMMIT?.slice(0, 12) || "local", network: "STELLAR_TESTNET" });
   });
 
   router.get("/market/usd-ngn", asyncHandler(async (_req,res)=>{
@@ -123,19 +126,26 @@ export function createPayFairRouter(
         res.status(401).json({ error: "Sign in first." });
         return;
       }
+      const finishUnlock = async (account: typeof user) => {
+        await auth.unlockSession(token);
+        // PIN setup is already committed. If the snapshot fails, let the
+        // client retry only the read rather than replaying PIN creation.
+        const snapshot = req.query.dashboard === "1"
+          ? await service.getDashboardSnapshot(account.vaultId).catch(() => undefined)
+          : undefined;
+        res.set("Cache-Control", "private, no-store").json({ user: account, pinAccess: "ready", snapshot });
+      };
       const operation = req.params.operation;
       const access = await auth.pinAccess(token, user);
       if (operation === "setup" && access === "setup") {
         const updated = await auth.setupPin(user.id, pinSchema.parse(req.body).pin);
-        await auth.unlockSession(token);
-        res.json({ user: updated, pinAccess: "ready" });
-      } else if (operation === "unlock" && access === "unlock") {
+        await finishUnlock(updated);
+      } else if (operation === "unlock" && (access === "unlock" || access === "ready")) {
         if (!(await auth.verifyPin(user.id, pinSchema.parse(req.body).pin))) {
           res.status(403).json({ error: "Incorrect PIN or too many attempts. Try again in a few minutes." });
           return;
         }
-        await auth.unlockSession(token);
-        res.json({ user, pinAccess: "ready" });
+        await finishUnlock(user);
       } else if (operation === "settings" && access === "ready") {
         const updated = await auth.updatePinSettings(user.id, timeoutSchema.parse(req.body).timeoutMinutes);
         await auth.unlockSession(token);
@@ -546,19 +556,34 @@ export function createPayFairRouter(
       res.status(403).json({ error: "Bob can only read your own vault." });
       return;
     }
-    const { message, timezone, selection } = z.object({
+    const { message, timezone, selection, threadId } = z.object({
+      threadId: z.string().uuid().optional(),
       message: z.string().trim().min(1).max(MAX_BOB_MESSAGE_LENGTH),
       timezone: z.string().trim().max(80).optional(),
       selection: z.string().max(4096).optional(),
     }).parse(req.body);
+    const question = normalizeBobQuestion(message);
+    const tool = await service.bobMoneyTools(user.vaultId, question);
+    if (tool) return void res.json(tool);
     const walletReply = await bobWalletReply(user.vaultId, message, selection);
     if (walletReply) {
+      const review = walletReply.actions.find(a => a.kind === "review_wallet");
+      if (review?.kind === "review_wallet" && review.amountNgn > 0) {
+        const impact = quoteImpact(await service.billPlan(user.vaultId), review.amountNgn);
+        if (impact) walletReply.text += "\n\n" + impact;
+      }
       res.json(walletReply);
       return;
     }
+    const snapshot = await service.getDashboardSnapshot(user.vaultId);
+    if (threadId && isFollowup(question)) {
+      const previous = await service.recentBobPrompts(user.vaultId, threadId);
+      const answer = followup(question, previous, snapshot);
+      if (answer) return void res.json(answer);
+    }
     const reply = await buildBobReplyAsync(
       message,
-      await service.getDashboardSnapshot(user.vaultId),
+      snapshot,
       timezone,
       { name: user.name, email: user.email, createdAt: user.createdAt },
       priceTriggers
