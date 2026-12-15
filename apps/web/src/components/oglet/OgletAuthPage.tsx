@@ -18,7 +18,7 @@ const INK = "#15121c";
 const EYE_WHITE = "#fff";
 const TONGUE = "#ff6b8a";
 
-function polar(f: (a: number) => number, N = 96): string {
+function polar(f: (a: number) => number, N = 60): string {
   const P: [number, number][] = [];
   for (let i = 0; i < N; i++) {
     const a = (i / N) * Math.PI * 2;
@@ -84,7 +84,7 @@ const BOTS: readonly BotSpec[] = [
     viewBox: "-85 -85 170 170",
     rot: 0,
     color: "#2f9e57",
-    body: polar((a) => 52 + 14 * Math.pow(Math.max(0, Math.cos(a * 5 + Math.PI / 2)), 3) * 1.4 - 4, 120),
+    body: polar((a) => 52 + 14 * Math.pow(Math.max(0, Math.cos(a * 5 + Math.PI / 2)), 3) * 1.4 - 4, 80),
     eyes: [[0, -2, 20]],
     mouth: [0, 26, 9],
   },
@@ -309,6 +309,8 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
   const dashboardRequested = useRef(false);
   function prepareDashboard() {
     if (mode !== "login" || dashboardRequested.current) return;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (connection?.saveData || connection?.effectiveType?.endsWith("2g")) return;
     dashboardRequested.current = true;
     router.prefetch("/dashboard");
     // DashboardEntry loads the workspace after the PIN screen is ready.
@@ -496,9 +498,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
       };
       const session =
         mode === "signup"
-          ? await payfairApi.authSignup(
-              signupPayload as Parameters<typeof payfairApi.authSignup>[0]
-            )
+          ? await payfairApi.authSignup(signupPayload)
           : await payfairApi.authLogin({
               email: submittedEmail,
               password: submittedPassword,

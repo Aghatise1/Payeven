@@ -71,7 +71,6 @@
 
 .bot {
   position: absolute;
-  will-change: transform;
   overflow: visible;
 }
 
@@ -182,6 +181,7 @@
 }
 
 @media (max-width: 899px) {
+  .topBar a { backdrop-filter: none; }
   .formCard {
     margin-top: 134px;
     padding: 0;
