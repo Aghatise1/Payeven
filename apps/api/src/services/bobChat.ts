@@ -573,7 +573,7 @@ function extractCoinGeckoQuery(prompt: string): string | null {
   if (explicitMarket && !/^(my|the|this|that|a|an)$/i.test(explicitMarket[1])) return explicitMarket[1];
 
   const knownCoin = "(btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|wif|pyth|usdc|usdt)";
-  const shorthand = trimmed.match(new RegExp("^\\s*(?:(?:check|look up|lookup|price of)\\s+)?\\$?" + knownCoin + "[?!. ]*$", "i"));
+  const shorthand = trimmed.match(new RegExp("^\\s*(?:(?:check|look up|lookup|price of|what about|how about|and)\\s+)?\\$?" + knownCoin + "[?!. ]*$", "i"));
   if (shorthand) return shorthand[1];
   const priceQuestion = trimmed.match(new RegExp("\\bhow much is\\s+\\$?" + knownCoin + "\\b", "i"));
   if (priceQuestion) return priceQuestion[1];
