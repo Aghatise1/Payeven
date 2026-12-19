@@ -4,6 +4,8 @@ import { Account, Asset, BASE_FEE, Keypair, Networks, Operation, StrKey, Transac
 import type { StellarAllowanceState, StellarAllowanceTerms, StellarPreparedAllowance } from "@payfair/shared";
 import { allowanceOperation, constructorTerms, contractIdFor, decodeAllowance, formatXlmUnits, NATIVE_ASSET, StellarAllowanceService, validateAllowanceTerms, verifySignedAllowance, xlmUnits } from "./stellarAllowanceService.js";
 import { stellarAllowanceReply } from "./stellarAllowanceIntent.js";
+import { PayFairDatabase } from "../db/database.js";
+import { DatabaseStorageProvider } from "../providers/storage.js";
 
 const owner = Keypair.random();
 const agent = Keypair.random();
@@ -132,6 +134,68 @@ test("mock RPC prepares and submits once, rejects other vaults, and distinguishe
     confirmed = true;
     assert.equal((await service.confirmation(prepared.hash, prepared.expiresAt)).ledger, 99);
   } finally {
+    if (prev === undefined) delete process.env.STELLAR_ALLOWANCE_WASM_HASH;
+    else process.env.STELLAR_ALLOWANCE_WASM_HASH = prev;
+  }
+});
+
+test("persists authenticated DB receipts and idempotent ledger rows on confirmed allowance actions", async () => {
+  const prev = process.env.STELLAR_ALLOWANCE_WASM_HASH;
+  process.env.STELLAR_ALLOWANCE_WASM_HASH = wasmHash;
+  const db = new PayFairDatabase(":memory:");
+  try {
+    const storage = new DatabaseStorageProvider(db);
+    const nowIso = new Date().toISOString();
+    await db.db
+      .prepare(
+        `INSERT INTO vaults (id, display_name, wallet_mode, stellar_public_key, stellar_secret_key, yield_vault_public_key, yield_vault_secret_key, main_balance_ngn, yield_balance_ngn, yield_apy, total_saved_ngn, autonomy_mode, turbo_policy_json, created_at)
+         VALUES ('vault-a', 'Ada', 'DEMO_FRIENDBOT', ?, NULL, ?, NULL, 0, 0, 14.5, 0, 'ASK_FIRST', NULL, ?)`
+      )
+      .run(terms.owner, terms.owner, nowIso);
+
+    const service = new StellarAllowanceService(
+      () => ({
+        getNetwork: async () => ({ passphrase: Networks.TESTNET }),
+        getAccount: async () => new Account(terms.owner, "0"),
+        prepareTransaction: async (tx: Transaction) => tx,
+        sendTransaction: async (tx: Transaction) => ({ status: "PENDING", hash: tx.hash().toString("hex") }),
+        getTransaction: async (hash: string) => ({ status: "SUCCESS", txHash: hash, ledger: 404 }),
+      } as never),
+      { db, storage },
+    );
+
+    const prepared = await service.prepare("vault-a", { action: "create", terms });
+    const signed = TransactionBuilder.fromXDR(prepared.unsignedXdr, Networks.TESTNET) as Transaction;
+    signed.sign(owner);
+    await service.submit("vault-a", prepared.id, signed.toXDR());
+
+    const first = await service.confirmation(prepared.hash, prepared.expiresAt, "vault-a");
+    assert.equal(first.status, "confirmed");
+    assert.equal(first.ledger, 404);
+    assert.ok(first.receiptUrl?.startsWith("/api/media/receipts/stellar_allowance_"));
+    assert.equal(first.ledgerRecorded, true);
+
+    // Polling confirmation again must NOT duplicate ledger entries
+    const second = await service.confirmation(prepared.hash, prepared.expiresAt, "vault-a");
+    assert.equal(second.status, "confirmed");
+    const ledgerRows = await db.db
+      .prepare("SELECT * FROM ledger_transactions WHERE vault_id = 'vault-a' AND stellar_tx_hash = ?")
+      .all(prepared.hash);
+    assert.equal(ledgerRows.length, 1);
+
+    const receiptRows = await db.db
+      .prepare("SELECT vault_id, payload_json FROM stored_receipts WHERE vault_id = 'vault-a'")
+      .all();
+    assert.equal(receiptRows.length, 1);
+
+    const records = await service.listRecords("vault-a");
+    assert.equal(records.contracts.includes(prepared.contractId), true);
+    assert.equal(records.events.length, 1);
+    assert.equal(records.events[0].status, "confirmed");
+    assert.equal(records.events[0].ledger, 404);
+    assert.equal(records.events[0].receiptUrl, first.receiptUrl);
+  } finally {
+    await db.close();
     if (prev === undefined) delete process.env.STELLAR_ALLOWANCE_WASM_HASH;
     else process.env.STELLAR_ALLOWANCE_WASM_HASH = prev;
   }

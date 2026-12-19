@@ -285,6 +285,40 @@ const tablesSql = `
         content_type TEXT NOT NULL DEFAULT 'application/json',
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS stellar_allowances (
+        contract_id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        recipient TEXT NOT NULL,
+        payment_amount TEXT NOT NULL,
+        total_budget TEXT NOT NULL,
+        spent TEXT NOT NULL DEFAULT '0',
+        balance TEXT NOT NULL DEFAULT '0',
+        next_due INTEGER NOT NULL DEFAULT 0,
+        next_sequence TEXT NOT NULL DEFAULT '1',
+        expires_at INTEGER NOT NULL DEFAULT 0,
+        revoked INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS stellar_allowance_events (
+        tx_hash TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        contract_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        signer TEXT NOT NULL,
+        amount_xlm TEXT,
+        status TEXT NOT NULL,
+        ledger INTEGER,
+        expires_at INTEGER NOT NULL,
+        receipt_url TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
     `;
 const migrations = [
       "ALTER TABLE users ADD COLUMN username TEXT",
@@ -311,6 +345,8 @@ const migrations = [
       "CREATE INDEX IF NOT EXISTS emergency_pauses_vault_task ON emergency_pauses(vault_id, task_id, resumed_at)",
       "CREATE INDEX IF NOT EXISTS weekly_report_deliveries_retry ON weekly_report_deliveries(status, next_retry_at)",
       "CREATE INDEX IF NOT EXISTS stored_receipts_vault ON stored_receipts(vault_id, created_at)",
+      "CREATE INDEX IF NOT EXISTS stellar_allowances_vault ON stellar_allowances(vault_id, updated_at)",
+      "CREATE INDEX IF NOT EXISTS stellar_allowance_events_vault ON stellar_allowance_events(vault_id, updated_at)",
 ];
 
 class ExistingDatabase {

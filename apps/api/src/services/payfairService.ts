@@ -65,6 +65,10 @@ export class PayFairService {
     this.storage = deps.storage;
   }
 
+  public getDatabase(): PayFairDatabase {
+    return this.db;
+  }
+
   public async getOrCreateDefaultDemoVault(): Promise<DashboardSnapshot> {
     const existing = await this.db.db
       .prepare("SELECT * FROM vaults ORDER BY created_at DESC LIMIT 1")

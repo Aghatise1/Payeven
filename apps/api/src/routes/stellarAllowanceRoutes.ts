@@ -32,8 +32,10 @@ export function createStellarAllowanceRouter(allowance = new StellarAllowanceSer
     };
   // Mounted after the existing vault session, ownership and PIN middleware.
   router.get("/config", handle(async (_req, res) => res.json(allowance.configuration())));
+  router.get("/records", handle(async (req, res) =>
+    res.json(await allowance.listRecords(String(req.params.vaultId)))));
   router.get("/state/:contractId", handle(async (req, res) =>
-    res.json(await allowance.state(contract.parse(req.params.contractId)))));
+    res.json(await allowance.state(contract.parse(req.params.contractId), String(req.params.vaultId)))));
   router.post("/prepare", handle(async (req, res) =>
     res.json(await allowance.prepare(String(req.params.vaultId), requestSchema.parse(req.body)))));
   router.post("/submit", handle(async (req, res) => {
@@ -42,7 +44,7 @@ export function createStellarAllowanceRouter(allowance = new StellarAllowanceSer
   }));
   router.get("/confirmation/:hash", handle(async (req, res) => {
     const expires = z.coerce.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).parse(req.query.expiresAt);
-    return res.json(await allowance.confirmation(z.string().length(64).parse(req.params.hash), expires));
+    return res.json(await allowance.confirmation(z.string().length(64).parse(req.params.hash), expires, String(req.params.vaultId)));
   }));
   return router;
 }

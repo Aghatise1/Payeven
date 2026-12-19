@@ -15,7 +15,7 @@ const dateText = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 const dateInput = (date: Date) => new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 const explorer = (hash: string) => "https://stellar.expert/explorer/testnet/tx/" + hash;
 type Pending = Pick<StellarPreparedAllowance, "contractId" | "action" | "hash" | "expiresAt">;
-type Receipt = Pending & { status: StellarAllowanceConfirmation["status"]; ledger?: number };
+type Receipt = Pending & { status: StellarAllowanceConfirmation["status"]; ledger?: number; receiptUrl?: string | null };
 type Stored = { contracts: string[]; pending?: Pending; history: Receipt[] };
 type Review = { request: StellarAllowanceRequest; prepared: StellarPreparedAllowance };
 const empty: Stored = { contracts: [], history: [] };
@@ -66,6 +66,27 @@ export default function StellarAllowancePanel({ vaultId, draft, onBusy }: {
     void payfairApi.stellarAllowanceConfig(vaultId).then(result => {
       if (alive.current) setConfig(result.configured);
     }).catch(() => { if (alive.current) { setConfig(false); setError("Could not check Stellar allowance availability."); } });
+    void payfairApi.stellarAllowanceRecords(vaultId).then(records => {
+      if (!alive.current) return;
+      const prev = storedRef.current;
+      const mergedContracts = [...new Set([...records.contracts, ...prev.contracts])].slice(0, 50);
+      const dbHistory: Receipt[] = records.events
+        .filter(e => e.status !== "pending")
+        .map(e => ({
+          hash: e.txHash,
+          contractId: e.contractId,
+          action: e.action,
+          expiresAt: e.expiresAt,
+          status: e.status,
+          ledger: e.ledger ?? undefined,
+          receiptUrl: e.receiptUrl,
+        }));
+      const seen = new Set(dbHistory.map(h => h.hash));
+      const mergedHistory = [...dbHistory, ...prev.history.filter(h => !seen.has(h.hash))].slice(0, 50);
+      const next: Stored = { ...prev, contracts: mergedContracts, history: mergedHistory };
+      save(next);
+      if (!prev.contracts[0] && mergedContracts[0]) setContractId(mergedContracts[0]);
+    }).catch(() => {});
     return () => { alive.current = false; };
   }, [key, vaultId]);
 
@@ -126,7 +147,7 @@ export default function StellarAllowancePanel({ vaultId, draft, onBusy }: {
     }
     const previous = storedRef.current;
     const contracts = result.status === "confirmed" ? [...new Set([pending.contractId, ...previous.contracts])].slice(0, 50) : previous.contracts;
-    save({ contracts, history: [{ ...pending, status: result.status, ledger: result.ledger }, ...previous.history.filter(item => item.hash !== pending.hash)].slice(0, 50) });
+    save({ contracts, history: [{ ...pending, status: result.status, ledger: result.ledger, receiptUrl: result.receiptUrl ?? null }, ...previous.history.filter(item => item.hash !== pending.hash)].slice(0, 50) });
     if (result.status === "confirmed") {
       setNotice("Confirmed on Stellar Testnet.");
       setContractId(pending.contractId);
@@ -255,8 +276,9 @@ export default function StellarAllowancePanel({ vaultId, draft, onBusy }: {
     <section className="space-y-2">
       <h3 className="font-semibold">Transaction history</h3>
       {stored.history.length === 0 ? <p className="text-sm text-[var(--pe-muted)]">No confirmed or failed allowance transactions recorded on this device.</p> : stored.history.map(item => <div key={item.hash} className="rounded-xl border border-[var(--pe-border)] p-3 text-sm">
-        <span className="font-semibold capitalize">{item.action} · {item.status}</span>
+        <span className="font-semibold capitalize">{item.action} · {item.status}{item.ledger ? ` · Ledger #${item.ledger}` : ""}</span>
         <a className="block break-all text-xs underline" href={explorer(item.hash)} target="_blank" rel="noreferrer">{item.hash}</a>
+        {item.receiptUrl && <span className="mt-1 block text-xs text-[var(--pe-muted)]">Receipt saved to PayEven history</span>}
       </div>)}
     </section>
     {busy && <p role="status">{busy}</p>}

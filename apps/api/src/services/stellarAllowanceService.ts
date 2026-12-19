@@ -4,9 +4,12 @@ import {
   Transaction, TransactionBuilder, hash, nativeToScVal, rpc, scValToNative, xdr,
 } from "@stellar/stellar-sdk";
 import type {
-  StellarAllowanceConfirmation, StellarAllowanceRequest, StellarAllowanceState,
-  StellarAllowanceTerms, StellarPreparedAllowance,
+  StellarAllowanceConfirmation, StellarAllowanceEventRecord, StellarAllowanceRecordsResponse,
+  StellarAllowanceRequest, StellarAllowanceState, StellarAllowanceTerms, StellarPreparedAllowance,
 } from "@payfair/shared";
+import { stellarExplorerTxUrl } from "@payfair/shared";
+import type { PayFairDatabase } from "../db/database.js";
+import type { StorageProvider } from "../providers/storage.js";
 
 const TESTNET = Networks.TESTNET;
 export const NATIVE_ASSET = Asset.native().contractId(TESTNET);
@@ -132,6 +135,22 @@ type AllowanceRpc = Pick<rpc.Server, "getNetwork" | "getContractData" | "getAcco
 interface Intent {
   vaultId: string;
   prepared: StellarPreparedAllowance;
+  amountXlm?: string;
+}
+
+interface SubmittedRecord {
+  vaultId: string;
+  contractId: string;
+  action: StellarAllowanceRequest["action"];
+  signer: string;
+  feeXlm: string;
+  amountXlm?: string;
+  expiresAt: number;
+}
+
+export interface StellarAllowancePersistenceDeps {
+  db?: PayFairDatabase;
+  storage?: StorageProvider;
 }
 
 export function verifySignedAllowance(prepared: StellarPreparedAllowance, signedXdr: string): Transaction {
@@ -174,9 +193,13 @@ export function decodeAllowance(
 
 export class StellarAllowanceService {
   private readonly intents = new Map<string, Intent>();
-  constructor(private readonly serverFactory: () => AllowanceRpc = () => new rpc.Server(
-    process.env.STELLAR_ALLOWANCE_RPC_URL || "https://soroban-testnet.stellar.org", { timeout: 15_000 },
-  )) {}
+  private readonly submitted = new Map<string, SubmittedRecord>();
+  constructor(
+    private readonly serverFactory: () => AllowanceRpc = () => new rpc.Server(
+      process.env.STELLAR_ALLOWANCE_RPC_URL || "https://soroban-testnet.stellar.org", { timeout: 15_000 },
+    ),
+    private readonly persistence?: StellarAllowancePersistenceDeps,
+  ) {}
 
   get wasmHash(): string | null {
     const value = process.env.STELLAR_ALLOWANCE_WASM_HASH?.trim().toLowerCase();
@@ -210,9 +233,97 @@ export class StellarAllowanceService {
     return decodeAllowance(id, instance, wasmHash, BigInt(scValToNative(simulation.result.retval)));
   }
 
-  async state(contractId: string): Promise<StellarAllowanceState> {
+  async state(contractId: string, vaultId?: string): Promise<StellarAllowanceState> {
     const code = this.configuredHash();
-    return this.read(await this.network(), contractId, code);
+    const current = await this.read(await this.network(), contractId, code);
+    if (vaultId && this.persistence?.db) {
+      await this.upsertAllowanceSnapshot(vaultId, current).catch(() => {});
+    }
+    return current;
+  }
+
+  private async upsertAllowanceSnapshot(vaultId: string, st: StellarAllowanceState): Promise<void> {
+    if (!this.persistence?.db) return;
+    const nowIso = new Date().toISOString();
+    await this.persistence.db.db
+      .prepare(
+        `INSERT INTO stellar_allowances (
+          contract_id, vault_id, owner, agent, recipient, payment_amount, total_budget,
+          spent, balance, next_due, next_sequence, expires_at, revoked, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(contract_id) DO UPDATE SET
+          spent = excluded.spent,
+          balance = excluded.balance,
+          next_due = excluded.next_due,
+          next_sequence = excluded.next_sequence,
+          expires_at = excluded.expires_at,
+          revoked = excluded.revoked,
+          updated_at = excluded.updated_at`
+      )
+      .run(
+        st.contractId,
+        vaultId,
+        st.owner,
+        st.agent,
+        st.recipient,
+        st.paymentAmount,
+        st.totalBudget,
+        st.spent,
+        st.balance,
+        st.nextDue,
+        st.nextSequence,
+        st.expiresAt,
+        st.revoked ? 1 : 0,
+        nowIso
+      );
+  }
+
+  async listRecords(vaultId: string): Promise<StellarAllowanceRecordsResponse> {
+    if (!this.persistence?.db) return { contracts: [], events: [] };
+    const contractRows = (await this.persistence.db.db
+      .prepare("SELECT contract_id FROM stellar_allowances WHERE vault_id = ? ORDER BY updated_at DESC LIMIT 50")
+      .all(vaultId)) as unknown as Array<{ contract_id: string }>;
+    const eventRows = (await this.persistence.db.db
+      .prepare(
+        `SELECT tx_hash, contract_id, action, signer, amount_xlm, status, ledger, expires_at, receipt_url, created_at, updated_at
+         FROM stellar_allowance_events WHERE vault_id = ? ORDER BY updated_at DESC LIMIT 50`
+      )
+      .all(vaultId)) as unknown as Array<{
+      tx_hash: string;
+      contract_id: string;
+      action: StellarAllowanceRequest["action"];
+      signer: string;
+      amount_xlm: string | null;
+      status: StellarAllowanceConfirmation["status"];
+      ledger: number | null;
+      expires_at: number;
+      receipt_url: string | null;
+      created_at: string;
+      updated_at: string;
+    }>;
+
+    const contracts = [
+      ...new Set([
+        ...contractRows.map((r) => r.contract_id),
+        ...eventRows.filter((e) => e.status === "confirmed").map((e) => e.contract_id),
+      ]),
+    ].slice(0, 50);
+
+    const events: StellarAllowanceEventRecord[] = eventRows.map((e) => ({
+      txHash: e.tx_hash,
+      contractId: e.contract_id,
+      action: e.action,
+      signer: e.signer,
+      amountXlm: e.amount_xlm,
+      status: e.status,
+      ledger: e.ledger,
+      expiresAt: e.expires_at,
+      receiptUrl: e.receipt_url,
+      createdAt: e.created_at,
+      updatedAt: e.updated_at,
+    }));
+
+    return { contracts, events };
   }
 
   async prepare(vaultId: string, request: StellarAllowanceRequest): Promise<StellarPreparedAllowance> {
@@ -233,7 +344,15 @@ export class StellarAllowanceService {
       id: crypto.randomUUID(), hash: prepared.hash().toString("hex"), contractId, action: request.action, signer,
       unsignedXdr: prepared.toXDR(), feeXlm: formatXlmUnits(BigInt(prepared.fee)), expiresAt,
     };
-    this.intents.set(result.id, { vaultId, prepared: result });
+    const amountXlm =
+      request.action === "fund" || request.action === "withdraw"
+        ? request.amount
+        : request.action === "pay" && state
+          ? state.paymentAmount
+          : request.action === "create"
+            ? request.terms.totalBudget
+            : undefined;
+    this.intents.set(result.id, { vaultId, prepared: result, amountXlm });
     return result;
   }
 
@@ -244,21 +363,138 @@ export class StellarAllowanceService {
     if (prepared.expiresAt <= Math.floor(Date.now() / 1000)) throw new Error("Review expired. Prepare a new transaction.");
     const signed = verifySignedAllowance(prepared, signedXdr);
     this.intents.delete(id); // Never submit the same review twice.
+    this.submitted.set(prepared.hash, {
+      vaultId,
+      contractId: prepared.contractId,
+      action: prepared.action,
+      signer: prepared.signer,
+      feeXlm: prepared.feeXlm,
+      amountXlm: intent.amountXlm,
+      expiresAt: prepared.expiresAt,
+    });
+    if (this.submitted.size > MAX_INTENTS) {
+      const oldest = this.submitted.keys().next().value;
+      if (oldest) this.submitted.delete(oldest);
+    }
+    const recordStatus = async (status: StellarAllowanceConfirmation["status"]) => {
+      if (!this.persistence?.db) return;
+      const nowIso = new Date().toISOString();
+      await this.persistence.db.db
+        .prepare(
+          `INSERT INTO stellar_allowance_events (
+            tx_hash, vault_id, contract_id, action, signer, amount_xlm, status, ledger, expires_at, receipt_url, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?)
+          ON CONFLICT(tx_hash) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`
+        )
+        .run(
+          prepared.hash,
+          vaultId,
+          prepared.contractId,
+          prepared.action,
+          prepared.signer,
+          intent.amountXlm ?? null,
+          status,
+          prepared.expiresAt,
+          nowIso,
+          nowIso
+        )
+        .catch(() => {});
+    };
     try {
       const server = await this.network();
       const result = await server.sendTransaction(signed);
-      if (result.hash !== prepared.hash) return { status: "unknown", hash: prepared.hash };
-      if (result.status === "ERROR") return { status: "failed", hash: prepared.hash };
+      if (result.hash !== prepared.hash) {
+        await recordStatus("unknown");
+        return { status: "unknown", hash: prepared.hash };
+      }
+      if (result.status === "ERROR") {
+        await recordStatus("failed");
+        return { status: "failed", hash: prepared.hash };
+      }
+      await recordStatus("pending");
       return { status: "pending", hash: prepared.hash };
     } catch {
+      await recordStatus("unknown");
       return { status: "unknown", hash: prepared.hash };
     }
   }
 
-  async confirmation(txHash: string, expiresAt: number): Promise<StellarAllowanceConfirmation> {
+  async confirmation(txHash: string, expiresAt: number, vaultId?: string): Promise<StellarAllowanceConfirmation> {
     if (!/^[0-9a-f]{64}$/.test(txHash)) throw new Error("Invalid transaction hash.");
     const result = await (await this.network()).getTransaction(txHash);
-    if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) return { status: "confirmed", hash: txHash, ledger: result.ledger };
+    if (result.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+      const meta = this.submitted.get(txHash);
+      const ownerVaultId = vaultId && (!meta || meta.vaultId === vaultId) ? vaultId : meta?.vaultId;
+      let receiptUrl: string | null = null;
+      let ledgerRecorded = false;
+
+      if (ownerVaultId && this.persistence?.storage) {
+        const stored = await this.persistence.storage
+          .putJsonReceipt(`stellar_allowance_${txHash.slice(0, 16)}.json`, {
+            vaultId: ownerVaultId,
+            type: "STELLAR_ALLOWANCE",
+            action: meta?.action ?? "allowance",
+            contractId: meta?.contractId ?? null,
+            signer: meta?.signer ?? null,
+            amountXlm: meta?.amountXlm ?? null,
+            feeXlm: meta?.feeXlm ?? null,
+            stellarTxHash: txHash,
+            stellarExplorerUrl: stellarExplorerTxUrl(txHash),
+            ledger: result.ledger,
+            network: "Stellar Testnet",
+            confirmedAt: new Date().toISOString(),
+          })
+          .catch(() => null);
+        receiptUrl = stored?.url ?? null;
+      }
+
+      if (ownerVaultId && this.persistence?.db) {
+        await this.persistence.db.db
+          .prepare(
+            `UPDATE stellar_allowance_events
+             SET status = 'confirmed', ledger = ?, receipt_url = COALESCE(?, receipt_url), updated_at = ?
+             WHERE tx_hash = ? AND vault_id = ?`
+          )
+          .run(result.ledger, receiptUrl, new Date().toISOString(), txHash, ownerVaultId)
+          .catch(() => {});
+        const existing = await this.persistence.db.db
+          .prepare("SELECT id FROM ledger_transactions WHERE vault_id = ? AND stellar_tx_hash = ? LIMIT 1")
+          .get(ownerVaultId, txHash);
+        if (!existing) {
+          const actionLabel = meta?.action
+            ? `Stellar Allowance (${meta.action})`
+            : "Stellar Allowance transaction";
+          const xlmNum = meta?.amountXlm ? Number(meta.amountXlm) : 0;
+          await this.persistence.db.db
+            .prepare(
+              `INSERT INTO ledger_transactions (
+                id, vault_id, kind, title, amount_ngn, amount_xlm, tag, status,
+                stellar_tx_hash, stellar_explorer_url, metadata_json, created_at
+              ) VALUES (?, ?, 'TASK_BATCH_PAYOUT', ?, 0, ?, 'Stellar Allowance', 'SETTLED', ?, ?, ?, ?)`
+            )
+            .run(
+              this.persistence.db.generateId("tx"),
+              ownerVaultId,
+              actionLabel,
+              Number.isFinite(xlmNum) ? xlmNum : 0,
+              txHash,
+              stellarExplorerTxUrl(txHash),
+              JSON.stringify({
+                contractId: meta?.contractId ?? null,
+                action: meta?.action ?? null,
+                signer: meta?.signer ?? null,
+                ledger: result.ledger,
+                receiptUrl,
+                network: "Stellar Testnet",
+              }),
+              new Date().toISOString()
+            );
+        }
+        ledgerRecorded = true;
+      }
+
+      return { status: "confirmed", hash: txHash, ledger: result.ledger, receiptUrl, ledgerRecorded };
+    }
     if (result.status === rpc.Api.GetTransactionStatus.FAILED) return { status: "failed", hash: txHash, ledger: result.ledger };
     if (result.oldestLedgerCloseTime <= expiresAt && result.latestLedgerCloseTime > expiresAt) return { status: "expired", hash: txHash };
     if (result.oldestLedgerCloseTime > expiresAt) return { status: "unknown", hash: txHash };

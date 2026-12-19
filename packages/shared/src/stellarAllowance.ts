@@ -44,4 +44,25 @@ export interface StellarAllowanceConfirmation {
   status: "pending" | "confirmed" | "failed" | "expired" | "unknown";
   hash: string;
   ledger?: number;
+  receiptUrl?: string | null;
+  ledgerRecorded?: boolean;
+}
+
+export interface StellarAllowanceEventRecord {
+  txHash: string;
+  contractId: string;
+  action: StellarAllowanceRequest["action"];
+  signer: string;
+  amountXlm: string | null;
+  status: StellarAllowanceConfirmation["status"];
+  ledger: number | null;
+  expiresAt: number;
+  receiptUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StellarAllowanceRecordsResponse {
+  contracts: string[];
+  events: StellarAllowanceEventRecord[];
 }
