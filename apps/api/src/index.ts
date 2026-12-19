@@ -15,6 +15,10 @@ import { PayFairService } from "./services/payfairService.js";
 import { PriceTriggerService } from "./services/priceTriggerService.js";
 import { AutomationService } from "./services/automationService.js";
 import { WeeklyReportService } from "./services/weeklyReportService.js";
+import {
+  migratePlaintextWalletSecrets,
+  verifyWalletEncryptionKeyConfiguration,
+} from "./services/secretVault.js";
 
 const PORT = Number(process.env.PORT || 4000);
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -122,10 +126,13 @@ export async function createApp(dbPath = DB_PATH) {
     throw new Error("PAYEVEN_DATABASE_URL is required.");
   }
   const db = databaseUrl ? await PayFairDatabase.postgres(databaseUrl, process.env.PAYEVEN_DATABASE_MANAGE_SCHEMA !== "false") : new PayFairDatabase(dbPath);
+  // Fail fast BEFORE modifying any database rows if production encryption key is missing or cannot decrypt existing secrets.
+  await verifyWalletEncryptionKeyConfiguration(db);
+
   const cardIssuer = createCardIssuerProvider();
   const stellar = new StellarTestnetProvider();
   const ai = new AIAgentProvider();
-  const storage = createStorageProvider(DATA_DIR);
+  const storage = createStorageProvider(DATA_DIR, db);
 
   const service = new PayFairService({
     db,
@@ -136,6 +143,8 @@ export async function createApp(dbPath = DB_PATH) {
   });
 
   const auth = new LocalAuthService(db, service);
+  await migratePlaintextWalletSecrets(db);
+  await auth.migrateLegacySessions();
   const multiWallet = new MultiWalletService(db, service);
   const priceTriggers = new PriceTriggerService(db);
   const automation = new AutomationService(db, storage);
@@ -147,7 +156,7 @@ export async function createApp(dbPath = DB_PATH) {
     void automation.runDueBills().catch(() => {});
     void weeklyReports.runDueReports().catch(() => {});
   }, 15 * 60_000).unref();
-  app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth, multiWallet, priceTriggers, automation, weeklyReports));
+  app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth, multiWallet, priceTriggers, automation, weeklyReports, storage));
 
   app.use(
     (err: unknown, _req: Request, res: Response, _next: NextFunction) => {

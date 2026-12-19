@@ -36,6 +36,7 @@ import type { PayFairService } from "../services/payfairService.js";
 import type { PriceTriggerService } from "../services/priceTriggerService.js";
 import type { AutomationService } from "../services/automationService.js";
 import type { WeeklyReportService } from "../services/weeklyReportService.js";
+import type { StorageProvider } from "../providers/storage.js";
 
 function asyncHandler(
   fn: (req: Request, res: Response, next: NextFunction) => Promise<void>
@@ -58,7 +59,8 @@ export function createPayFairRouter(
   multiWallet?: MultiWalletService,
   priceTriggers?: PriceTriggerService,
   automation?: AutomationService,
-  weeklyReports?: WeeklyReportService
+  weeklyReports?: WeeklyReportService,
+  storage?: StorageProvider
 ): Router {
   const router = Router();
 
@@ -294,6 +296,16 @@ export function createPayFairRouter(
   router.post(
     "/vault/demo",
     asyncHandler(async (req, res) => {
+      if (auth) {
+        const token = extractBearerToken(req);
+        const user = await auth.getSessionUser(token);
+        if (!user) {
+          res.status(401).json({ error: "Sign in is required. Unauthenticated demo vault creation is disabled." });
+          return;
+        }
+        res.status(403).json({ error: "Demo vault creation is disabled when account authentication is enabled." });
+        return;
+      }
       const body = z
         .object({
           displayName: z.string().min(2).max(60).optional(),
@@ -1024,16 +1036,71 @@ export function createPayFairRouter(
     res.json({ ok: true, autopilotOutcomes, reportResults });
   }));
 
-  // --- Local Storage Receipt Serving (mirrors Cloudinary/R2 URLs) ---
-  router.get("/media/receipts/:filename", (req, res) => {
-    const safeName = path.basename(String(req.params.filename));
-    const filePath = path.join(receiptsDir, safeName);
-    if (!fs.existsSync(filePath)) {
+  // --- Authenticated Receipt Serving (verifies session, PIN, and vault ownership) ---
+  router.get("/media/receipts/:filename", asyncHandler(async (req, res) => {
+    const rawName = String(req.params.filename || "");
+    const safeName = path.basename(rawName);
+    if (!/^[a-zA-Z0-9._-]+\.json$/.test(safeName) || safeName !== rawName) {
+      res.status(400).json({ error: "Invalid receipt filename." });
+      return;
+    }
+
+    let requesterVaultId: string | null = null;
+    if (auth) {
+      const token = extractBearerToken(req);
+      const user = await auth.getSessionUser(token);
+      if (!user) {
+        res.status(401).json({ error: "Sign in to view this receipt." });
+        return;
+      }
+      if (await auth.pinAccess(token, user, true) !== "ready") {
+        res.status(423).json({ error: "Unlock your vault with your app PIN." });
+        return;
+      }
+      requesterVaultId = user.vaultId;
+    }
+
+    let rawJson: string | null = null;
+    let storedVaultId: string | null = null;
+    if (storage?.getJsonReceipt) {
+      const record = await storage.getJsonReceipt(safeName);
+      if (record) {
+        rawJson = record.rawJson;
+        storedVaultId = record.vaultId;
+      }
+    }
+    if (rawJson === null) {
+      const filePath = path.join(receiptsDir, safeName);
+      if (fs.existsSync(filePath)) {
+        rawJson = fs.readFileSync(filePath, "utf8");
+      }
+    }
+    if (rawJson === null) {
       res.status(404).json({ error: "Receipt not found" });
       return;
     }
-    res.type("application/json").send(fs.readFileSync(filePath, "utf8"));
-  });
+
+    if (requesterVaultId) {
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        const obj = JSON.parse(rawJson);
+        if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+          parsed = obj as Record<string, unknown>;
+        }
+      } catch {
+        parsed = null;
+      }
+      const owned = storedVaultId
+        ? storedVaultId === requesterVaultId
+        : await service.verifyReceiptOwnership(requesterVaultId, safeName, parsed);
+      if (!owned) {
+        res.status(403).json({ error: "Access denied: you can only view receipts for your own vault." });
+        return;
+      }
+    }
+
+    res.set("Cache-Control", "private, no-store").type("application/json").send(rawJson);
+  }));
 
   return router;
 }

@@ -277,6 +277,14 @@ const tablesSql = `
         UNIQUE(vault_id, week_key),
         FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS stored_receipts (
+        filename TEXT PRIMARY KEY,
+        vault_id TEXT,
+        payload_json TEXT NOT NULL,
+        content_type TEXT NOT NULL DEFAULT 'application/json',
+        created_at TEXT NOT NULL
+      );
     `;
 const migrations = [
       "ALTER TABLE users ADD COLUMN username TEXT",
@@ -302,6 +310,7 @@ const migrations = [
       "CREATE INDEX IF NOT EXISTS autopilot_exec_vault_cycle ON autopilot_executions(vault_id, cycle_key)",
       "CREATE INDEX IF NOT EXISTS emergency_pauses_vault_task ON emergency_pauses(vault_id, task_id, resumed_at)",
       "CREATE INDEX IF NOT EXISTS weekly_report_deliveries_retry ON weekly_report_deliveries(status, next_retry_at)",
+      "CREATE INDEX IF NOT EXISTS stored_receipts_vault ON stored_receipts(vault_id, created_at)",
 ];
 
 class ExistingDatabase {

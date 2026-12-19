@@ -29,6 +29,11 @@ import { StellarTestnetProvider } from "../providers/stellar.js";
 import type { StorageProvider } from "../providers/storage.js";
 import { AutomationService } from "./automationService.js";
 import { WeeklyReportService } from "./weeklyReportService.js";
+import {
+  decryptWalletSecret,
+  encryptWalletSecret,
+  vaultSecretAad,
+} from "./secretVault.js";
 
 function paymentSummary(recipients:TaskRecipient[]) {
   return recipients.map(r => {
@@ -82,7 +87,10 @@ export class PayFairService {
 
     const walletMode = externalFreighterPublicKey ? "FREIGHTER" : "DEMO_FRIENDBOT";
     const mainPub = externalFreighterPublicKey || provisioned.mainPublicKey;
-    const mainSec = externalFreighterPublicKey ? null : provisioned.mainSecretKey;
+    const mainSec = externalFreighterPublicKey
+      ? null
+      : encryptWalletSecret(provisioned.mainSecretKey, vaultSecretAad(vaultId, "stellar"));
+    const yieldSec = encryptWalletSecret(provisioned.yieldSecretKey, vaultSecretAad(vaultId, "yield"));
 
     await this.db.db
       .prepare(
@@ -100,7 +108,7 @@ export class PayFairService {
         mainPub,
         mainSec,
         provisioned.yieldPublicKey,
-        provisioned.yieldSecretKey,
+        yieldSec,
         420_000,
         68_500,
         14.5,
@@ -520,22 +528,47 @@ export class PayFairService {
     if (!vault.stellar_public_key) {
       const main = Keypair.random();
       const yieldWallet = Keypair.random();
+      const encryptedMain = encryptWalletSecret(main.secret(), vaultSecretAad(vaultId, "stellar"));
+      const encryptedYield = encryptWalletSecret(yieldWallet.secret(), vaultSecretAad(vaultId, "yield"));
       await this.db.db.prepare(`UPDATE vaults SET wallet_mode = 'DEMO_FRIENDBOT',
         stellar_public_key = ?, stellar_secret_key = ?, yield_vault_public_key = ?,
         yield_vault_secret_key = ? WHERE id = ? AND stellar_public_key = ''`)
-        .run(main.publicKey(), main.secret(), yieldWallet.publicKey(), yieldWallet.secret(), vaultId);
+        .run(main.publicKey(), encryptedMain, yieldWallet.publicKey(), encryptedYield, vaultId);
     }
     return await this.getDashboardSnapshot(vaultId);
   }
 
   public async getTestnetWalletRecovery(vaultId: string) {
     const vault = await this.getVaultRowOrThrow(vaultId);
-    if (vault.wallet_mode !== "DEMO_FRIENDBOT" || !vault.stellar_secret_key ||
-        !StrKey.isValidEd25519SecretSeed(vault.stellar_secret_key) ||
-        Keypair.fromSecret(vault.stellar_secret_key).publicKey() !== vault.stellar_public_key) {
+    const decryptedSecret = decryptWalletSecret(
+      vault.stellar_secret_key,
+      vaultSecretAad(vaultId, "stellar")
+    );
+    if (vault.wallet_mode !== "DEMO_FRIENDBOT" || !decryptedSecret ||
+        !StrKey.isValidEd25519SecretSeed(decryptedSecret) ||
+        Keypair.fromSecret(decryptedSecret).publicKey() !== vault.stellar_public_key) {
       throw new Error("Recovery keys for linked wallets are managed by their wallet provider.");
     }
-    return { publicKey: vault.stellar_public_key, secretKey: vault.stellar_secret_key, network: "TESTNET" as const };
+    return { publicKey: vault.stellar_public_key, secretKey: decryptedSecret, network: "TESTNET" as const };
+  }
+
+  public async verifyReceiptOwnership(
+    vaultId: string,
+    safeFilename: string,
+    receiptPayload: Record<string, unknown> | null
+  ): Promise<boolean> {
+    if (receiptPayload && typeof receiptPayload.vaultId === "string") {
+      return receiptPayload.vaultId === vaultId;
+    }
+    const receiptPath = `/api/media/receipts/${safeFilename}`;
+    const execMatch = await this.db.db
+      .prepare("SELECT 1 FROM autopilot_executions WHERE vault_id = ? AND receipt_url = ? LIMIT 1")
+      .get(vaultId, receiptPath);
+    if (execMatch) return true;
+    const ledgerMatch = await this.db.db
+      .prepare("SELECT 1 FROM ledger_transactions WHERE vault_id = ? AND metadata_json LIKE ? LIMIT 1")
+      .get(vaultId, `%${receiptPath}%`);
+    return Boolean(ledgerMatch);
   }
 
   public async getTestnetWalletBalance(vaultId: string): Promise<string | null> {
@@ -962,7 +995,7 @@ export class PayFairService {
     if (sweepToYield && card.allocatedBalanceNgn > 0) {
       const sweepAmount = card.allocatedBalanceNgn;
       const settlement = await this.stellar.submitYieldSweep({
-        mainSecretKey: vaultRow.stellar_secret_key,
+        mainSecretKey: decryptWalletSecret(vaultRow.stellar_secret_key, vaultSecretAad(vaultId, "stellar")),
         yieldPublicKey: vaultRow.yield_vault_public_key,
         amountNgn: sweepAmount,
         cardLast4: card.last4,
@@ -986,6 +1019,7 @@ export class PayFairService {
       const receipt = await this.storage.putJsonReceipt(
         `${receiptId.toLowerCase()}.json`,
         {
+          vaultId,
           receiptId,
           type: "SUBSCRIPTION_CANCEL_AND_YIELD_SWEEP",
           cardLabel: card.label,
@@ -1514,7 +1548,7 @@ export class PayFairService {
 
     const addresses = payoutDestinations(task.recipients);
     const settlement = await this.stellar.submitAtomicBatchPayout({
-      mainSecretKey: vaultRow.stellar_secret_key,
+      mainSecretKey: decryptWalletSecret(vaultRow.stellar_secret_key, vaultSecretAad(vaultId, "stellar")),
       tag: task.tag,
       recipients: task.recipients,
     });
@@ -1549,6 +1583,7 @@ export class PayFairService {
     const receipt = await this.storage.putJsonReceipt(
       `batch_${task.id}_${Date.now()}.json`,
       {
+        vaultId,
         taskId: task.id,
         title: task.title,
         tag: task.tag,
@@ -1623,7 +1658,7 @@ export class PayFairService {
 
     const { agreementHash, settlement } =
       await this.stellar.anchorTurboAgreement({
-        mainSecretKey: vaultRow.stellar_secret_key,
+        mainSecretKey: decryptWalletSecret(vaultRow.stellar_secret_key, vaultSecretAad(vaultId, "stellar")),
         agreementPayload: canonicalPayload,
       });
 
@@ -1665,7 +1700,7 @@ export class PayFairService {
       : null;
 
     const settlement = await this.stellar.anchorKillSwitchRevocation(
-      vaultRow.stellar_secret_key
+      decryptWalletSecret(vaultRow.stellar_secret_key, vaultSecretAad(vaultId, "stellar"))
     );
 
     const updatedPolicy = existingPolicy

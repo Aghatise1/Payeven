@@ -860,6 +860,7 @@ export class AutomationService {
 
           const receipt = await this.storage
             .putJsonReceipt(`autopilot_${task.id}_${cycleKey}_${execId}.json`, {
+              vaultId,
               executionId: execId,
               taskId: task.id,
               title: task.title,

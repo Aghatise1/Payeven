@@ -15,7 +15,7 @@ import {
   type StellarSettlementResult,
 } from "../providers/stellar.js";
 import { LocalStorageProvider } from "../providers/storage.js";
-import { LocalAuthService } from "./authService.js";
+import { hashSessionToken, LocalAuthService } from "./authService.js";
 import { AuthEmailCodes } from "./authEmailCodes.js";
 import { buildBobReply, buildBobReplyAsync } from "./bobChat.js";
 import { bobWalletReply, readWalletApproval } from "./bobWallet.js";
@@ -392,7 +392,7 @@ describe("PayFairService core treasury engine", () => {
       assert.equal(recoveryKey.publicKey, created.stellarPublicKey);
       assert.match(recoveryKey.secretKey, /^S[A-Z2-7]{55}$/);
 
-      await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
+      await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(hashSessionToken(user.token));
       assert.equal((await request("/vault")).status, 423);
       const expired = await (await request(dashboard)).json();
       assert.equal(expired.pinAccess, "unlock");
@@ -400,7 +400,7 @@ describe("PayFairService core treasury engine", () => {
       assert.equal((await request("/auth/pin/unlock", { pin: "9204" })).status, 403);
       assert.equal((await request("/auth/pin/unlock", { pin: "5829" })).status, 200);
       assert.equal((await request("/auth/pin/settings", { timeoutMinutes: 0 })).status, 200);
-      await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(user.token);
+      await db.db.prepare("UPDATE sessions SET pin_active_at = 1 WHERE token = ?").run(hashSessionToken(user.token));
       assert.equal((await request("/vault")).status, 200);
       const fresh = await auth.login(account);
       assert.equal((await request("/vault", undefined, fresh.token)).status, 423);

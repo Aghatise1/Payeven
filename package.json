@@ -15,6 +15,9 @@
     "test": "npm run test -w @payfair/api",
     "typecheck": "npm run typecheck -w @payfair/shared && npm run typecheck -w @payfair/api && npm run typecheck -w @payfair/web"
   },
+  "overrides": {
+    "postcss": ">=8.5.35"
+  },
   "devDependencies": {
     "concurrently": "^9.1.2",
     "typescript": "^5.8.3"
