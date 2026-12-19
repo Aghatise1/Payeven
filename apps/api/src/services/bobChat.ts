@@ -1,3 +1,4 @@
+import { stellarAllowanceReply } from "./stellarAllowanceIntent.js";
 import { planningReply } from "./bobPlanning.js";
 import crypto from "node:crypto";
 import {
@@ -260,6 +261,8 @@ export function buildBobReply(
   userProfile?: BobUserProfile
 ): BobChatReply {
   prompt = normalizeBobQuestion(prompt);
+  const stellarReply = stellarAllowanceReply(prompt);
+  if (stellarReply) return stellarReply;
   const firstName = (userProfile?.name || snapshot.vault.displayName).trim().split(/\s+/)[0] || "there";
   const quickAnswer = answerBobGreeting(prompt, firstName) || answerFinanceQuestion(prompt);
   if (quickAnswer) return quickAnswer;
@@ -648,6 +651,8 @@ export async function buildBobReplyAsync(
 ): Promise<BobChatReply> {
   // Always run structured draft detection and exact clock queries locally first
   prompt = normalizeBobQuestion(prompt);
+  const stellarReply = stellarAllowanceReply(prompt);
+  if (stellarReply) return stellarReply;
   const firstName = (userProfile?.name || snapshot.vault.displayName).trim().split(/\s+/)[0] || "there";
   const quickAnswer = answerBobGreeting(prompt, firstName) || answerFinanceQuestion(prompt);
   if (quickAnswer) return quickAnswer;

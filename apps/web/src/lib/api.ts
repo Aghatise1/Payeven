@@ -1,3 +1,4 @@
+import type { StellarAllowanceRequest, StellarAllowanceState, StellarPreparedAllowance, StellarAllowanceConfirmation } from "@payfair/shared";
 import type {
   AuthSessionResponse,
   AuthUser,
@@ -220,6 +221,26 @@ export type NairaRate = { rate:number; date:string; source:string; cached:boolea
 // Share only concurrent reads for the same signed-in session. Never persist balances.
 const walletReads = new Map<string, Promise<MultiWalletPortfolio>>();
 export const payfairApi = {
+  stellarAllowanceConfig(vaultId: string) {
+    return apiFetch<{ configured: boolean; network: string; asset: string }>(`/api/vault/${vaultId}/stellar-allowances/config`);
+  },
+  stellarAllowanceState(vaultId: string, contract: string) {
+    return apiFetch<StellarAllowanceState>(`/api/vault/${vaultId}/stellar-allowances/state/${encodeURIComponent(contract)}`);
+  },
+  prepareStellarAllowance(vaultId: string, request: StellarAllowanceRequest) {
+    return apiFetch<StellarPreparedAllowance>(`/api/vault/${vaultId}/stellar-allowances/prepare`, {
+      method: "POST", body: JSON.stringify(request),
+    });
+  },
+  submitStellarAllowance(vaultId: string, id: string, signedXdr: string) {
+    return apiFetch<StellarAllowanceConfirmation>(`/api/vault/${vaultId}/stellar-allowances/submit`, {
+      method: "POST", body: JSON.stringify({ id, signedXdr }),
+    });
+  },
+  stellarAllowanceConfirmation(vaultId: string, hash: string, expiresAt: number) {
+    return apiFetch<StellarAllowanceConfirmation>(`/api/vault/${vaultId}/stellar-allowances/confirmation/${encodeURIComponent(hash)}?expiresAt=${expiresAt}`);
+  },
+
   nairaRate() { return apiFetch<NairaRate>("/api/market/usd-ngn", { signal: AbortSignal.timeout(8000) }); },
   get baseUrl() { return resolveApiBase(); },
 
