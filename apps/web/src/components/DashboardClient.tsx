@@ -6,6 +6,7 @@ import "./phase5.css";
 import { useStartupDelay } from "@/lib/useStartupDelay";
 
 import { SolPaymentProvider } from "./SolPayment";
+import { StellarAllowanceProvider } from "./StellarAllowance";
 
 import dynamic from "next/dynamic";
 
@@ -777,6 +778,7 @@ export function DashboardClient({ initial }: {
 
   return (
     <SolPaymentProvider key={vault.id} vaultId={vault.id}>
+    <StellarAllowanceProvider key={vault.id} vaultId={vault.id}>
     <div className="pe-glass-canvas flex min-h-screen flex-col text-[var(--pe-ink)] lg:flex-row">
       {/* Collapsible Apple Liquid Glass Left Sidebar */}
       <motion.aside
@@ -1753,6 +1755,7 @@ export function DashboardClient({ initial }: {
         }}
       />}
     </div>
+    </StellarAllowanceProvider>
     </SolPaymentProvider>
   );
 }

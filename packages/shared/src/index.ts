@@ -1,3 +1,5 @@
+export * from "./stellarAllowance.js";
+import type { StellarAllowanceDraft } from "./stellarAllowance.js";
 import { z } from "zod";
 
 export * from "./display.js";
@@ -277,6 +279,7 @@ export type BobWalletDraft =
 
 export type BobChatAction =
   | { label: string; kind: "scan" | "topup" | "cards" | "bills" | "yield" | "alerts" | "approve_first" }
+  | { label: string; kind: "stellar_allowance"; draft: StellarAllowanceDraft }
   | BobBillsAction
   | { label: string; kind: "buy_coin"; contract: string; token: string }
   | { label: string; kind: "review_wallet"; draft: BobWalletDraft; token: string; amountNgn: number };

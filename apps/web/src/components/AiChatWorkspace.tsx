@@ -3,6 +3,7 @@ import {BobTools} from "./BobTools";
 import {walletSummary} from "@/lib/connectedWallets";
 
 import { preparePayment, useSolPayment } from "./SolPayment";
+import { useStellarAllowance } from "./StellarAllowance";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -247,6 +248,7 @@ export function AiChatWorkspace({
   const [thinking, setThinking] = useState(false);
   const [orbPromptsOpen, setOrbPromptsOpen] = useState(true);
   const openPayment = useSolPayment();
+  const openStellarAllowance = useStellarAllowance();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const vaultId = snapshot.vault.id;
@@ -716,6 +718,7 @@ export function AiChatWorkspace({
   }
 
   async function executeAction(action: ChatAction) {
+    if (action.kind === "stellar_allowance") { openStellarAllowance(action.draft); return; }
     if (action.kind === "buy_coin") {
       selectNaira(); setBuySymbol(action.label.replace(/^Buy /i,"").toUpperCase()); setWalletSelection(action.token);
       setMessages(previous => [...previous, {

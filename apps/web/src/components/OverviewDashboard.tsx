@@ -1,4 +1,5 @@
 "use client";
+import { StellarAllowanceButton } from "./StellarAllowance";
 
 import { useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
@@ -245,6 +246,7 @@ export function OverviewDashboard({
             <ChatCircleDots size={15} weight="fill" />
             <span>Ask Bob</span>
           </button>
+          <StellarAllowanceButton />
         </div>
       </div>
 

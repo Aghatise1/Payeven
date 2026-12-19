@@ -1,3 +1,5 @@
+import { createStellarAllowanceRouter } from "./stellarAllowanceRoutes.js";
+import { stellarAllowanceReply } from "../services/stellarAllowanceIntent.js";
 import { quoteImpact } from "../services/bobBillCheck.js";
 import { followup, isFollowup } from "../services/bobPlanning.js";
 import { normalizeBobQuestion } from "../services/bobQuestions.js";
@@ -528,6 +530,8 @@ export function createPayFairRouter(
   );
 
   // The vault middleware above checks the session, ownership and PIN.
+  if (auth) router.use("/vault/:vaultId/stellar-allowances", createStellarAllowanceRouter());
+
   router.get("/vault/:vaultId/threads", asyncHandler(async (req, res) => {
     if (!auth) return void res.sendStatus(401);
     res.set("Cache-Control", "no-store").json(await service.chatHistory(String(req.params.vaultId)));
@@ -568,6 +572,8 @@ export function createPayFairRouter(
       selection: z.string().max(4096).optional(),
     }).parse(req.body);
     const question = normalizeBobQuestion(message);
+    const stellarReply = stellarAllowanceReply(question);
+    if (stellarReply) return void res.json(stellarReply);
     const tool = await service.bobMoneyTools(user.vaultId, question);
     if (tool) return void res.json(tool);
     const walletReply = await bobWalletReply(user.vaultId, message, selection);

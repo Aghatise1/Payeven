@@ -42,7 +42,7 @@ needed to run them.
 
 This is new Full Orbit development, separate from the prior PayEven application
 and its pre-existing treasury contract. The baseline Git commit is 279f5ce.
-The contract is not connected to existing Bob chat, the scheduler or wallet UI.
+Bob chat recognises Stellar recurring-payment requests, and the dashboard and wallet open an allowance review and management dialog. The dedicated cloud scheduler is not connected yet; a designated agent wallet can manually review and sign due payments.
 There is no deployed contract ID or on-chain transaction evidence for it yet.
 
 The future application integration must use the user's explicit approval,
@@ -62,3 +62,28 @@ from the same source (SHA-256
 195330305033beb6abb0441dbd4b2529761991c20ca618ea2a02995557dd8328).
 
 This is local build verification, not a deployed contract or network receipt.
+
+## PayEven application integration
+
+The API uses the existing per-vault session and PIN gate, builds testnet XDR
+for the owner-approved terms, and relays only the exact envelope signed by the
+expected wallet. It verifies the deployed instance's WASM hash before reading or
+invoking it. Confirmation is retrieved from Stellar RPC; a submitted transaction
+is never reported as confirmed solely because the wallet signed it.
+Allowance IDs and pending transaction references are stored per PayEven vault
+in the browser, and confirmed or failed transaction references survive refresh
+on that device.
+
+For local development use an isolated database. Ask Bob "Pay 2 XLM every 7
+days on Stellar" or open Stellar allowances from the dashboard or Wallet.
+Configure STELLAR_ALLOWANCE_WASM_HASH on the backend only after the exact
+contract WASM is uploaded on Stellar Testnet. STELLAR_ALLOWANCE_RPC_URL is
+optional and defaults to https://soroban-testnet.stellar.org; the API checks the
+network passphrase. No production or Testnet deployment is included here.
+With no configured hash, wallet signing and transaction actions are disabled
+and the draft form remains available.
+
+The current demonstration supports native XLM and a connected Stellar wallet.
+Creation and funding are separate reviewed transactions. The agent must sign a
+due-payment transaction, and unattended scheduling and server-side persistence
+of allowance IDs/history remain future integration tasks.
