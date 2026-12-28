@@ -1,4 +1,5 @@
 "use client";
+import { PinReset } from "./PinReset";
 
 import type { AuthUser, DashboardSnapshot } from "@payfair/shared";
 import { Check } from "@phosphor-icons/react";
@@ -114,6 +115,7 @@ export function PinGate({ mode, onDone, onSignOut }: {
         <button disabled={busy} className="pe-press min-h-11 w-full rounded-xl bg-[var(--pe-invert-bg)] px-4 py-3 text-sm font-semibold text-[var(--pe-invert-ink)] disabled:opacity-60">
           {approved ? "PIN accepted" : busy ? "Checking…" : mode === "setup" ? "Save PIN and continue" : "Unlock"}
         </button>
+        {mode==="unlock" && <PinReset label="Forgot PIN?" />}
         <button type="button" onClick={() => void onSignOut()} className="pe-press min-h-11 w-full rounded-xl text-sm font-medium text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)] hover:text-[var(--pe-ink)]">
           Sign out
         </button>

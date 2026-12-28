@@ -8,7 +8,7 @@ interface WelcomeTutorialModalProps {
   open: boolean;
   userName: string;
   onDismiss: () => void;
-  onJumpTo: (target: "cards" | "chat" | "wallet") => void;
+  onJumpTo: (target: "projects" | "chat" | "wallet") => void;
 }
 
 const STEPS: Array<{
@@ -18,18 +18,18 @@ const STEPS: Array<{
 }> = [
   {
     bob: "cookie",
-    title: "1. Connect a wallet",
-    line: "Create or link your 7-chain wallet in Wallet.",
+    title: "1. Set up your shoot",
+    line: "Open Projects, create a shoot and add your crew.",
   },
   {
     bob: "bean",
-    title: "2. Create a virtual card",
-    line: "Set a monthly cap and lock approved merchants.",
+    title: "2. Track your invoice",
+    line: "Give your client the Stellar Testnet address and invoice reference.",
   },
   {
     bob: "pebble",
-    title: "3. Ask Bob anytime",
-    line: "Draft bills, payouts, or card budgets in AI Chat.",
+    title: "3. Review your crew split",
+    line: "Ask Bob to draft payouts. Check the amounts and sign in Freighter.",
   },
 ];
 
@@ -112,11 +112,11 @@ export function WelcomeTutorialModal({
               type="button"
               onClick={() => {
                 onDismiss();
-                onJumpTo("cards");
+                onJumpTo("projects");
               }}
               className="pe-press cursor-pointer rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2 py-2 text-[11px] font-medium hover:border-[var(--pe-accent)]"
             >
-              New Card
+              Projects
             </button>
             <button
               type="button"

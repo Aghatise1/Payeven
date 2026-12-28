@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "PayEven",
     short_name: "PayEven",
-    description: "Autonomous prepaid virtual cards, recurring bills, and multi-chain Testnet wallets.",
+    description: "Track a client invoice, split the shoot budget with Bob and review each crew payment before signing in Freighter.",
     start_url: "/dashboard",
     display: "standalone",
     background_color: "#09090b",

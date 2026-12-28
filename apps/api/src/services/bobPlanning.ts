@@ -5,14 +5,15 @@ import { normalizeBobQuestion } from "./bobQuestions.js";
 
 const money = new Intl.NumberFormat("en-NG", { style:"currency", currency:"NGN", maximumFractionDigits:2 });
 const ngn = (n: number) => money.format(n).replace(/\.00$/, "");
-const amount = /^(?:make (?:it|that) |change (?:it|the amount) to |instead )?((?:₦|ngn\s*)[\d,]+(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:naira|ngn))(?: instead)?[.!]?$/i;
+const amount = /^(?:make (?:it|that) |change (?:it|that draft|the draft|the amount) to |instead )?((?:₦|ngn\s*)[\d,]+(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:naira|ngn))(?: instead)?[.!]?$/i;
+const amountAndCadence = /^(?:make (?:it|that) |change (?:it|that draft|the draft) to )((?:₦|ngn\s*)[\d,]+(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:naira|ngn))\s+(?:on\s+)?(?:the\s+)?(1st|first|28th|twenty-eighth|weekly|every week)(?:\s+of\s+(?:each|every|the)\s+month)?[.!]?$/i;
 const cadence = /^(?:make it |change it to |on |every month on )?(?:the )?(1st|first|28th|twenty-eighth|weekly|every week)(?: of (?:each|every|the) month| instead)?[.!]?$/i;
 const rename = /^(?:for|change (?:the name|it) to) ([\p{L}][\p{L}\d &'’-]{1,58})$/iu;
 const budgetFollowup = /^(?:and |what about )?(?:what if i (?:add|deposit|top up(?: by)?) |if i add )((?:₦|ngn\s*)[\d,]+(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:naira|ngn))\??$/i;
 const budget = /\b(?:can i (?:cover|afford|pay)|enough|shortfall|how much (?:will i have left|am i short)|prioriti[sz]e|what should i pay first|will (?:my )?(?:money|balance) (?:cover|last)|budget forecast|money go reach|money fit cover|how much go remain)\b/i;
 
 export function isFollowup(q: string) {
-  return q.length <= 140 && [amount,cadence,rename,budgetFollowup].some(re => re.test(q));
+  return q.length <= 140 && [amount, amountAndCadence, cadence, rename, budgetFollowup].some(re => re.test(q));
 }
 
 // Only reconstruct editable fields. Never dispatch stored text as a new command.
@@ -32,17 +33,20 @@ export function followup(q: string, previous: string[], snapshot: DashboardSnaps
     if (action?.kind !== "review_bill") break;
     const bill = {...action.bill};
     for (const change of changes.reverse()) {
-      const sum = change.match(amount)?.[1];
-      const day = change.match(cadence)?.[1].toLowerCase();
+      const both = change.match(amountAndCadence);
+      const sum = both?.[1] ?? change.match(amount)?.[1];
+      const day = (both?.[2] ?? change.match(cadence)?.[1])?.toLowerCase();
       const name = change.match(rename)?.[1];
       if (sum) {
         const value = parseNgn(sum);
         if (!value) return {text:"Enter a positive amount, for example ₦5,000.", actions:[]};
         bill.amountNgn = String(value);
-      } else if (day) {
+      }
+      if (day) {
         bill.schedule = day.includes("week") ? "WEEKLY" : /^(first|1st)$/.test(day) ? "MONTHLY_1ST" : "MONTHLY_28TH";
-      } else if (name) bill.title = name;
-      else return null;
+      }
+      if (name && !both) bill.title = name;
+      if (!sum && !day && !name) return null;
     }
     const when = bill.schedule === "WEEKLY" ? "weekly" : bill.schedule === "MONTHLY_1ST" ? "monthly on the 1st" : bill.schedule === "MONTHLY_28TH" ? "monthly on the 28th" : "choose a due date";
     return {text:[bill.title || "Bill", bill.amountNgn ? ngn(Number(bill.amountNgn)) : "amount needed", when].join(" · ") + ". Review and save in Bills. No payment sent.",
@@ -101,6 +105,49 @@ export function planningReply(q:string,s:DashboardSnapshot):BobChatReply|null {
       ? "Bought "+d.units.toPrecision(7)+" "+d.symbol+" with "+(d.funding ? d.funding.units+" "+d.funding.symbol : ngn(debit))
       : "Sent "+ngn(debit)));
     return {text:lines.length ? "Recent simulations:\n"+lines.join("\n") : "I found no matching entry in your recent simulations. Check Wallet before retrying.",actions:[]};
+  }
+  // Homepage affordability example: "I have ₦20,000. Can I cover my music plan and Wi-Fi?"
+  const coverNamed = q.match(
+    /(?:i have\s+((?:₦|ngn\s*)[\d,]+(?:\.\d{1,2})?)\s*[.,]?\s*)?can i (?:cover|afford)\s+(?:my\s+)?(.+?)\??$/i
+  );
+  if (coverNamed && /\band\b/i.test(coverNamed[2]) && !/\b(?:bills?|all my bills?)\b/i.test(coverNamed[2])) {
+    const budgetAmount = coverNamed[1] ? parseNgn(coverNamed[1]) : s.vault.mainBalanceNgn;
+    if (budgetAmount !== null) {
+      const items = coverNamed[2]
+        .split(/\s*(?:,|\band\b)\s*/i)
+        .map((x) => x.replace(/^my\s+/i, "").trim())
+        .filter(Boolean);
+      const matched: Array<{ label: string; amount: number }> = [];
+      const missing: string[] = [];
+      for (const item of items) {
+        const needle = item.toLowerCase().replace(/\bplan\b/g, "").trim();
+        const task = s.tasks.find(
+          (t) => t.status === "ACTIVE" && (t.title.toLowerCase().includes(needle) || needle.includes(t.title.toLowerCase()))
+        );
+        const card = s.cards.find(
+          (c) => c.status !== "FROZEN" && (c.label.toLowerCase().includes(needle) || c.linkedService.toLowerCase().includes(needle))
+        );
+        if (task) matched.push({ label: task.title, amount: task.totalAmountNgn });
+        else if (card) matched.push({ label: card.label, amount: card.monthlyBudgetNgn });
+        else missing.push(item);
+      }
+      if (missing.length > 0) {
+        return {
+          text: `I don’t have stored amounts for ${missing.join(" or ")}. Share the exact amount for each expense so I can calculate whether ${ngn(budgetAmount)} covers them.`,
+          actions: [],
+        };
+      }
+      const sum = matched.reduce((acc, m) => acc + m.amount, 0);
+      const diff = Math.round((budgetAmount - sum) * 100) / 100;
+      const breakdown = matched.map((m) => `${ngn(m.amount)} for ${m.label}`).join(" and ");
+      return {
+        text:
+          diff >= 0
+            ? `Yes. ${breakdown} totals ${ngn(sum)}, leaving you ${ngn(diff)} from ${ngn(budgetAmount)}.`
+            : `No. ${breakdown} totals ${ngn(sum)}, which is ${ngn(-diff)} short of ${ngn(budgetAmount)}.`,
+        actions: [],
+      };
+    }
   }
   if (budget.test(q) && !/\d|₦|\$|\b(?:buy|sell|bitcoin|btc|crypto|airtime)\b/i.test(q)) return forecast(s);
   if (/\b(?:how much (?:i get|dey|remain)|wetin (?:be )?my balance|check my balance|show my balance)\b/i.test(q))

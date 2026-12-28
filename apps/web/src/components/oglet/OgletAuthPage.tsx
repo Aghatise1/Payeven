@@ -260,6 +260,10 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
     shy: 0,
   });
 
+  // Prevent native form navigation while the login bundle is still loading.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+
   const emailValid = EMAIL_RE.test(email.trim());
   const usernameTrimmed = username.trim();
   const usernameValid = USERNAME_RE.test(usernameTrimmed);
@@ -643,7 +647,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
             </button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className={s.form} noValidate>
+          <form onSubmit={handleSubmit} className={s.form} aria-busy={!ready || submitting} noValidate>
             {verificationStep ? (
               <>
                 <div className={s.verifyBanner}>
@@ -659,7 +663,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                     className={`${s.inputBox} ${errorField === "code" ? s.shake : ""}`}
                     data-state={errorField === "code" ? "error" : ""}
                   >
-                    <input
+                    <input disabled={!ready}
                       id="signup-email-code"
                       ref={codeInput}
                       type="text"
@@ -718,7 +722,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                         className={`${s.inputBox} ${errorField === "name" ? s.shake : ""}`}
                         data-state={errorField === "name" ? "error" : ""}
                       >
-                        <input
+                        <input disabled={!ready}
                           id="auth-name"
                           type="text"
                           autoComplete="name"
@@ -752,7 +756,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                             : ""
                         }
                       >
-                        <input
+                        <input disabled={!ready}
                           id="auth-username"
                           type="text"
                           autoComplete="username"
@@ -800,7 +804,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                     className={`${s.inputBox} ${errorField === "email" || (errorMsg && !emailValid && !errorField) ? s.shake : ""}`}
                     data-state={errorField === "email" || (errorMsg && !emailValid && !errorField) ? "error" : ""}
                   >
-                    <input
+                    <input disabled={!ready}
                       id="auth-email"
                       ref={emailInput}
                       type="email"
@@ -835,7 +839,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                     className={`${s.inputBox} ${errorField === "password" || (errorMsg && emailValid && !errorField) ? s.shake : ""}`}
                     data-state={errorField === "password" || (errorMsg && emailValid && !errorField) ? "error" : ""}
                   >
-                    <input
+                    <input disabled={!ready}
                       id="auth-password"
                       ref={passwordInput}
                       type={showPassword ? "text" : "password"}
@@ -903,7 +907,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
                         passwordMismatch || errorField === "confirmPassword" ? "error" : ""
                       }
                     >
-                      <input
+                      <input disabled={!ready}
                         id="auth-confirm-password"
                         type={showConfirmPassword ? "text" : "password"}
                         autoComplete="new-password"
@@ -962,7 +966,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
             <button
               type="submit"
               disabled={
-                submitting ||
+                !ready || submitting ||
                 Boolean(doneName) ||
                 (verificationStep && emailCode.length !== 6)
               }
@@ -1004,7 +1008,7 @@ export function OgletAuthPage({ mode }: OgletAuthPageProps) {
             </div>
             <button
               type="button"
-              disabled={submitting || googleBusy || Boolean(doneName)}
+              disabled={!ready || submitting || googleBusy || Boolean(doneName)}
               onClick={handleGoogleSignIn}
               className={s.googleBtn}
             >

@@ -235,6 +235,18 @@ describe("PayFairService core treasury engine", () => {
     await assert.rejects(auth.login(input), /incorrect password/i);
     assert.equal((await auth.login({ email, password: "example-password-new" })).user.id, session.user.id);
 
+    const current=await auth.login({email,password:"example-password-new"});
+    await auth.setupPin(current.user.id,"4179");
+    const recovery=await codes.issue(email,"pin");
+    assert.ok(recovery);
+    assert.equal(await auth.resetPin(current.user,recovery==="123456"?"654321":"123456","9518"),false);
+    assert.equal(await auth.verifyPin(current.user.id,"4179"),true);
+    assert.equal(await auth.resetPin(current.user,recovery,"9518"),true);
+    assert.equal(await auth.getSessionUser(current.token),null);
+    assert.equal(await auth.resetPin(current.user,recovery,"3145"),false);
+    assert.equal(await auth.verifyPin(current.user.id,"4179"),false);
+    assert.equal(await auth.verifyPin(current.user.id,"9518"),true);
+
     const throttled = await codes.issue("ratelimit@example.test", "signup");
     assert.ok(throttled);
     const wrong = throttled === "000000" ? "111111" : "000000";
@@ -679,7 +691,9 @@ describe("PayFairService core treasury engine", () => {
 
     const math = await buildBobReplyAsync("What is 12 times 4?", snapshot);
     assert.equal(math.text, "12 × 4 = 48.");
-    assert.match(buildBobReply("Can birds sleep while flying?", snapshot).text, /budget, a fee, or a savings goal/i);
+    const fallback = buildBobReply("Can birds sleep while flying?", snapshot);
+    assert.match(fallback.text, /split a project budget or prepare a payout for review/i);
+    assert.deepEqual(fallback.actions, []);
     assert.match(buildBobReply("What is my vault balance?", snapshot).text, /your vault holds/i);
   });
 
@@ -711,8 +725,12 @@ describe("PayFairService core treasury engine", () => {
     const service = createTestService();
     const snapshot = await service.createDemoVault("Private Test Name");
     const previous = process.env.OPENAI_API_KEY;
+    const previousBase = process.env.OPENAI_API_BASE;
+    process.env.OPENAI_API_BASE = "https://api.openai.com/v1";
     process.env.OPENAI_API_KEY = "synthetic-test-key";
     t.after(() => {
+      if (previousBase === undefined) delete process.env.OPENAI_API_BASE;
+      else process.env.OPENAI_API_BASE = previousBase;
       if (previous === undefined) delete process.env.OPENAI_API_KEY;
       else process.env.OPENAI_API_KEY = previous;
     });

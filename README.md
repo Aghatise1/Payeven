@@ -1,70 +1,150 @@
-# PayEven
+# PayEven — Stellar Full Orbit Edition
 
-[Open PayEven](https://payeven-testnet.vercel.app/) · [View a confirmed Devnet transfer](https://explorer.solana.com/tx/623zWBcdewW8Zxg3k14nR8UeLiYT18spsikk3Evy2e5b2DFMRD39UyFscQ7zos47Cz5kuewU47Z3xVu598o5m9rk?cluster=devnet) · [Price data by CoinGecko](https://www.coingecko.com/)
+PayEven helps freelance producers track a client payment, revise crew payouts with Bob and see what remains after each confirmed Stellar Testnet transfer.
 
-PayEven helps people manage everyday bills, subscriptions and budgets with Bob, a conversational financial assistant. Ask Bob about upcoming expenses, draft a recurring bill or prepare a payment for review.
+---
 
-## What you can do
+## The Problem
 
-- **Plan spending.** Review upcoming bills, organise subscriptions and check available funds against a budget.
-- **Explore a purchase.** Compare market prices and try a purchase with simulated balances. These entries stay separate from blockchain transfers.
-- **Test a transfer.** Use Stellar Testnet or review a SOL payment in Phantom on Solana Devnet. Neither flow settles a real merchant bill.
+When a client pays a freelance producer for a shoot, the money lands in one account—and immediately the questions start: *Who is owed what? What changed when the editor's rate went up? Who actually got paid, and what is left for the project?* Spreadsheets go stale, chat messages get lost, and accidental over-commitments happen when multiple projects share one wallet.
 
-## Solana bill checkout with CoinGecko
+## Who It Is For
 
-For a $17 music subscription, Bob opens a payment review with the dollar amount filled in. PayEven uses CoinGecko's SOL/USD price to calculate the amount to send. You choose the recipient and approve in Phantom. PayEven verifies the transfer before showing a receipt.
+**Freelance producers and small creative teams** managing shoot budgets, client invoices, and crew payouts from a shared project account on Stellar Testnet.
 
-**Development history for Long Tail (Consumer Apps).** The original PayEven project for Zura included Bob, budgeting, scheduled bills, simulated purchases, price lookups and Stellar support. The separate CoinGecko-powered Solana checkout began on 12 December 2026 ([checkout](https://github.com/Aghatise1/Payeven/commit/0bd3632), [in-app integration](https://github.com/Aghatise1/Payeven/commit/55eeda9)). The same payment window serves chat, wallet and individual bills.
+---
 
-### Try it
+## Try the Wedding Shoot demo
 
-1. Sign up or log in, set or unlock your PIN and open AI Chat. Ask **Pay my $17 bill with Solana** and select **Review SOL payment**. Alternatively use Wallet → Send → Phantom or **Pay with SOL** on a single-recipient bill.
-2. Enter a different Solana address you control as the recipient. Select **Get SOL quote**. Inspect the rate and SOL amount without signing anything.
-3. To complete a test, use the Phantom browser extension in **Solana Devnet** mode with [test SOL](https://faucet.solana.com/) for the amount plus fees. Check the destination and amount in Phantom before approving. Never enter recovery words in PayEven.
-4. Open the receipt in Solana Explorer on Devnet. A test payment leaves the bill scheduled. Bob's simulated portfolio is separate from Phantom.
+Open [/demo](http://localhost:3000/demo) after local setup, or choose **Try the crew payout demo** on the homepage. No sign-in is required. The example uses fixed figures and never submits a transaction.
 
-| Payment details | Quote preview |
-| --- | --- |
-| ![Enter a sample USD amount and recipient](docs/solana/checkout.png) | ![Review a SOL quote before signing](docs/solana/quote.png) |
+1. A 1,000 XLM client payment covers three crew members at 50 XLM each. The draft totals 150 XLM.
+2. Change Chris to 75 XLM. The total becomes 175 XLM, leaving 825 XLM before fees.
+3. Set aside 200 XLM and check that 625 XLM remains before fees. This is a budget entry. The money stays in the original account.
 
-These earlier screenshots show a different quote from the [verified transfer](https://explorer.solana.com/tx/623zWBcdewW8Zxg3k14nR8UeLiYT18spsikk3Evy2e5b2DFMRD39UyFscQ7zos47Cz5kuewU47Z3xVu598o5m9rk?cluster=devnet). That transfer sent **0.518582541 SOL**, with a separate **0.00008 SOL** fee, in slot **532269836**.
+The network fee is shown separately in the demo. In a real draft, Bob subtracts the estimated fee too. For example, a 0.00003 XLM fee leaves 824.99997 XLM before savings.
 
-## How CoinGecko API is used
+## Test the actual workflow
 
-The Express API resolves Solana through CoinGecko and supplies its USD price and fetch time to [the quote route](apps/web/src/app/api/solana-checkout/quote/route.ts). The route accepts only positive SOL prices attributed to CoinGecko. If pricing fails, checkout stops. The [checkout logic](apps/web/src/lib/solanaCheckout.ts) divides the bill in USD by USD per SOL, converts to integer lamports and rejects expired quotes two minutes after the price timestamp. This is a market reference, not an exchange order.
+Use a disposable account and Stellar Testnet only. Test XLM has no monetary value.
 
-## How Solana is used
+1. Sign up, set a PIN and open **Wallet**. Select **Freighter** and connect a funded Freighter Testnet account. For this walkthrough, use an account you can sign with in Freighter.
+2. In **Projects**, create Wedding Shoot. Add Alex, Sam and Chris with three different funded Testnet addresses. Verify each address yourself and confirm it.
+3. Generate a 1,000 XLM invoice. From a separate test account, send the exact amount to the invoice address with the displayed reference as a text memo. Select **Check Testnet payment** and wait for the invoice to show as paid.
+4. Open **Ask Bob**. In the same saved conversation, ask Bob these questions in order.
 
-Phantom signs a native SOL transfer. PayEven checks the signed instructions and verifies the confirmed transaction via Devnet RPC against the sender, recipient and quoted lamports. The receipt separates the transfer from the network fee. No swaps, bridges or mainnet payments are involved.
+   - “Draft 50 XLM each for Alex, Sam and Chris. Do not send.”
+   - “Actually change Chris to 75.”
+   - “How much will I have left?”
 
-## Run locally
+5. Check draft v2 and the fee. Choose **Approve review**. In **Projects**, review the three destinations again and sign with the matching Freighter Testnet account. If the status is pending, reconcile it before considering another attempt.
+6. Check **Activity**, the explorer receipt and wallet balances. Reload and confirm the invoice and payout appear once each.
 
-Use Node.js 24 or newer with npm. Run from the repository root. The historical workspace names still use `@payfair`.
+### Draft by public address
 
-```sh
-git clone https://github.com/Aghatise1/Payeven.git
-cd Payeven
-npm ci
-cp .env.example apps/api/.env
+In a saved Bob chat, replace the placeholders with distinct Stellar Testnet public addresses and use your project’s exact name.
+
+- Different amounts — `Send 5 XLM to <address A> and 8 XLM to <address B> for Wedding Shoot`
+- Equal amounts — `Send 5 XLM each to <address A> and <address B>`
+
+Use **Ask first** with **Freighter** for these examples. For a single direct transfer, paste the recipient's public address in a saved chat and say "Send 20 XLM" within ten minutes. Review the full address and amount before signing. Never paste a secret key. For crew payouts, include the project name.
+
+### Two wallets, separate balances
+
+**Wallet** shows total, available and reserved XLM for the selected account. Issued assets appear separately by code and issuer. Test tokens have no cash value. Changing this view does not change the payment source in Bob.
+
+- **Freighter** signs project payouts. Bob can prepare drafts and you control the final signature.
+- **PayEven wallet** is a separate local Testnet account. The API stores its encrypted key and keeps the encryption key on the same computer. Use disposable test funds only. This wallet is disabled in production.
+- **Ask first** lets you choose the source for direct transfers. The PayEven wallet requires review and PIN confirmation in this mode.
+- **Turbo** uses only the PayEven wallet. Enter the app PIN once in the payment mode panel. A complete command such as `Send 10 XLM to <public address>` in a saved main Bob chat can then spend up to the available balance after fees without a second prompt. Do not use this command for a preview. Select **Ask first** to stop. Session locks still apply.
+- **PIN recovery** requires a verified email, an API-side `AUTH_EMAIL_CODE_SECRET` of at least 32 characters and working Resend delivery (`RESEND_API_KEY` and authorised sender). Changing the PIN stops Turbo and signs out all sessions.
+
+### Swap Testnet XLM and USDC
+
+Type `Swap 10 XLM to USDC` or `Swap 5 USDC to XLM` in a saved Bob chat, then select the source. Bob interprets USD in a swap request as Testnet USDC. No fiat conversion occurs.
+
+- **Freighter** always requires review and a matching Testnet signature, including when Turbo is enabled. Signing submits the swap.
+- **PayEven / Ask first** shows a quote and requires PIN confirmation.
+- **PayEven / Turbo** submits when you choose **PayEven Turbo - swap now**. The server builds a fresh quote for your own account. It does not accept a client-supplied transaction or destination.
+- Both accounts need an authorised USDC trustline to `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`. On PayEven, **Enable USDC only** requires the app PIN, adds a reserve requirement and incurs a network fee. Reopen Swap after confirmation. On Freighter, add the trustline in the extension.
+
+The strict-send path returns to the same account. Transactions expire after 60 seconds, with 0.5% tolerance and a 0.001 XLM fee ceiling. Testnet rates are experimental. If confirmation is unknown, check the transaction hash before trying again.
+
+## Why Stellar
+
+- **Low-cost, fast native settlement:** PayEven calculates XLM amounts and fee estimates in integer stroops (`1 XLM = 10,000,000 stroops`), making multi-person crew payouts practical without high gas costs.
+- **Classic atomic multi-operation transactions:** PayEven builds a single classic Stellar Testnet transaction containing one native `XLM` payment operation per confirmed crew member, so either all crew members are paid together or none are.
+- **Verifiable invoice & payout reconciliation:** Unique non-personal text memos (`PE-INV-...`) match incoming client transfers to the right project, and outgoing payouts are confirmed only after verifying every individual payment operation on Horizon.
+
+---
+
+## User Approval & Security Boundaries
+
+- **Project payouts require approval.** The local Turbo exception above covers individual XLM sends and explicitly selected PayEven swaps.
+- **Internal project allocations are accounting records, not on-chain escrow.** Funds remain in your primary Stellar Testnet account until you explicitly review and sign a transaction in Freighter.
+- **Project recipient confirmation:** Adding a Stellar address validates Ed25519 format only. New recipients default to `unconfirmed` and block approval until explicitly confirmed. Changing an address revokes confirmation and invalidates prior draft approvals.
+- **Server-trusted reserve checks:** Spendable balance is computed server-side in integer stroops using Horizon account data (base reserve, subentries, sponsorship adjustments, selling liabilities, and pending reservations across all projects). Client balance overrides are rejected.
+- **Atomic version-checked approvals:** Edits and approvals require `expectedVersion` and atomic conditional SQL updates. Stale, cancelled, or concurrent duplicate approvals return HTTP `409`.
+- **Optional Temporary Chat:** Toggling **Temporary chat** prevents saving messages, project context, or personalisation preferences.
+
+---
+
+## Setup From a Clean Copy
+
+### Prerequisites
+- Node.js 20+ (tested on Node.js 26)
+- npm 10+
+- Optional: Freighter browser extension switched to **Stellar Testnet** for live Testnet signing
+
+### Install, Build & Test
+
+```bash
+npm install
 npm run build -w @payfair/shared
-npm run dev
-```
-
-On Windows PowerShell use `Copy-Item .env.example apps/api/.env` for the copy step. Keep any existing local secrets. Open http://localhost:3000 with the API running on port 4000. Use a new local account. Local SQLite works without Supabase, Google login or an email provider.
-
-- **Pricing:** Set `COINGECKO_PRO_API_KEY` for Analyst access or `COINGECKO_DEMO_API_KEY` for a Demo key in `apps/api/.env`. Restart the API. Anonymous requests can be rate limited. Never put a key in the browser, a public variable or Git.
-- **Check pricing:** Open http://localhost:3000/api/solana-checkout/quote and look for `priceUsd` and `fetchedAt`. A 503 means to check API availability, credentials and rate limits. Refresh expired quotes before signing.
-- **Hosting:** The Next.js app on Vercel uses `NEXT_PUBLIC_API_URL` for the Express service on Render. For local overrides put that URL in `apps/web/.env.local`. See [Render configuration](render.yaml) and [environment template](.env.example).
-- **Persistent storage:** For PostgreSQL use a private TLS connection in `PAYEVEN_DATABASE_URL` and set `PAYEVEN_DATABASE_REQUIRED=true`. On a new empty database initialise the private schema with `PAYEVEN_DATABASE_MANAGE_SCHEMA=true` using a provisioning role. For normal operation use a restricted runtime role with schema access and data permissions and set schema management to false. Keep production credentials separate from local testing.
-
-## Verify
-
-```sh
+npm run test -w @payfair/api
+node --import tsx --test apps/web/src/lib/*.test.ts
+npm run typecheck
 npm run build
-npm test
-node --import tsx --test apps/web/src/lib/solanaCheckout.test.ts
 ```
 
-Automated tests cover quote calculations, transfer matching and wallet instruction checks. Signing in Phantom is a separate manual test.
+### Run Locally (Isolated SQLite Database)
 
-Built with Next.js, TypeScript, Express, SQLite/PostgreSQL and Solana web3.js. AI tools assisted development and testing. Demo narration was produced with ElevenLabs.
+Create a local environment (no production secrets or external API keys required):
+
+```bash
+# Terminal 1 — API (default port 4000, local SQLite in apps/api/data/payfair.db)
+npm run dev -w @payfair/api
+
+# Terminal 2 — Web (default port 3000)
+NEXT_PUBLIC_API_URL=http://localhost:4000 npm run dev -w @payfair/web
+```
+
+Open `http://localhost:3000/demo` for the no-login read-only preview, or `http://localhost:3000/signup` to create a disposable local account.
+
+---
+
+## Test coverage and limits
+
+- The local suites cover PIN recovery, wallet sessions, fee bounds, duplicate protection, project budgets and receipt matching. Mocked network responses do not demonstrate live settlement. Verify a project payout separately before claiming end-to-end completion.
+- **Database engine in tests:** Additive schema migrations maintain PostgreSQL compatibility (`ADD COLUMN IF NOT EXISTS`), while local automated tests run against isolated SQLite databases.
+- **Deferred scope:** Autonomous savings transfers, multi-chain execution, voice input, fiat on-ramps, and multisig are intentionally excluded or hidden in this edition.
+
+---
+
+## Before / During Stellar Full Orbit Changelog
+
+- **Before Full Orbit (pre-existing PayEven base at `487ee21`):** Next.js 15 / React 19 / Express / TypeScript monorepo, local auth + 4-digit PIN gate, Bob chat interface, NGN bill/card/budget prototypes, and earlier integrations for other networks.
+- **Built during Stellar Full Orbit (`codex/stellar-full-orbit-edition`):**
+  - Integer-stroop Stellar financial engine (`stellarFinanceEngine.ts`) with base reserve, subentries, sponsorship adjustments, selling liabilities, and fee bounds.
+  - Project data model, collaborator confirmation & address-change invalidation, versioned payout drafts, and atomic concurrency controls (`projectFinanceService.ts`, `projectFinanceRoutes.ts`).
+  - Pending conversational disambiguation, strict cross-conversation draft isolation, negation/hypothetical safety, and visible Temporary Chat (`bobProjectIntent.ts`, `AiChatWorkspace.tsx`).
+  - Classic single-payment & atomic multi-recipient Stellar Testnet XDR preparation, Freighter signing integration, Horizon operation-level verification, and `PE-INV-...` client invoice reconciliation (`projectSettlementService.ts`, `ProjectsWorkspace.tsx`, `StellarActivityPanel.tsx`).
+  - Dashboard with Stellar Testnet holdings and separate simulated naira funds, Bills & Airtime, Ask Bob, Projects, Wallet, Activity and Settings, mobile full-screen payout review, and isolated read-only `/demo`.
+
+---
+
+## Credits & Attribution
+
+- Built with Next.js, React, TypeScript, Express, Tailwind CSS, `@stellar/stellar-sdk`, and `@stellar/freighter-api`.
+- Geist, Geist Mono and Outfit are bundled with their SIL Open Font Licences in `apps/web/public/fonts`.
+- Development assistance included Antigravity and OpenAI Codex.

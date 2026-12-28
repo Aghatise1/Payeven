@@ -155,8 +155,8 @@ export async function sendWelcomeEmail(to: string, name: string): Promise<EmailS
   });
 }
 
-export function sendAccountCode(to: string, purpose: "signup" | "reset", code: string) {
-  const subject = purpose === "signup" ? "Verify your PayEven email" : "Reset your PayEven password";
+export function sendAccountCode(to: string, purpose: "signup" | "reset" | "pin", code: string) {
+  const subject = purpose === "pin" ? "Reset your PayEven app PIN" : purpose === "signup" ? "Verify your PayEven email" : "Reset your PayEven password";
   return sendTransactionalEmail({
     to, subject, sensitive: true,
     text: `${subject}. Your code is ${code}. It expires in 10 minutes. If you did not request it, ignore this email.`,

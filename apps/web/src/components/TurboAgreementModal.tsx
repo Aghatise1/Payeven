@@ -111,7 +111,7 @@ export function TurboAgreementModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="turbo-modal-title"
-        className="pe-modal w-full max-w-lg rounded-2xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] p-6 text-[var(--pe-ink)]"
+        className="pe-modal max-h-[90dvh] overflow-y-auto w-full max-w-lg rounded-2xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] p-6 text-[var(--pe-ink)]"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -119,11 +119,10 @@ export function TurboAgreementModal({
               id="turbo-modal-title"
               className="text-lg font-semibold tracking-tight"
             >
-              Sign Turbo Mode agreement
+              Set up naira automation
             </h2>
             <p className="mt-1 text-xs text-[var(--pe-muted)]">
-              Authorizes automatic execution within hard caps, anchored on
-              Stellar Testnet.
+              For naira payments only. You still sign XLM transfers in Freighter.
             </p>
           </div>
           <button
@@ -137,17 +136,15 @@ export function TurboAgreementModal({
         </div>
 
         <p className="mt-4 border-y border-[var(--pe-border)] py-3 text-xs leading-relaxed text-[var(--pe-muted)]">
-          PayEven will automatically freeze inactive cards, sweep idle balances
-          to Yield, and pay scheduled bills up to your caps without waiting for
-          manual confirmation. You can revoke this instantly in Settings with
-          the Kill Switch.
+          Bob can pay scheduled bills within your limits, freeze inactive cards and move idle funds to Yield.
+          Turn this off in Settings. This does not control XLM Turbo in chat.
         </p>
 
         <form onSubmit={handleSign} className="mt-4 space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="turbo-per-tx" className="text-xs font-medium">
-                Max per-payment cap (₦)
+                Per payment (₦)
               </label>
               <input
                 id="turbo-per-tx"
@@ -162,7 +159,7 @@ export function TurboAgreementModal({
 
             <div className="flex flex-col gap-1.5">
               <label htmlFor="turbo-monthly" className="text-xs font-medium">
-                Max monthly cap (₦)
+                Per month (₦)
               </label>
               <input
                 id="turbo-monthly"
@@ -177,13 +174,14 @@ export function TurboAgreementModal({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium">Allowed categories</span>
+            <span className="text-xs font-medium">What Bob can pay</span>
             <div className="flex flex-wrap gap-2">
               {SCOPES.map((scope) => {
                 const active = allowedTags.includes(scope);
                 return (
                   <button
                     key={scope}
+                    aria-pressed={active}
                     type="button"
                     onClick={() => toggleScope(scope)}
                     className={`pe-press cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium ${
@@ -248,8 +246,7 @@ export function TurboAgreementModal({
               className="mt-0.5 h-4 w-4 accent-[var(--pe-ink)]"
             />
             <span>
-              I accept autonomous execution within these caps and anchoring my
-              agreement hash on Stellar Testnet.
+              I agree to these automatic actions and to recording a hash of this agreement on Stellar Testnet.
             </span>
           </label>
 
@@ -278,7 +275,7 @@ export function TurboAgreementModal({
               onClick={onClose}
               className="pe-press cursor-pointer rounded-lg border border-[var(--pe-border-strong)] px-4 py-2 text-xs font-medium hover:bg-[var(--pe-rail)]"
             >
-              Keep Ask-First
+              Cancel
             </button>
             <button
               type="submit"

@@ -67,10 +67,10 @@ export function isEncryptedWalletSecret(value: string | null | undefined): boole
  * Encrypts a wallet secret with AES-256-GCM and binds it to an authenticated context (AAD)
  * so ciphertexts cannot be transplanted across vaults or chains.
  */
-export function encryptWalletSecret(plaintext: string, aad: string): string {
+export function encryptWalletSecret(plaintext: string, aad: string, dedicatedKey?: Buffer): string {
   if (!plaintext) return plaintext;
   if (isEncryptedWalletSecret(plaintext)) return plaintext;
-  const { primary } = loadEncryptionKeys();
+  const primary = dedicatedKey ?? loadEncryptionKeys().primary;
   const iv = crypto.randomBytes(IV_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", primary, iv);
   cipher.setAAD(Buffer.from(aad, "utf8"));
@@ -102,7 +102,8 @@ function decryptWithKey(
  */
 export function decryptWalletSecret(
   stored: string | null | undefined,
-  aad: string
+  aad: string,
+  dedicatedKey?: Buffer
 ): string | null {
   if (!stored) return null;
   if (!isEncryptedWalletSecret(stored)) {
@@ -118,7 +119,7 @@ export function decryptWalletSecret(
   const iv = Buffer.from(parts[0], "base64url");
   const tag = Buffer.from(parts[1], "base64url");
   const ciphertext = Buffer.from(parts[2], "base64url");
-  const { primary, fallbacks } = loadEncryptionKeys();
+  const { primary, fallbacks } = dedicatedKey ? { primary: dedicatedKey, fallbacks: [] } : loadEncryptionKeys();
 
   for (const key of [primary, ...fallbacks]) {
     try {

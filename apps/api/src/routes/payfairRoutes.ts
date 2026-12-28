@@ -1,4 +1,11 @@
+import { BobTestWallet, WalletNotice } from "../services/bobTestWallet.js";
 import { createStellarAllowanceRouter } from "./stellarAllowanceRoutes.js";
+import { createProjectFinanceRouter } from "./projectFinanceRoutes.js";
+import { ProjectFinanceService, type WalletBalanceProvider } from "../services/projectFinanceService.js";
+import { ProjectSettlementService } from "../services/projectSettlementService.js";
+import { StellarTestnetProvider } from "../providers/stellar.js";
+import { parseNonNegativeXlmToStroops } from "../services/stellarFinanceEngine.js";
+import { handleBobProjectIntent } from "../services/bobProjectIntent.js";
 import { stellarAllowanceReply } from "../services/stellarAllowanceIntent.js";
 import { quoteImpact } from "../services/bobBillCheck.js";
 import { followup, isFollowup } from "../services/bobPlanning.js";
@@ -146,7 +153,19 @@ export function createPayFairRouter(
       };
       const operation = req.params.operation;
       const access = await auth.pinAccess(token, user);
-      if (operation === "setup" && access === "setup") {
+      if (operation==="request-reset" && access!=="setup") {
+        if (!await auth.requestPinCode(user)) {
+          res.status(409).json({error:"Could not send a code. Check that your email is verified and email delivery is configured. Wait a minute before retrying."});
+          return;
+        }
+        res.json({ok:true});
+      } else if(operation==="reset" && access!=="setup") {
+        const body=pinSchema.extend({code:z.string().regex(/^[0-9]{6}$/)}).parse(req.body);
+        if(!await auth.resetPin(user,body.code,body.pin)) {
+          res.status(403).json({error:"Invalid or expired verification code."}); return;
+        }
+        res.json({ok:true});
+      } else if (operation === "setup" && access === "setup") {
         const updated = await auth.setupPin(user.id, pinSchema.parse(req.body).pin);
         await finishUnlock(updated);
       } else if (operation === "unlock" && (access === "unlock" || access === "ready")) {
@@ -263,6 +282,77 @@ export function createPayFairRouter(
       }
       next();
     }));
+    const bobWallet = new BobTestWallet(service.getDatabase().db);
+    const swapFields={revision:z.string().uuid(),requestId:z.string().uuid(),
+      amount:z.string().regex(/^\d{1,12}(?:\.\d{1,7})?$/),from:z.enum(["XLM","USDC"])};
+    const command = z.discriminatedUnion("op", [
+      z.object({op:z.literal("swap"),...swapFields}).strict(),
+      z.object({op:z.literal("reviewSwap"),...swapFields,pin:z.string().regex(/^\d{4}$/),minimum:swapFields.amount}).strict(),
+      z.object({op:z.literal("trustUSDC"),revision:swapFields.revision,requestId:swapFields.requestId,pin:z.string().regex(/^\d{4}$/)}).strict(),
+      z.object({op:z.literal("create")}).strict(),
+      z.object({op:z.literal("fund")}).strict(),
+      z.object({op:z.literal("enable"),revision:z.string().uuid(),pin:z.string().regex(/^[0-9]{4}$/)}).strict(),
+      z.object({op:z.literal("stop")}).strict(),
+      z.object({op:z.literal("preview"),revision:z.string().uuid(),text:z.string().max(160)}).strict(),
+      z.object({op:z.literal("confirm"),pin:z.string().regex(/^[0-9]{4}$/),maxFee:z.string().regex(/^0[.][0-9]{7}$/),revision:z.string().uuid(),requestId:z.string().uuid(),text:z.string().max(160)}).strict(),
+      z.object({op:z.literal("send"),revision:z.string().uuid(),requestId:z.string().uuid(),text:z.string().max(160)}).strict(),
+    ]);
+    const walletPath = "/vault/:vaultId/bob-test-wallet";
+    const handleWallet = asyncHandler(async (req,res)=>{
+      res.set("Cache-Control","private, no-store");
+      if (process.env.NODE_ENV === "production" ||
+        (process.env.STELLAR_HORIZON_URL || "https://horizon-testnet.stellar.org").replace(/\/$/,"") !== "https://horizon-testnet.stellar.org") {
+        res.status(403).json({error:"PayEven wallet requires local Stellar Testnet."}); return;
+      }
+      const id = String(req.params.vaultId);
+      const token = extractBearerToken(req);
+      const session = crypto.createHash("sha256").update("bob-testnet:"+token).digest("hex");
+      try {
+        if (req.method==="POST") {
+          const input = command.parse(req.body);
+          if (input.op==="create") await bobWallet.create(id);
+          if (input.op==="fund") {
+            const row = await service.getDatabase().db.prepare("SELECT address FROM bob_test_wallets WHERE vault_id=?").get(id);
+            if (!row) throw new WalletNotice("Create a PayEven wallet first.");
+            const response = await fetch("https://friendbot.stellar.org?addr="+encodeURIComponent(String(row.address)), {
+              redirect:"error", signal:AbortSignal.timeout(12000)
+            });
+            if (!response.ok) throw new WalletNotice("Friendbot could not fund this account. Refresh to check the balance.");
+          }
+          if (input.op==="stop") await bobWallet.mode(id,null,"");
+          if (input.op==="preview") {
+            res.json(await bobWallet.preview(id,session,input.revision,input.text)); return;
+          }
+          if (input.op==="enable" || input.op==="confirm" || input.op==="trustUSDC" || input.op==="reviewSwap") {
+            const user = await auth.getSessionUser(token);
+            if (!user || user.vaultId!==id || !await auth.verifyPin(user.id,input.pin))
+              throw new WalletNotice("Check your app PIN or try again later.");
+            if (input.op==="enable") await bobWallet.mode(id,session,input.revision);
+          }
+          if(input.op==="trustUSDC" || input.op==="swap" || input.op==="reviewSwap"){
+            const result=await bobWallet.exchange(id,session,input.revision,input.requestId,
+              input.op==="trustUSDC"?null:{from:input.from,amount:input.amount},async()=>{
+                const user=await auth.getSessionUser(token);
+                return !!user && user.vaultId===id && await auth.pinAccess(token,user)==="ready";
+              },input.op==="reviewSwap"?input.minimum:undefined);
+            res.json(result);return;
+          }
+          if (input.op==="send" || input.op==="confirm") {
+            const payment = await bobWallet.send(id,session,input.revision,input.requestId,input.text, async()=>{
+              const user = await auth.getSessionUser(token);
+              return !!user && user.vaultId===id && await auth.pinAccess(token,user)==="ready";
+            }, input.op==="confirm" ? input.maxFee : undefined);
+            res.json(payment); return;
+          }
+          res.json({ok:true}); return;
+        }
+        res.json(await bobWallet.info(id,session));
+      } catch (err) {
+        res.status(400).json({error:err instanceof WalletNotice ? err.message : "Check your PayEven wallet and history before retrying."});
+      }
+    });
+    router.get(walletPath,handleWallet);
+    router.post(walletPath,handleWallet);
   }
 
   router.get(
@@ -542,7 +632,32 @@ export function createPayFairRouter(
   );
 
   // The vault middleware above checks the session, ownership and PIN.
-  if (auth) router.use("/vault/:vaultId/stellar-allowances", createStellarAllowanceRouter());
+  const stellarLedger = new StellarTestnetProvider();
+  const walletBalanceProvider: WalletBalanceProvider | undefined =
+    typeof service.getTestnetWalletBalance === "function"
+      ? async (vaultId: string) => {
+          if (typeof service.getTestnetWalletSnapshot === "function") return service.getTestnetWalletSnapshot(vaultId);
+          const raw = await service.getTestnetWalletBalance(vaultId).catch(() => null);
+          if (raw === null) return null;
+          try {
+            return { totalStroops: parseNonNegativeXlmToStroops(raw) };
+          } catch {
+            return null;
+          }
+        }
+      : undefined;
+  const projectFinance =
+    typeof service.getDatabase === "function"
+      ? new ProjectFinanceService(service.getDatabase(), walletBalanceProvider)
+      : null;
+  const projectSettlement =
+    projectFinance && typeof service.getDatabase === "function"
+      ? new ProjectSettlementService(service.getDatabase(), projectFinance, stellarLedger)
+      : undefined;
+  if (auth) {
+    router.use("/vault/:vaultId/stellar-allowances", createStellarAllowanceRouter());
+    if (projectFinance) router.use("/vault/:vaultId", createProjectFinanceRouter(projectFinance, projectSettlement));
+  }
 
   router.get("/vault/:vaultId/threads", asyncHandler(async (req, res) => {
     if (!auth) return void res.sendStatus(401);
@@ -555,6 +670,7 @@ export function createPayFairRouter(
       messages: z.array(z.object({
         id: z.string().max(100), role: z.enum(["user", "agent"]),
         agentId: z.enum(["cookie","bean","pebble","sun","wobble"]),
+        transferId: z.string().regex(/^draft_[a-f0-9]{12}$/).optional(),
         text: z.string().max(32000), timestamp: z.string().max(64)
       })).min(1).max(200)
     }).parse(req.body);
@@ -577,16 +693,47 @@ export function createPayFairRouter(
       res.status(403).json({ error: "Bob can only read your own vault." });
       return;
     }
-    const { message, timezone, selection, threadId } = z.object({
+    const { message, timezone, selection, threadId, temporaryChat } = z.object({
       threadId: z.string().uuid().optional(),
       message: z.string().trim().min(1).max(MAX_BOB_MESSAGE_LENGTH),
       timezone: z.string().trim().max(80).optional(),
       selection: z.string().max(4096).optional(),
+      temporaryChat: z.boolean().optional(),
     }).parse(req.body);
     const question = normalizeBobQuestion(message);
+    const isTempChat = Boolean(temporaryChat);
+    const effectiveThreadId = isTempChat ? undefined : threadId;
+    const balanceQuestion = question.toLowerCase().replace(/[.?!,]+$/g, "").trim();
+    if (projectSettlement && (/^(?:analyse|analyze|check|show|list|what is in|what's in|whats in|what does) (?:me )?(?:all (?:of )?)?(?:my |the )?(?:stellar |testnet |connected )*(?:wallets?|wallet assets|wallet balances|wallet holdings|assets|tokens)(?: contain)?$/.test(balanceQuestion) || /^(?:(?:what(?:'s|s| is| are)|show(?: me)?|check|tell me|give me|list) )?(?:my |our |the )?(?:(?:connected|current|stellar|testnet|wallet|crypto|xlm|usdc|token|available) )*(?:balances?|tokens?|holdings|assets)(?: in my wallet)?$|^how (?:much|many)(?: xlm| usdc| tokens| money)? (?:do i have|is in my wallet)(?: in my wallet)?$/.test(balanceQuestion))) {
+      const { vault } = await service.getDashboardSnapshot(user.vaultId);
+      const address = vault.stellarPublicKey;
+      if (!address) return void res.json({ text: "No Stellar Testnet wallet is connected. Open Wallet to connect Freighter.", actions: [] });
+      const balance = await projectSettlement.getAccountReserveSnapshot(user.vaultId, address).catch(() => null);
+      if (!balance) return void res.json({ text: "I couldn't verify your Stellar Testnet balance. Check the address and try again.", actions: [] });
+      const lines = [
+        "Stellar Testnet · " + address.slice(0, 5) + "…" + address.slice(-5),
+        balance.totalXlm + " XLM total · " + balance.spendableXlm + " XLM spendable",
+        ...(balance.assets ?? []).map(a => a.balance + " " + a.code + " (issuer " + a.issuer.slice(0, 5) + "…" + a.issuer.slice(-5) + ")"),
+      ];
+      return void res.json({ text: lines.join("\n"), actions: [] });
+    }
+    if (projectFinance) {
+      const projectReply = await handleBobProjectIntent({
+        projects: projectFinance,
+        readWallet: async () => {
+          const address = (await service.getDashboardSnapshot(user.vaultId)).vault.stellarPublicKey;
+          return projectSettlement && address ? projectSettlement.getAccountReserveSnapshot(user.vaultId, address) : null;
+        },
+        vaultId: user.vaultId,
+        threadId: effectiveThreadId,
+        temporaryChat: isTempChat,
+        message: question,
+      });
+      if (projectReply) return void res.json(projectReply);
+    }
     const stellarReply = stellarAllowanceReply(question);
     if (stellarReply) return void res.json(stellarReply);
-    const tool = await service.bobMoneyTools(user.vaultId, question);
+    const tool = isTempChat ? null : await service.bobMoneyTools(user.vaultId, question);
     if (tool) return void res.json(tool);
     const walletReply = await bobWalletReply(user.vaultId, message, selection);
     if (walletReply) {
@@ -599,8 +746,8 @@ export function createPayFairRouter(
       return;
     }
     const snapshot = await service.getDashboardSnapshot(user.vaultId);
-    if (threadId && isFollowup(question)) {
-      const previous = await service.recentBobPrompts(user.vaultId, threadId);
+    if (effectiveThreadId && isFollowup(question)) {
+      const previous = await service.recentBobPrompts(user.vaultId, effectiveThreadId);
       const answer = followup(question, previous, snapshot);
       if (answer) return void res.json(answer);
     }

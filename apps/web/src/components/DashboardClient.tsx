@@ -1,4 +1,5 @@
 "use client";
+import {WalletPortfolio} from "./WalletPortfolio";
 import {bobTools} from "./BobTools";
 import {clearConnections} from "@/lib/connectedWallets";
 import "./phase5.css";
@@ -13,7 +14,6 @@ import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import type { MultiWalletPortfolio } from "@payfair/shared";
 import {
   ArrowClockwise,
   ArrowSquareOut,
@@ -78,9 +78,11 @@ const AlertsInbox = dynamic(() => import("./AlertsInbox").then(module => module.
 const BudgetPrioritiesPanel = dynamic(() => import("./BudgetPrioritiesPanel").then(module => module.BudgetPrioritiesPanel), { loading: renderTabLoading });
 const ProfileSettingsPanel = dynamic(() => import("./ProfileSettingsPanel").then(module => module.ProfileSettingsPanel), { loading: renderTabLoading });
 const TaskStudio = dynamic(() => import("./TaskStudio").then(module => module.TaskStudio), { loading: renderTabLoading });
-const WalletHub = dynamic(() => import("./WalletHub").then(module => module.WalletHub), { loading: renderTabLoading });
+const WalletHub = dynamic(() => import("./StellarWallet").then(module => module.StellarWallet), { loading: renderTabLoading });
+const ProjectsWorkspace = dynamic(() => import("./ProjectsWorkspace").then(module => module.ProjectsWorkspace), { loading: renderTabLoading });
+const StellarActivityPanel = dynamic(() => import("./StellarActivityPanel").then(module => module.StellarActivityPanel), { loading: renderTabLoading });
 
-const workspaceTabs = ["dashboard", "alerts", "chat", "wallet", "agents", "cards", "bills", "yield", "settings"] as const;
+const workspaceTabs = ["chat", "projects", "wallet", "activity", "settings", "dashboard", "alerts", "agents", "cards", "bills", "yield"] as const;
 type TabId = (typeof workspaceTabs)[number];
 
 function isWorkspaceTab(value: string | null): value is TabId {
@@ -101,17 +103,18 @@ export function DashboardClient({ initial }: {
   const [loading, setLoading] = useState(!initial);
   const slowStart = useStartupDelay(loading);
   const [vaultError, setVaultError] = useState("");
-  const [walletCache, setWalletCache] = useState<{ vaultId: string; portfolio: MultiWalletPortfolio } | null>(null);
   const [busy, setBusy] = useState(false);
   const tabAlias = useSearchParams().get("tab");
-  const requestedTab = tabAlias === "bobs" ? "agents" : tabAlias;
+  const requestedTab = tabAlias === "bobs" ? "agents" : tabAlias === "home" ? "chat" : tabAlias;
   const activeTab = isWorkspaceTab(requestedTab) ? requestedTab : "dashboard";
   // Start the requested chunk while authentication or the outgoing transition runs.
   useEffect(() => {
     const loaders = {
       cards: () => import("./CardFlowerDeck"),
       chat: () => import("./AiChatWorkspace"),
-      wallet: () => import("./WalletHub"),
+      projects: () => import("./ProjectsWorkspace"),
+      activity: () => import("./StellarActivityPanel"),
+      wallet: () => import("./StellarWallet"),
       alerts: () => import("./AlertsInbox"),
       agents: () => import("./AgentsStudio"),
       bills: () => import("./TaskStudio"),
@@ -287,21 +290,9 @@ export function DashboardClient({ initial }: {
     }
   }
 
-  const readyVaultId = pinGate ? null : snapshot?.vault.id;
-  const cacheWallet = useCallback((portfolio: MultiWalletPortfolio) => {
-    if (readyVaultId) setWalletCache({ vaultId: readyVaultId, portfolio });
-  }, [readyVaultId]);
-  useEffect(() => {
-    if (!readyVaultId) return;
-    if (activeTab === "wallet" || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
-    const timer = window.setTimeout(() => void import("./WalletHub").catch(() => {}), 650);
-    return () => window.clearTimeout(timer);
-  }, [readyVaultId, activeTab]);
-
   async function handleLogout() {
     clearConnections();
     setSnapshot(null);
-    setWalletCache(null);
     setPinGate(null);
     void payfairApi.authLogout();
     router.replace("/login");
@@ -362,7 +353,7 @@ export function DashboardClient({ initial }: {
   }, [Boolean(snapshot), pinGate, authUser?.pinTimeoutMinutes]);
 
   useEffect(() => {
-    const lock = () => { setWalletCache(null); setPinGate("unlock"); };
+    const lock = () => { setPinGate("unlock"); };
     window.addEventListener("payeven-pin-lock", lock);
     return () => window.removeEventListener("payeven-pin-lock", lock);
   }, []);
@@ -384,27 +375,8 @@ export function DashboardClient({ initial }: {
       id:"bob-"+title,title,subtitle:prompt,category:"Bob",
       onSelect:()=>{setToolRequest({prompt});setActiveTab("chat")}
     }));
-    items.push({id:"your-bobs",title:"Bobs",subtitle:"Manage your assistants",category:"App",onSelect:()=>setActiveTab("agents")});
-    for (const c of snapshot.cards) {
-      items.push({
-        id: `card-${c.id}`,
-        title: c.label,
-        subtitle: `${c.linkedService} · ${formatNgn(c.allocatedBalanceNgn)} · ${c.status.toLowerCase()}`,
-        category: "Card",
-        onSelect: () => setActiveTab("cards"),
-      });
-    }
-    for (const t of snapshot.tasks) {
-      items.push({
-        id: `bill-${t.id}`,
-        title: t.title,
-        subtitle: `${formatNgn(t.totalAmountNgn)} · ${t.recipients.length} recipient(s)`,
-        category: "Bill",
-        onSelect: () => setActiveTab("bills"),
-      });
-    }
     return items;
-  }, [snapshot, searchOpen]);
+  }, [snapshot, searchOpen, setActiveTab]);
 
   async function handleNewDemoVault() {
     await withBusy(async () => {
@@ -428,7 +400,6 @@ export function DashboardClient({ initial }: {
         res.publicKey
       );
       setSnapshot(updated);
-      setWalletCache(null);
       notify(
         `Connected Freighter ${res.publicKey.slice(0, 6)}...${res.publicKey.slice(-4)}.`
       );
@@ -729,32 +700,30 @@ export function DashboardClient({ initial }: {
     badge?: number;
   }> = [
     { id: "dashboard", label: "Dashboard", group: "workspace", icon: ChartLineUp },
-    {
-      id: "alerts",
-      label: "Approvals",
-      group: "workspace",
-      icon: Bell,
-      badge: pendingAlerts > 0 ? pendingAlerts : undefined,
-    },
-    { id: "chat", label: "AI Chat", group: "workspace", icon: ChatCircleDots },
+    { id: "alerts", label: "Approvals", group: "workspace", icon: Bell },
+    { id: "chat", label: "Ask Bob", group: "workspace", icon: ChatCircleDots },
+    { id: "projects", label: "Projects", group: "workspace", icon: Receipt },
     { id: "wallet", label: "Wallet", group: "ops", icon: Wallet },
-    { id: "agents", label: "Bobs", group: "ops", icon: Robot },
+    { id: "bills", label: "Bills & Airtime", group: "ops", icon: Receipt },
     { id: "cards", label: "Cards", group: "ops", icon: CreditCard },
-    { id: "bills", label: "Bills", group: "ops", icon: Receipt },
     { id: "yield", label: "Budget & Yield", group: "ops", icon: Coins },
+    { id: "agents", label: "Bobs", group: "ops", icon: Robot },
+    { id: "activity", label: "Activity", group: "ops", icon: ChartLineUp },
     { id: "settings", label: "Settings", group: "ops", icon: Gear },
   ];
 
   const pageTitles: Record<TabId, string> = {
+    chat: "Ask Bob",
+    projects: "Projects",
+    wallet: "Wallet",
+    activity: "Activity",
+    settings: "Settings",
     dashboard: "Dashboard",
     alerts: "Approval Queue",
-    chat: "AI Chat",
-    wallet: "Wallet",
     agents: "Your Bobs",
     cards: "Virtual Cards",
-    bills: "Bills & Payouts",
+    bills: "Bills & Airtime",
     yield: "Budget & Yield",
-    settings: "Settings",
   };
 
   function dismissTutorial() {
@@ -779,7 +748,7 @@ export function DashboardClient({ initial }: {
   return (
     <SolPaymentProvider key={vault.id} vaultId={vault.id}>
     <StellarAllowanceProvider key={vault.id} vaultId={vault.id}>
-    <div className="pe-glass-canvas flex min-h-screen flex-col text-[var(--pe-ink)] lg:flex-row">
+    <div className={`pe-glass-canvas flex flex-col text-[var(--pe-ink)] lg:flex-row ${activeTab === "chat" ? "min-h-dvh md:h-dvh md:overflow-clip" : "min-h-screen"}`}>
       {/* Collapsible Apple Liquid Glass Left Sidebar */}
       <motion.aside
         initial={false}
@@ -989,7 +958,7 @@ export function DashboardClient({ initial }: {
       </motion.aside>
 
       {/* Main Column */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Apple Liquid Glass Sticky Top Command Bar */}
         <header className="pe-glass-chrome sticky top-0 z-30 border-b border-[var(--pe-border)]">
           <div className="flex h-14 items-center justify-between gap-2 px-3 sm:gap-3 sm:px-7">
@@ -1295,15 +1264,32 @@ export function DashboardClient({ initial }: {
         )}
 
         {/* Active View Content (overflow-x-clip + opacity-only fade so mobile native scroll & fixed bottom composer never trap or lag) */}
-        <main id="main-content" className="min-w-0 flex-1 overflow-x-clip p-4 pb-24 sm:p-8 sm:pb-24">
+        <main id="main-content" className={activeTab === "chat" ? "pe-chat-main flex min-h-0 min-w-0 flex-1 flex-col" : "min-w-0 flex-1 overflow-x-clip p-4 pb-24 sm:p-8 sm:pb-24"}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeTab}
+              className={activeTab === "chat" ? "flex min-h-0 flex-1 flex-col" : undefined}
               initial={reduceMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={reduceMotion ? undefined : { opacity: 0 }}
               transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
             >
+          {activeTab === "wallet" && <WalletPortfolio key={vault.id+vault.stellarPublicKey}
+            id={vault.id} external={vault.stellarPublicKey} managed={vault.walletMode==="DEMO_FRIENDBOT"}
+            connect={handleConnectFreighter} projects={()=>setActiveTab("projects")} busy={busy}
+            create={() => withBusy(async () => setSnapshot(await payfairApi.createTestnetWallet(vault.id)))} />}
+          {activeTab === "dashboard" && vault.stellarPublicKey && (
+            <WalletHub compact={activeTab === "dashboard"}
+              key={vault.stellarPublicKey || vault.id}
+              vaultId={vault.id}
+              address={vault.stellarPublicKey}
+              busy={busy}
+              connect={handleConnectFreighter}
+              create={() => withBusy(async () => setSnapshot(await payfairApi.createTestnetWallet(vault.id)))}
+              projects={() => setActiveTab("projects")}
+            />
+          )}
+          {activeTab === "dashboard" && <h2 className="my-5 text-lg font-semibold">Naira · Demo funds</h2>}
           {activeTab === "dashboard" && (
             <OverviewDashboard
               snapshot={snapshot}
@@ -1336,6 +1322,17 @@ export function DashboardClient({ initial }: {
               }}
               onNavigateTab={(t) => setActiveTab(t)}
             />
+          )}
+
+          {activeTab === "projects" && (
+            <ProjectsWorkspace
+              snapshot={snapshot}
+              onNotify={(text, txUrl) => notify(text, txUrl)}
+            />
+          )}
+
+          {activeTab === "activity" && (
+            <StellarActivityPanel snapshot={snapshot} />
           )}
 
           {activeTab === "agents" && (
@@ -1614,19 +1611,7 @@ export function DashboardClient({ initial }: {
             </div>
           )}
 
-          {activeTab === "wallet" && (
-            <WalletHub
-              onFunded={setSnapshot}
-              askBob={()=>setActiveTab("chat")}
-              snapshot={snapshot}
-              busy={busy}
-              onConnectFreighter={handleConnectFreighter}
-              initialPortfolio={walletCache?.vaultId === vault.id ? walletCache.portfolio : null}
-              onPortfolioChange={cacheWallet}
-              onRefreshSnapshot={async () => setSnapshot(await payfairApi.getVault(vault.id))}
-              onNotify={(msg) => notify(msg)}
-            />
-          )}
+
 
           {activeTab === "settings" && (
             <ProfileSettingsPanel
@@ -1640,7 +1625,6 @@ export function DashboardClient({ initial }: {
               onConnectFreighter={handleConnectFreighter}
               onCreateFreshWallet={async () => {
                 setSnapshot(await payfairApi.createTestnetWallet(vault.id));
-                setWalletCache(null);
               }}
               onPinTimeoutChange={async (minutes) => {
                 const { user } = await payfairApi.setPinTimeout(minutes);
@@ -1751,7 +1735,6 @@ export function DashboardClient({ initial }: {
         onDismiss={dismissTutorial}
         onJumpTo={(target) => {
           setActiveTab(target);
-          if (target === "cards") setCreateCardOpen(true);
         }}
       />}
     </div>

@@ -1,9 +1,13 @@
 "use client";
+import {StellarSwap} from "./StellarSwap";
+import {parseSwap,type SwapInput} from "../lib/stellarSwap";
+import {BobAccountPanel, useBobAccount} from "./BobAccountPanel";
 import {BobTools} from "./BobTools";
 import {walletSummary} from "@/lib/connectedWallets";
 
-import { preparePayment, useSolPayment } from "./SolPayment";
 import { useStellarAllowance } from "./StellarAllowance";
+import { SavedTransfer } from "./SavedTransfer";
+import { ProjectDraftReview } from "./ProjectDraftReview";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -11,7 +15,8 @@ import {
   ArrowRight,
   Check,
   Clock,
-  PaperPlaneTilt,
+  ArrowUp,
+  CaretDown,
   PencilSimple,
   Plus,
   Sparkle,
@@ -38,9 +43,8 @@ interface ChatMessage {
   agentId: OgletAgentId;
   text: string;
   timestamp: string;
+  transferId?: string;
   actions?: ChatAction[];
-  checkoutUsd?: string;
-  swap?: {from:"SOL"|"USDC";value:string};
 }
 
 let pendingWrite = Promise.resolve();
@@ -57,81 +61,6 @@ interface ChatSession {
   updatedAt: string;
   messages: ChatMessage[];
 }
-
-export const OGLET_PROFILES: Array<{
-  id: OgletAgentId;
-  name: string;
-  role: string;
-  accent: string;
-  tagline: string;
-  prompts: string[];
-}> = [
-  {
-    id: "cookie",
-    name: "Cookie",
-    role: "Trial Guard",
-    accent: "#F0B90B",
-    tagline: "Monitors free trials and freezes burner cards before surprise renewals.",
-    prompts: [
-      "Which free trials are expiring soon?",
-      "Scan all cards for risky renewals",
-      "How much can I save by canceling idle plans?",
-      "Explain how my 14-day idle rule works",
-    ],
-  },
-  {
-    id: "bean",
-    name: "Bean",
-    role: "Card Mint",
-    accent: "#4C7DFF",
-    tagline: "Manages merchant-locked virtual cards, spend limits, and freezes.",
-    prompts: [
-      "Summarize my active virtual cards",
-      "Which card has the highest monthly budget?",
-      "How many card slots do I have left?",
-      "Show me frozen vs active cards",
-    ],
-  },
-  {
-    id: "pebble",
-    name: "Pebble",
-    role: "Bill Pilot",
-    accent: "#F2542D",
-    tagline: "Automates recurring bills, payroll splits, and batch registrations.",
-    prompts: [
-      "What bills are scheduled right now?",
-      "Calculate my total upcoming bill payout",
-      "Check if Turbo Mode is enabled for bills",
-      "Take me to Bills to run a batch",
-    ],
-  },
-  {
-    id: "sun",
-    name: "Sun",
-    role: "Yield Scout",
-    accent: "#A6A2FF",
-    tagline: "Sweeps idle Naira into Stellar Testnet Yield at 14.5% APY.",
-    prompts: [
-      "How much am I earning on Stellar Yield?",
-      "Project my 12-month yield & swept savings",
-      "Add ₦100,000 to my Main Vault",
-      "Show my Stellar yield vault address",
-    ],
-  },
-  {
-    id: "wobble",
-    name: "Wobble",
-    role: "Spend Auditor",
-    accent: "#E879B9",
-    tagline: "Audits 30-day app usage and finds cheaper alternative plans.",
-    prompts: [
-      "Run a full spend audit right now",
-      "Which subscriptions have low 30d usage?",
-      "Show cheaper swaps for my idle services",
-      "Give me a December 2026 treasury brief",
-    ],
-  },
-];
 
 import type { CustomBob } from "./AgentsStudio";
 
@@ -247,11 +176,12 @@ export function AiChatWorkspace({
   const [lookAt, setLookAt] = useState<{ x: number; y: number } | null>(null);
   const [thinking, setThinking] = useState(false);
   const [orbPromptsOpen, setOrbPromptsOpen] = useState(true);
-  const openPayment = useSolPayment();
   const openStellarAllowance = useStellarAllowance();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [temporaryChat, setTemporaryChat] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const vaultId = snapshot.vault.id;
+  const [swap,setSwap]=useState<SwapInput>();
   const storageKey = "bob-current-"+vaultId;
   const blankKey = storageKey + ":blank";
   const [currency,setCurrency] = useState("NGN");
@@ -287,7 +217,7 @@ export function AiChatWorkspace({
   function openThread(session?:ChatSession, explicitNew = false) {
     currentId.current = session?.id || chatId();
     loaded.current = session?.messages ?? [];
-    prevMsgCount.current = loaded.current.length;
+    prevMsgCount.current = 0;
     setMessages(loaded.current);
     try {
       sessionStorage.setItem(storageKey, currentId.current);
@@ -314,7 +244,7 @@ export function AiChatWorkspace({
       if(!currentId.current && !explicitBlank && saved){
         currentId.current=saved.id;
         loaded.current=saved.messages;
-        prevMsgCount.current=saved.messages.length;
+        prevMsgCount.current=0;
         try{sessionStorage.setItem(storageKey,saved.id)}catch{}
         setMessages(saved.messages);
       }
@@ -322,13 +252,13 @@ export function AiChatWorkspace({
     return ()=>{cancelled=true};
   },[vaultId,storageKey,blankKey]);
   useEffect(()=>{
-    if(!messages.length || loaded.current===messages || thinking)return;
+    if(temporaryChat || !messages.length || loaded.current===messages || thinking)return;
 
     // Never persist signed approval actions or wallet selections.
     const plain:ChatMessage[]=[];
     let bytes=0;
-    for(const {id,role,text,timestamp,agentId} of messages.slice(-200).reverse()){
-      const line={id,role,text,timestamp,agentId};
+    for(const {id,role,text,timestamp,agentId,transferId} of messages.slice(-200).reverse()){
+      const line={id,role,text,timestamp,agentId,transferId};
       bytes+=new TextEncoder().encode(JSON.stringify(line)).length;
       if(bytes>480000)break;
       plain.unshift(line);
@@ -345,11 +275,11 @@ export function AiChatWorkspace({
       sessionStorage.setItem(storageKey,id);
       sessionStorage.removeItem(blankKey);
     }catch{}
-    const record=thread(id,messages);
+    const record=thread(id,messages.map(m => m.transferId ? {...m, actions: undefined} : m));
     setSessions(old=>[record,...old.filter(t=>t.id!==id)].slice(0,30));
     pendingWrite=pendingWrite.then(()=>payfairApi.threads(vaultId,{method:"POST",body:JSON.stringify({id,messages:plain})}))
       .then(()=>setHistoryError("")).catch(()=>setHistoryError("Couldn’t save chat history. Check your connection."));
-  },[messages,thinking,storageKey,vaultId]);
+  },[messages,thinking,temporaryChat,storageKey,vaultId]);
   async function clearHistory(){
     if(thinking || clearing || approvingWallet.current.size || !window.confirm("Delete all saved chats? Wallet activity will be kept."))return;
     setClearing(true);
@@ -365,6 +295,16 @@ export function AiChatWorkspace({
   }
   const threadRef = useRef<HTMLDivElement>(null);
   const historyRef = useRef<HTMLDialogElement>(null);
+  const [modeView,setModeView] = useState(0);
+  const [review,setReview] = useState<(Awaited<ReturnType<typeof payfairApi.bobPreview>> & {
+    revision:string;requestId:string;text:string;
+  }) | null>(null);
+  const reviewRef = useRef<HTMLDialogElement>(null);
+  const [confirming,setConfirming] = useState(false);
+  useEffect(()=>{ if(review) reviewRef.current?.showModal(); },[review]);
+  const modeRef = useRef<HTMLDialogElement>(null);
+  const account = useBobAccount(vaultId);
+  const turbo = account.data?.turbo === true;
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const [walletSelection, setWalletSelection] = useState<string>();
   const [walletReviews, setWalletReviews] = useState<Record<string, { status: "sending" | "saved" | "dismissed" | "error"; error?: string }>>({});
@@ -508,7 +448,7 @@ export function AiChatWorkspace({
     const grew = messages.length > prevMsgCount.current;
     prevMsgCount.current = messages.length;
     if (!messages.length || !grew) return;
-    if (window.matchMedia("(min-width: 1024px)").matches) {
+    if (window.matchMedia("(min-width: 768px)").matches) {
       const thread = threadRef.current;
       if (thread) thread.scrollTop = thread.scrollHeight;
     } else {
@@ -547,14 +487,7 @@ export function AiChatWorkspace({
 
   const activeKindMeta =
     BOB_KINDS.find((k) => k.id === selectedAgent) ?? BOB_KINDS[0];
-  const profile = {
-    ...(OGLET_PROFILES.find((p) => p.id === selectedAgent) ?? OGLET_PROFILES[0]),
-    id: selectedAgent,
-    name: bobName,
-    role: `${activeKindMeta.label} · PayEven assistant`,
-    tagline: "",
-    prompts: ["Review my subscriptions", "Summarize my active virtual cards", "What bills are scheduled right now?", "How much am I earning in Yield?"],
-  };
+  const profile = { id: selectedAgent, name: bobName };
 
   const pendingProposals = snapshot.proposals.filter(
     (p) => p.status === "PENDING_APPROVAL"
@@ -575,18 +508,28 @@ export function AiChatWorkspace({
     }
   },[toolRequest,onToolLoaded]);
 
-  async function sendPrompt(raw: string) {
+  async function sendPrompt(raw: string, fromComposer = false) {
+    if (/\bS[A-Z2-7]{55}\b/i.test(raw)) {
+      setChatError("Remove the secret key. Bob only needs public Stellar addresses starting with G.");
+      return;
+    }
     const numeric=/^[\d,.]+$/.test(raw.trim());
     if(walletSelection && numeric && !currency){
       setChatError("Select an asset or switch to Naira.");
       return;
     }
     const text = walletSelection && numeric ? raw.trim()+" "+currency : raw.trim();
-    if (!text || requestRef.current) return;
+    if (!text || requestRef.current || account.busy) return;
     const request = new AbortController();
     requestRef.current = request;
     setChatError("");
-    try { sessionStorage.removeItem(blankKey); } catch {}
+    if (!temporaryChat) {
+      const activeThreadId = currentId.current ||= chatId();
+      try {
+        sessionStorage.setItem(storageKey, activeThreadId);
+        sessionStorage.removeItem(blankKey);
+      } catch {}
+    }
 
     const nowLabel = new Date().toLocaleTimeString([], {
       hour: "2-digit",
@@ -636,22 +579,55 @@ export function AiChatWorkspace({
       }
     }
 
+    const direct = /^(?:send|pay|transfer)\b/i.test(text);
+    const balance = /^(?:what(?:'s| is|s) |show |check )?(?:my )?(?:payeven |turbo )?(?:wallet )?balance\??$/i.test(text);
+    if ((turbo || account.source==="PayEven") && (direct || balance)) {
+      setThinking(true);
+      let answer = "";
+      try {
+        if (balance) {
+          const fresh = await account.refresh();
+          answer = fresh?.balance ? "PayEven Testnet wallet: "+fresh.balance+" XLM total, "+fresh.spendable+" XLM spendable before fees."
+            : fresh?.inactive ? "Your PayEven Testnet wallet needs funding." : "Wallet balance unavailable. Refresh in Wallet.";
+        } else if (!fromComposer || temporaryChat || activeCustomBob && !activeCustomBob.isPrimary || !account.data?.revision) {
+          answer = !account.data?.revision ? "Open payment mode and check your PayEven wallet. Nothing sent." : "Use a saved chat with the main Bob for PayEven payments. Nothing sent.";
+        } else if (!turbo) {
+          const revision = account.data.revision;
+          const preview = await payfairApi.bobPreview(vaultId,revision,text);
+          if(request.signal.aborted) return;
+          setReview({...preview,revision,requestId:chatId(),text});
+          answer = "PayEven wallet: "+preview.amount+" XLM requested. Review before sending.";
+        } else {
+          const p = await payfairApi.bobTransfer(vaultId,account.data.revision,chatId(),text);
+          answer = (p.status==="confirmed" ? "Confirmed on Stellar Testnet" : p.status==="failed" ? "Testnet payment failed" : "Pending confirmation. Do not resend")+
+            "\n"+p.amount+" XLM to "+p.destination+"\nTransaction: "+p.tx_hash;
+          void account.refresh();
+        }
+      } catch(e) {
+        answer = e instanceof Error ? e.message : "Could not verify the result. Check PayEven wallet history before retrying.";
+        void account.refresh();
+      } finally {
+        requestRef.current = null;
+        if (!request.signal.aborted) {
+          setMessages(prev=>[...prev,{id:"a_"+chatId(),role:"agent",agentId:selectedAgent,text:answer,timestamp:nowLabel}]);
+          setThinking(false);
+        }
+      }
+      return;
+    }
+
     const bill = /\b(?:pay|send|checkout)\b/i.test(text) && /\bsol(?:ana)?\b/i.test(text);
-    const conversion = /\b(?:convert|swap|exchange|bridge)\b/i.test(text) && /\b(?:btc|bitcoin|sol|solana|usdt|usdc)\b/i.test(text);
+    const conversion = /\b(?:convert|swap|exchange|bridge)\b/i.test(text) && /\b(?:xlm|btc|bitcoin|sol|solana|usdt|usdc)\b/i.test(text);
     if (conversion || bill) {
-      const match = text.match(/\b(?:convert|swap|exchange)\s+(?:(\d+(?:\.\d+)?)\s*)?(sol(?:ana)?|usdc)\s+(?:for|to|into)\s+(sol(?:ana)?|usdc)\b/i);
-      const swap = match && /^sol/i.test(match[2]) !== /^sol/i.test(match[3]) && !/\b(?:btc|bitcoin|usdt|bridge)\b/i.test(text)
-        ? {from:/^sol/i.test(match[2]) ? "SOL" as const : "USDC" as const,value:match[1] || ""} : undefined;
-      if (bill && !conversion) preparePayment();
       setWalletSelection(undefined);
-      const usd = text.match(/(?:\$|\bUSD\s*)(\d+(?:\.\d{1,2})?)(?!\d|[.,]\d)/i)?.[1];
+      const trade=parseSwap(text.replace(/\bUSD\b/gi,"USDC"));
+      const open=trade && fromComposer && !temporaryChat && (!activeCustomBob || activeCustomBob.isPrimary);
+      if(open)setSwap(trade);
       setMessages(prev => [...prev, {
         id: "a_" + Date.now(), role: "agent", agentId: selectedAgent, timestamp: nowLabel,
-        swap,
-        text: swap ? "Review the Devnet rate and minimum amount before signing in your wallet." : conversion
-          ? "I support SOL and USDC swaps on Solana Devnet. Try “Swap 0.01 SOL for USDC”. Other pairs and bridges aren’t available."
-          : "Review the bill amount and enter the recipient. Your selected wallet signs with its own Devnet SOL balance. Your PayEven balance stays unchanged.",
-        checkoutUsd: conversion ? undefined : usd || "",
+        text: open ? "Which wallet? This swaps test tokens only. USDC is a token, not US dollars." :
+          trade ? "Use a saved chat with the main Bob to choose your wallet." :
+          "For a Stellar Testnet quote, type Swap 10 XLM to USDC or Swap 5 USDC to XLM. Nothing sent.",
       }]);
       requestRef.current = null;
       return;
@@ -663,12 +639,21 @@ export function AiChatWorkspace({
       if (!isAmount) setWalletSelection(undefined);
       const reply = /^(?:show |check |list )?(?:my )?(?:connected|linked) wallets?(?: balances?)?\??$/i.test(text)
         ? {text:await walletSummary(snapshot.vault.id),actions:[]}
-        : await payfairApi.chatWithBob(snapshot.vault.id, text, request.signal, undefined, isAmount ? walletSelection : undefined);
+        : await payfairApi.chatWithBob(
+            snapshot.vault.id,
+            text,
+            request.signal,
+            undefined,
+            isAmount ? walletSelection : undefined,
+            temporaryChat
+          );
       if (request.signal.aborted) return;
       const buy = reply.actions.find(action=>action.kind==="buy_coin");
       if(buy?.kind==="buy_coin" && !buy.contract){setBuySymbol(buy.label.replace(/^Buy /i,"").toUpperCase());setWalletSelection(buy.token);selectNaira()}
       if (reply.actions.some(action => action.kind === "review_wallet") || /quote expired/i.test(reply.text)) setWalletSelection(undefined);
+      const review = reply.actions.find(a => a.kind === "review_project_draft");
       const agentMsg: ChatMessage = {
+        transferId: review?.kind === "review_project_draft" && review.draft.projectId.startsWith("direct_") ? review.draftId : undefined,
         id: `a_${Date.now() + 1}`,
         role: "agent",
         agentId: selectedAgent,
@@ -694,6 +679,27 @@ export function AiChatWorkspace({
       requestRef.current = null;
       if (!request.signal.aborted) setThinking(false);
     }
+  }
+
+  async function confirmPayEven(pin:string) {
+    if(!review || confirming) return;
+    setConfirming(true);
+    let result = "";
+    try {
+      if (account.data?.turbo || review.revision!==account.data?.revision || account.source!=="PayEven")
+        throw new Error("Payment settings changed. Review again.");
+      const p = await payfairApi.bobConfirm(vaultId,review.revision,review.requestId,review.text,review.maxFee,pin);
+      result = (p.status==="confirmed" ? "Confirmed on Stellar Testnet" : p.status==="failed" ? "Testnet payment failed" : "Pending confirmation. Do not resend")+
+        "\n"+p.amount+" XLM to "+p.destination+"\nTransaction: "+p.tx_hash;
+    } catch(e) {
+      result = (e instanceof Error ? e.message : "Could not verify this payment.")+" Check your PayEven wallet history before retrying.";
+    } finally {
+      setConfirming(false);
+      reviewRef.current?.close();
+      void account.refresh();
+    }
+    setMessages(prev=>[...prev,{id:"a_"+chatId(),role:"agent",agentId:selectedAgent,text:result,
+      timestamp:new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}]);
   }
 
   async function approveWallet(action: Extract<ChatAction, { kind: "review_wallet" }>) {
@@ -755,9 +761,10 @@ export function AiChatWorkspace({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--pe-card)]">
+      {swap && <StellarSwap key={snapshot.vault.stellarPublicKey} id={vaultId} address={snapshot.vault.walletMode==="FREIGHTER"?snapshot.vault.stellarPublicKey:""} native={account.data} initial={swap} close={()=>{setSwap(undefined);void account.refresh();}}/>}
       {/* Header + Agent Switcher Bar */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex max-h-[22dvh] shrink-0 flex-wrap items-center justify-between gap-2 overflow-y-auto px-4 py-2">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-[var(--pe-ink)]">
             {activeCustomBob && !activeCustomBob.isPrimary
@@ -804,28 +811,15 @@ export function AiChatWorkspace({
               Back to Main Bob
             </button>
           )}
-          <span className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3 py-1.5 text-xs text-[var(--pe-muted)]">
-            {snapshot.vault.autonomyMode === "TURBO" ? (
-              <>
-                <Lightning size={13} weight="fill" className="text-[var(--pe-accent)]" />
-                <span className="font-medium text-[var(--pe-ink)]">Signed Turbo</span>
-              </>
-            ) : (
-              <>
-                <ShieldCheck size={13} weight="fill" className="text-[var(--pe-accent)]" />
-                <span className="font-medium text-[var(--pe-ink)]">Ask first</span>
-              </>
-            )}
-          </span>
         </div>
       </div>
 
       {/* Main 12-Col Chat Stage + Right Inspector Rail (Agentix Screen 3 layout) */}
-      <div className="min-w-0">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* Center Conversation Stage: native 60fps document scroll on mobile, inner scroll on desktop */}
-        <section className="pe-chat-stage pe-glass-panel flex min-h-[calc(100dvh-13rem)] flex-col rounded-[20px] min-w-0 lg:h-[calc(100dvh-9rem)] lg:overflow-hidden">
+        <section className="pe-chat-stage flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden">
           {/* Stage Top Bar: Active Bob + Inline Rename + 5-Kind Switcher + New Chat */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--pe-border)] px-5 py-3.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--pe-border)] px-4 py-2">
             <div className="flex min-w-0 items-center gap-3">
               <OgletFace
                 agent={profile.id}
@@ -931,7 +925,37 @@ export function AiChatWorkspace({
                 })}
               </div>
 
-              <BobTools choose={setInput} />
+              <button
+                type="button"
+                aria-pressed={temporaryChat}
+                disabled={thinking}
+                onClick={() => {
+                  setChatError("");
+                  setWalletSelection(undefined);
+                  setInput("");
+                  if (!temporaryChat) {
+                    setTemporaryChat(true);
+                    setMessages([]);
+                  } else {
+                    setTemporaryChat(false);
+                    const restored = sessions.find((t) => t.id === currentId.current) ?? sessions[0];
+                    if (restored) {
+                      loaded.current = restored.messages;
+                      setMessages(restored.messages);
+                    } else {
+                      loaded.current = [];
+                      setMessages([]);
+                    }
+                  }
+                }}
+                className={`pe-press inline-flex min-h-11 shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+                  temporaryChat
+                    ? "border-[var(--pe-accent)] bg-[var(--pe-accent)]/15 text-[var(--pe-ink)]"
+                    : "border-[var(--pe-border-strong)] bg-[var(--pe-card)] text-[var(--pe-muted)] hover:border-[var(--pe-accent)] hover:text-[var(--pe-ink)]"
+                }`}
+              >
+                <span>{temporaryChat ? "Temporary chat: On" : "Temporary chat"}</span>
+              </button>
               <button type="button" aria-haspopup="dialog"
                 onClick={() => historyRef.current?.showModal()}
                 className="pe-press inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--pe-muted)] hover:bg-[var(--pe-subtle)]">
@@ -940,7 +964,10 @@ export function AiChatWorkspace({
               </button>
               <button
                 type="button"
-                onClick={startNewChat}
+                onClick={() => {
+                  setTemporaryChat(false);
+                  startNewChat();
+                }}
                 disabled={thinking}
                 className="pe-press inline-flex min-h-11 shrink-0 whitespace-nowrap cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3 py-2 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
               >
@@ -950,8 +977,36 @@ export function AiChatWorkspace({
             </div>
           </div>
 
+          {temporaryChat && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 border-b border-[var(--pe-border)] bg-[var(--pe-subtle)] px-5 py-2 text-[11px] text-[var(--pe-muted)]"
+            >
+              <span>
+                Temporary chat is on. Messages, project context, and personalisation preferences will not be saved.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setTemporaryChat(false);
+                  const restored = sessions.find((t) => t.id === currentId.current) ?? sessions[0];
+                  if (restored) {
+                    loaded.current = restored.messages;
+                    setMessages(restored.messages);
+                  } else {
+                    loaded.current = [];
+                    setMessages([]);
+                  }
+                }}
+                className="font-medium text-[var(--pe-ink)] underline"
+              >
+                Turn off
+              </button>
+            </div>
+          )}
+
           {/* Center Body: native page scroll on mobile (generous bottom clearance above fixed pill composer), inner scroll on desktop */}
-          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-3 pb-44 sm:px-5 sm:pb-40 lg:overflow-y-auto lg:overscroll-contain lg:pt-4 lg:pb-6">
+          <div ref={threadRef} className="min-h-0 flex-1 px-4 pt-3 pb-36 sm:px-5 sm:pb-36 md:overflow-y-auto md:overscroll-contain md:pt-4 md:pb-6">
             {messages.length === 0 ? (
               <div className="flex min-h-full flex-col items-center justify-start py-1 text-center lg:justify-center lg:py-2">
                 <button
@@ -996,10 +1051,9 @@ export function AiChatWorkspace({
                 {orbPromptsOpen && (
                   <div className="mt-2.5 flex max-w-xl flex-wrap items-center justify-center gap-1.5 sm:mt-3 sm:gap-2">
                     {[
-                      "What is today's date?",
-                      "Which free trials are expiring soon?",
-                      "Check if my balance covers scheduled bills",
-                      "Draft a ₦25,000 monthly bill for Airtel Home Wi-Fi",
+                      "Create a project called Wedding Shoot.",
+                      "Draft 50 XLM each for Alex, Sam and Chris. Do not send.",
+                      "How much will I have left?",
                     ].map((p) => (
                       <button
                         key={p}
@@ -1016,8 +1070,10 @@ export function AiChatWorkspace({
             ) : (
               <div className="space-y-4">
                 <AnimatePresence initial={false}>
-                  {messages.map((msg) => {
+                  {messages.map((msg, index) => {
                     const isUser = msg.role === "user";
+                    const saved = !isUser && !msg.actions && (msg.transferId || /^(Direct transfer .*Stellar Testnet|You already approved this transfer\.)/.test(msg.text));
+                    const transfer = saved || msg.actions?.some(a => a.kind === "review_project_draft" && a.draft.projectId.startsWith("direct_"));
                     return (
                       <motion.div
                         key={msg.id}
@@ -1040,21 +1096,25 @@ export function AiChatWorkspace({
                         )}
 
                         <div
-                          className={`min-w-0 max-w-[88%] overflow-hidden rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+                          className={transfer ? "min-w-0 w-full max-w-[34rem] text-xs" : `min-w-0 max-w-[88%] overflow-hidden rounded-2xl px-4 py-3 text-xs leading-relaxed ${
                             isUser
                               ? "pe-focal-white font-medium"
                               : "border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-ink)]"
                           }`}
                         >
-                          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{msg.role === "agent" ? msg.text.split(/(Market data by CoinGecko)/g).map((part,i) =>
+                          {saved ? <SavedTransfer vaultId={vaultId} transferId={msg.transferId} messageId={msg.id}
+                            prompt={messages[index-1]?.role === "user" ? messages[index-1].text : ""}
+                            previousApproval={msg.text.startsWith("You already approved")}
+                            walletAddress={snapshot.vault.stellarPublicKey} onConnected={onWalletApproved} />
+                            : !transfer && <p className={"whitespace-pre-wrap break-words [overflow-wrap:anywhere]"}>{msg.role === "agent" ? msg.text.split(/(Market data by CoinGecko)/g).map((part,i) =>
                             part === "Market data by CoinGecko" ? <a key={i} className="underline underline-offset-2" href="https://www.coingecko.com/" target="_blank" rel="noreferrer">Price data by CoinGecko</a> : part
-                          ) : msg.text}</p>
+                          ) : msg.text}</p>}
 
-                          {msg.swap && <button type="button" className="mt-2 inline-flex min-h-11 items-center underline" onClick={() => openPayment({swap:msg.swap})}>Review swap →</button>}
-                          {msg.checkoutUsd !== undefined && <button type="button" className="mt-2 inline-flex min-h-11 cursor-pointer items-center underline" onFocus={preparePayment} onPointerEnter={preparePayment} onClick={() => openPayment({ usd: msg.checkoutUsd })}>Review SOL payment →</button>}
                           {msg.actions && msg.actions.length > 0 && (
-                            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--pe-border)] pt-2.5">
-                              {msg.actions.map((act) => act.kind === "review_wallet" ? (
+                            <div className={transfer ? "w-full" : "mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--pe-border)] pt-2.5"}>
+                              {msg.actions.map((act) => act.kind === "review_project_draft" ? (
+                                <ProjectDraftReview key={`${act.draftId}-v${act.draft.version}`} vaultId={vaultId} initialDraft={act.draft} walletAddress={snapshot.vault.stellarPublicKey} onConnected={onWalletApproved} />
+                              ) : act.kind === "review_wallet" ? (
                                 <div key={act.token} className="w-full space-y-2 rounded-xl border border-[var(--pe-border)] p-3">
                                   <p className="font-semibold">
                                     {act.draft.kind === "buy"
@@ -1157,13 +1217,13 @@ export function AiChatWorkspace({
             )}
           </div>
 
-          {/* Expanding Floating Pill Bubble Composer — compact pill at rest, spreads open when typing */}
+          {/* Message and payment controls */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              sendPrompt(input);
+              sendPrompt(input, true);
             }}
-            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:pointer-events-auto lg:static lg:inset-auto lg:z-auto lg:border-t lg:border-[var(--pe-border)] lg:bg-[var(--pe-card-solid)]/80 lg:px-5 lg:pt-3 lg:pb-4"
+            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pointer-events-auto md:static md:inset-auto md:z-auto md:border-t md:border-[var(--pe-border)] md:bg-[var(--pe-card-solid)]/80 md:px-5 md:pt-3 md:pb-4"
           >
             {historyError && <p role="alert" className="px-4 text-xs">{historyError}</p>}
             {chatError && (
@@ -1174,13 +1234,7 @@ export function AiChatWorkspace({
                 {chatError}
               </p>
             )}
-            <div
-              className={`pe-bob-composer pointer-events-auto mx-auto bg-[var(--pe-card-solid)] lg:backdrop-blur-xl ${
-                composerFocused || input.trim().length > 0
-                  ? "w-full max-w-full rounded-[26px] py-2.5 pr-2.5 pl-4"
-                  : "w-full max-w-[310px] rounded-full py-1.5 pr-2 pl-4 sm:max-w-[380px]"
-              }`}
-            >
+            <div className="pe-bob-composer pointer-events-auto mx-auto w-full max-w-4xl">
               <textarea
                 ref={composerRef}
                 rows={1}
@@ -1196,7 +1250,7 @@ export function AiChatWorkspace({
                 onFocus={(e) => {
                   setComposerFocused(true);
                   updateLookAtComposer(e.target.value.length);
-                  if (window.matchMedia("(min-width: 1024px)").matches) {
+                  if (window.matchMedia("(min-width: 768px)").matches) {
                     const thread = threadRef.current;
                     if (thread) {
                       window.setTimeout(() => {
@@ -1217,17 +1271,58 @@ export function AiChatWorkspace({
                   }
                 }}
               />
-              <button
-                type="submit"
-                disabled={!input.trim() || thinking}
-                aria-label="Send message"
-                className="pe-press flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--pe-accent)] text-[var(--pe-accent-ink)] transition-opacity hover:opacity-90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pe-accent)] focus-visible:ring-offset-2"
-              >
-                <PaperPlaneTilt size={16} weight="fill" />
-              </button>
+              <div className="flex items-center gap-1">
+                <BobTools choose={(question) => { setInput(question); composerRef.current?.focus(); }} />
+                <button type="button" aria-haspopup="dialog" disabled={busy}
+                  onClick={() => modeRef.current?.showModal()}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-2 text-xs font-medium text-[var(--pe-ink)] hover:bg-[var(--pe-subtle)]">
+                  {turbo ? <Lightning size={16} weight="fill" /> : <ShieldCheck size={16} />}
+                  {turbo ? "Turbo" : account.data ? "Ask first" : "Wallet"} <CaretDown size={12} />
+                </button>
+                <button type="submit" disabled={!input.trim() || thinking || account.busy} aria-label="Send message"
+                  className="pe-press ml-auto grid size-11 shrink-0 place-items-center rounded-full bg-[var(--pe-accent)] text-[var(--pe-accent-ink)] transition-opacity hover:opacity-90 disabled:opacity-40">
+                  <ArrowUp size={20} weight="bold" />
+                </button>
+              </div>
             </div>
           </form>
         </section>
+
+        <dialog ref={reviewRef} aria-label="Review PayEven transfer" onClose={()=>setReview(null)}
+          onCancel={e=>{ if(confirming) e.preventDefault(); }}
+          className="pe-modal m-auto max-h-[90dvh] w-[min(92vw,24rem)] overflow-y-auto rounded-2xl border border-[var(--pe-border)] bg-[var(--pe-card-solid)] p-5 text-[var(--pe-ink)] backdrop:bg-black/60">
+          {review && <form className="space-y-4 text-sm" onSubmit={e=>{
+            e.preventDefault();
+            const form=e.currentTarget;
+            const pin=String(new FormData(form).get("pin"));
+            form.reset();
+            void confirmPayEven(pin);
+          }}>
+            <h2 className="font-semibold">PayEven wallet / Stellar Testnet</h2>
+            <p className="text-2xl font-semibold">{review.amount} XLM</p>
+            <p>From <span className="block break-all font-mono text-xs">{review.address}</span></p>
+            <p>To <span className="block break-all font-mono text-xs">{review.destination}</span></p>
+            <p>Maximum fee: {review.maxFee} XLM</p>
+            <label className="block">App PIN
+              <input name="pin" autoComplete="off" required type="password" pattern="[0-9]{4}" inputMode="numeric" maxLength={4}
+                className="mt-1 block w-full rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-3"/>
+            </label>
+            <div className="flex justify-between gap-3">
+              <button type="button" disabled={confirming} onClick={()=>reviewRef.current?.close()}>Cancel</button>
+              <button disabled={confirming} className="min-h-11 rounded-xl bg-[var(--pe-accent)] px-4 font-semibold text-[var(--pe-accent-ink)]">{confirming?"Checking...":"Confirm and send"}</button>
+            </div>
+          </form>}
+        </dialog>
+
+        <dialog ref={modeRef} aria-label="Payment mode" onClose={()=>setModeView(v=>v+1)}
+          className="pe-modal m-auto max-h-[90dvh] overflow-y-auto w-[min(92vw,23rem)] rounded-2xl border border-[var(--pe-border)] bg-[var(--pe-card-solid)] p-5 text-[var(--pe-ink)] backdrop:bg-black/60"
+          onClick={e => { if (e.target === e.currentTarget) modeRef.current?.close(); }}>
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Payment mode</h2>
+            <button type="button" aria-label="Close payment mode" className="grid size-11 place-items-center" onClick={() => modeRef.current?.close()}><X size={18} /></button>
+          </div>
+          <BobAccountPanel key={modeView} account={account} chat />
+        </dialog>
 
         <dialog ref={historyRef} aria-labelledby="bob-history-title"
           className="pe-chat-history pe-modal m-auto max-h-[80dvh] w-[min(92vw,28rem)] overflow-y-auto rounded-2xl border border-[var(--pe-border-strong)] bg-[var(--pe-card-solid)] p-5 text-[var(--pe-ink)]">

@@ -3,14 +3,21 @@ import type { NextRequest } from "next/server";
 const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 async function proxy(request: NextRequest) {
-  const { hostname, origin, pathname, search } = request.nextUrl;
+  const { hostname, pathname, search } = request.nextUrl;
   const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "");
   if (process.env.NODE_ENV !== "development" || !loopback.has(hostname) || !apiBase) {
     return new Response(null, { status: 404 });
   }
 
   const requestOrigin = request.headers.get("origin");
-  if ((requestOrigin && requestOrigin !== origin) || request.headers.get("sec-fetch-site") === "cross-site") {
+  // Next normalises loopback IPs to localhost in nextUrl. Match the
+  // browser's exact Host (including its port), never a forwarded host.
+  const host = request.headers.get("host");
+  const port = request.nextUrl.port;
+  const localHost = [...loopback].some(name => host === (port ? name + ":" + port : name));
+  const expectedOrigin = request.nextUrl.protocol + "//" + host;
+  if (!localHost || (requestOrigin !== null && requestOrigin !== expectedOrigin) ||
+      request.headers.get("sec-fetch-site") === "cross-site") {
     return Response.json({ error: "Blocked by the local API origin policy." }, { status: 403 });
   }
 

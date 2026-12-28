@@ -1,4 +1,5 @@
 "use client";
+import { PinReset } from "./PinReset";
 
 import { useEffect, useState } from "react";
 import { startGoogleOAuth } from "../lib/googleOAuth";
@@ -440,6 +441,7 @@ export function ProfileSettingsPanel({
             <option value={0}>Only after signing out</option>
           </select>
         </label>
+        <PinReset label="Change app PIN" />
       </section>
 
       {/* 4. Notification Preferences */}

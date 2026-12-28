@@ -1,4 +1,4 @@
-import type { StellarAllowanceRequest, StellarAllowanceState, StellarPreparedAllowance, StellarAllowanceConfirmation } from "@payfair/shared";
+import type { StellarAllowanceRequest, StellarAllowanceState, StellarPreparedAllowance, StellarAllowanceConfirmation, StellarAllowanceRecordsResponse } from "@payfair/shared";
 import type {
   AuthSessionResponse,
   AuthUser,
@@ -9,10 +9,18 @@ import type {
   DashboardSnapshot,
   EmergencyModePreview,
   MultiWalletPortfolio,
+  PayoutAttemptRecord,
+  PayoutDraft,
+  ProjectAllocationEntry,
+  ProjectAllocationKind,
+  ProjectCollaborator,
+  ProjectInvoiceRecord,
+  ProjectRecord,
   TaskRecipient,
   TaskSchedule,
   TaskType,
   WalletChainId,
+  WalletReserveSnapshot,
   WeeklyReportSettings,
 } from "@payfair/shared";
 
@@ -220,9 +228,34 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 export type NairaRate = { rate:number; date:string; source:string; cached:boolean };
 // Share only concurrent reads for the same signed-in session. Never persist balances.
 const walletReads = new Map<string, Promise<MultiWalletPortfolio>>();
+export type BobPayment = {amount:string;destination:string;tx_hash:string;status:"confirmed"|"pending"|"failed";created_at:string};
+export type BobAccount = {address:string|null;revision?:string;turbo:boolean;inactive?:boolean;balance?:string;reserve?:string;assets?:WalletReserveSnapshot["assets"];spendable?:string;history:BobPayment[]};
+export type BobControl = {op:"create"|"fund"|"stop"} | {op:"enable";revision:string;pin:string};
+
 export const payfairApi = {
+  bobAccount(id:string) {
+    return apiFetch<BobAccount>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{cache:"no-store"});
+  },
+  bobControl(id:string,command:BobControl) {
+    return apiFetch<{ok:true}>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify(command)});
+  },
+  bobPreview(id:string,revision:string,text:string) {
+    return apiFetch<{address:string;destination:string;amount:string;maxFee:string}>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({op:"preview",revision,text})});
+  },
+  bobConfirm(id:string,revision:string,requestId:string,text:string,maxFee:string,pin:string) {
+    return apiFetch<BobPayment>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({op:"confirm",revision,requestId,text,maxFee,pin})});
+  },
+  bobExchange(id:string,revision:string,command:{op:"trustUSDC";pin:string}|{op:"swap";amount:string;from:"XLM"|"USDC"}|{op:"reviewSwap";pin:string;minimum:string;amount:string;from:"XLM"|"USDC"}) {
+    return apiFetch<BobPayment>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({...command,revision,requestId:crypto.randomUUID()})});
+  },
+  bobTransfer(id:string,revision:string,requestId:string,text:string) {
+    return apiFetch<BobPayment>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({op:"send",revision,requestId,text})});
+  },
   stellarAllowanceConfig(vaultId: string) {
     return apiFetch<{ configured: boolean; network: string; asset: string }>(`/api/vault/${vaultId}/stellar-allowances/config`);
+  },
+  stellarAllowanceRecords(vaultId: string) {
+    return apiFetch<StellarAllowanceRecordsResponse>(`/api/vault/${vaultId}/stellar-allowances/records`);
   },
   stellarAllowanceState(vaultId: string, contract: string) {
     return apiFetch<StellarAllowanceState>(`/api/vault/${vaultId}/stellar-allowances/state/${encodeURIComponent(contract)}`);
@@ -259,7 +292,8 @@ export const payfairApi = {
     message: string,
     signal?: AbortSignal,
     timezone?: string,
-    selection?: string
+    selection?: string,
+    temporaryChat?: boolean
   ) {
     const resolvedTz =
       timezone ||
@@ -267,10 +301,17 @@ export const payfairApi = {
         ? Intl.DateTimeFormat().resolvedOptions().timeZone
         : "UTC");
     let threadId: string | undefined;
-    try { threadId = sessionStorage.getItem("bob-current-" + vaultId) || undefined; } catch { /* Private browsing */ }
+    if (!temporaryChat) {
+      try { threadId = sessionStorage.getItem("bob-current-" + vaultId) || undefined; } catch { /* Private browsing */ }
+    }
     return apiFetch<BobChatReply>(`/api/vault/${encodeURIComponent(vaultId)}/chat`, {
       method: "POST",
-      body: JSON.stringify({ message, timezone: resolvedTz, selection, threadId }),
+      body: JSON.stringify({
+        message,
+        timezone: resolvedTz,
+        selection,
+        ...(temporaryChat ? { temporaryChat: true } : { threadId }),
+      }),
       signal,
     });
   },
@@ -322,6 +363,8 @@ export const payfairApi = {
     return apiFetch<{ user: AuthUser; pinAccess: "setup" | "unlock" | "ready" }>(`/api/auth/me${active ? "?active=1" : ""}`);
   },
 
+  requestPinCode() { return apiFetch<{ok:true}>("/api/auth/pin/request-reset",{method:"POST",body:"{}"}); },
+  resetPin(code:string,pin:string) { return apiFetch<{ok:true}>("/api/auth/pin/reset",{method:"POST",body:JSON.stringify({code,pin})}); },
   async submitPin(operation: "setup" | "unlock", pin: string) {
     const result = await apiFetch<{ user: AuthUser; snapshot?: DashboardSnapshot }>(`/api/auth/pin/${operation}?dashboard=1`, {
       method: "POST", body: JSON.stringify({ pin }),
@@ -746,5 +789,197 @@ export const payfairApi = {
     return apiFetch<{ weekKey: string; text: string; sentAt: string | null }>(
       `/api/vault/${encodeURIComponent(vaultId)}/weekly-report${query}`
     );
+  },
+
+  updateProjectPayoutDraft(
+    vaultId: string,
+    draftId: string,
+    payload: {
+      expectedVersion: number;
+      recipients: Array<{ collaboratorId?: string | null; name: string; stellarAddress: string; amountXlm: string }>;
+    }
+  ) {
+    return apiFetch<{ draft: PayoutDraft }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/payout-drafts/${encodeURIComponent(draftId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) }
+    );
+  },
+
+  getProjectPayoutDraft(vaultId: string, draftId: string) {
+    return apiFetch<{ draft: PayoutDraft }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/payout-drafts/${encodeURIComponent(draftId)}`
+    );
+  },
+
+  approveProjectPayoutDraft(vaultId: string, draftId: string, expectedVersion: number) {
+    return apiFetch<{ draft: PayoutDraft }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/payout-drafts/${encodeURIComponent(draftId)}/approve`,
+      { method: "POST", body: JSON.stringify({ expectedVersion }) }
+    );
+  },
+
+  cancelProjectPayoutDraft(vaultId: string, draftId: string) {
+    return apiFetch<{ draft: PayoutDraft }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/payout-drafts/${encodeURIComponent(draftId)}/cancel`,
+      { method: "POST" }
+    );
+  },
+
+  listProjects(vaultId: string) {
+    return apiFetch<{ projects: ProjectRecord[] }>(`/api/vault/${encodeURIComponent(vaultId)}/projects`);
+  },
+
+  createProject(vaultId: string, payload: { name: string; clientName?: string | null; notes?: string | null }) {
+    return apiFetch<{ project: ProjectRecord }>(`/api/vault/${encodeURIComponent(vaultId)}/projects`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listProjectCollaborators(vaultId: string, projectId: string) {
+    return apiFetch<{ collaborators: ProjectCollaborator[] }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/projects/${encodeURIComponent(projectId)}/collaborators`
+    );
+  },
+
+  addProjectCollaborator(
+    vaultId: string,
+    projectId: string,
+    payload: { name: string; role?: string | null; stellarAddress: string }
+  ) {
+    return apiFetch<{ collaborator: ProjectCollaborator }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/projects/${encodeURIComponent(projectId)}/collaborators`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  confirmProjectCollaborator(
+    vaultId: string,
+    projectId: string,
+    collaboratorId: string,
+    stellarAddress: string
+  ) {
+    return apiFetch<{ collaborator: ProjectCollaborator }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/projects/${encodeURIComponent(projectId)}/collaborators/${encodeURIComponent(collaboratorId)}/confirm`,
+      { method: "POST", body: JSON.stringify({ stellarAddress }) }
+    );
+  },
+
+  updateProjectCollaboratorAddress(
+    vaultId: string,
+    projectId: string,
+    collaboratorId: string,
+    stellarAddress: string
+  ) {
+    return apiFetch<{ collaborator: ProjectCollaborator; invalidatedDraftIds: string[] }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/projects/${encodeURIComponent(projectId)}/collaborators/${encodeURIComponent(collaboratorId)}`,
+      { method: "PATCH", body: JSON.stringify({ stellarAddress }) }
+    );
+  },
+
+  recordProjectAllocation(
+    vaultId: string,
+    projectId: string,
+    payload: { kind: ProjectAllocationKind; amountXlm: string; note?: string; idempotencyKey?: string }
+  ) {
+    return apiFetch<{ project: ProjectRecord; allocation: ProjectAllocationEntry; deduplicated: boolean }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/projects/${encodeURIComponent(projectId)}/allocations`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  listProjectAllocations(vaultId: string, projectId: string) {
+    return apiFetch<{ allocations: ProjectAllocationEntry[] }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/projects/${encodeURIComponent(projectId)}/allocations`
+    );
+  },
+
+  listProjectPayoutDrafts(vaultId: string, projectId?: string) {
+    const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return apiFetch<{ drafts: PayoutDraft[] }>(`/api/vault/${encodeURIComponent(vaultId)}/payout-drafts${q}`);
+  },
+
+  createProjectPayoutDraft(
+    vaultId: string,
+    payload: {
+      projectId: string;
+      recipients: Array<{ collaboratorId?: string | null; name: string; stellarAddress: string; amountXlm: string }>;
+    }
+  ) {
+    return apiFetch<{ draft: PayoutDraft }>(`/api/vault/${encodeURIComponent(vaultId)}/payout-drafts`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getStellarAccountSnapshot(vaultId: string, publicKey: string) {
+    return apiFetch<{ snapshot: WalletReserveSnapshot | null }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/stellar-account-snapshot?publicKey=${encodeURIComponent(publicKey)}`
+    );
+  },
+
+  preparePayoutTransaction(
+    vaultId: string,
+    draftId: string,
+    payload: { expectedVersion: number; sourceAccount: string }
+  ) {
+    return apiFetch<{ attempt: PayoutAttemptRecord; networkPassphrase: string }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/payout-drafts/${encodeURIComponent(draftId)}/prepare-tx`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  submitPayoutAttempt(vaultId: string, attemptId: string, signedXdr: string) {
+    return apiFetch<{ attempt: PayoutAttemptRecord }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/payout-attempts/${encodeURIComponent(attemptId)}/submit`,
+      { method: "POST", body: JSON.stringify({ signedXdr }) }
+    );
+  },
+
+  reconcilePayoutAttempt(vaultId: string, attemptId: string) {
+    return apiFetch<{ attempt: PayoutAttemptRecord }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/payout-attempts/${encodeURIComponent(attemptId)}/reconcile`,
+      { method: "POST" }
+    );
+  },
+
+  rejectPayoutAttempt(vaultId: string, attemptId: string, reason?: string) {
+    return apiFetch<{ attempt: PayoutAttemptRecord }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/payout-attempts/${encodeURIComponent(attemptId)}/reject`,
+      { method: "POST", body: JSON.stringify({ reason }) }
+    );
+  },
+
+  listPayoutAttempts(vaultId: string, projectId?: string) {
+    const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return apiFetch<{ attempts: PayoutAttemptRecord[] }>(`/api/vault/${encodeURIComponent(vaultId)}/payout-attempts${q}`);
+  },
+
+  createProjectInvoice(
+    vaultId: string,
+    projectId: string,
+    payload: { destinationAddress: string; amountXlm: string; clientLabel?: string | null; description?: string | null }
+  ) {
+    return apiFetch<{ invoice: ProjectInvoiceRecord }>(
+      `/api/vault/${encodeURIComponent(vaultId)}/projects/${encodeURIComponent(projectId)}/invoices`,
+      { method: "POST", body: JSON.stringify(payload) }
+    );
+  },
+
+  listProjectInvoices(vaultId: string, projectId?: string) {
+    const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+    return apiFetch<{ invoices: ProjectInvoiceRecord[] }>(`/api/vault/${encodeURIComponent(vaultId)}/invoices${q}`);
+  },
+
+  reconcileProjectInvoice(vaultId: string, invoiceId: string) {
+    return apiFetch<{
+      invoice: ProjectInvoiceRecord;
+      matched: boolean;
+      deduplicated: boolean;
+      notification: string | null;
+      ignoredReasons: string[];
+    }>(`/api/vault/${encodeURIComponent(vaultId)}/invoices/${encodeURIComponent(invoiceId)}/reconcile`, {
+      method: "POST",
+    });
   },
 };

@@ -6,6 +6,12 @@ export function stellarAllowanceReply(prompt: string): BobChatReply | null {
   const schedule = /\b(?:recurring|allowances?|schedule|scheduled|every|weekly|monthly|repeat|autopilot)\b/i.test(prompt);
   const payment = /\b(?:pay|payment|payments|send|transfer|allowances?|bill)\b/i.test(prompt);
   if (!stellar || !schedule || !payment) return null;
+  if (/\b(?:don['’]?t|do not|never|avoid|not)\s+(?:please\s+)?(?:pay|send|transfer|schedule|create|set up|prepare|enable)\b|\b(?:cancel|stop)\b/i.test(prompt)) {
+    return { text: "Understood. I haven't prepared a recurring payment.", actions: [] };
+  }
+  if (/^(?:what|how|why|explain|tell me about)\b/i.test(prompt.trim())) {
+    return { text: "Recurring Stellar payments let you set a recipient, amount, interval and spending limit. Your wallet must authorise the allowance, and you can revoke it. This feature uses Stellar Testnet.", actions: [] };
+  }
   const draft: StellarAllowanceDraft = {};
   const amount = prompt.match(/\b(\d+(?:\.\d{1,7})?)\s*XLM\b/i);
   if (amount) draft.paymentAmount = amount[1];

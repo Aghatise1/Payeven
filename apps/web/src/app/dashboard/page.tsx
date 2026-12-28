@@ -7,7 +7,7 @@ import "../workspace.css";
 export const metadata: Metadata = {
   title: "Dashboard",
   description:
-    "Manage PayEven virtual debit cards, automated bills, Yield, 7-chain wallets, and Bob AI.",
+    "Track project invoices, review crew payouts with Bob and check Stellar Testnet activity.",
 };
 
 export default function DashboardPage() {

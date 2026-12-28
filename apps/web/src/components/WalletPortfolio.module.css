@@ -1,0 +1,36 @@
+.wallet{width:min(100%,840px);margin:clamp(16px,3vw,36px) auto 64px;display:grid;grid-template-columns:minmax(0,1fr);gap:20px;color:var(--pe-ink);font-variant-numeric:tabular-nums}
+.heading,.line,.actions,.actions button,.detail summary{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.heading h2{font-size:1.65rem;font-weight:650;letter-spacing:-.04em}
+.heading span,.note,.token p,.token summary,.list .line span,.detail{font-size:.875rem;color:var(--pe-muted)}
+.heading span:before{content:"";display:inline-block;background:var(--pe-accent);width:8px;height:8px;border-radius:50%;margin-right:7px}
+.switcher{display:flex;width:min(100%,340px);background:var(--pe-subtle);padding:4px;border-radius:15px;border:1px solid var(--pe-border)}
+.switcher button{flex:1;border-radius:11px;min-height:44px;font-size:.88rem;font-weight:600;color:var(--pe-muted)}
+.switcher button[aria-pressed=true]{background:var(--pe-ink);color:var(--pe-card-solid)}
+.hero{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(115deg,#b8eafb,#81d4ee 65%,#69bde2);color:#092833;padding:clamp(18px,4vw,32px);border-radius:24px}
+.hero>svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1;opacity:.5;mask-image:linear-gradient(90deg,transparent 41%,black)}
+.line{font-size:.94rem;font-weight:550}
+.line button{display:grid;place-items:center;background:#ffffff75;width:44px;height:44px;border-radius:50%}
+.amount{font-weight:650;letter-spacing:-.05em;font-size:clamp(2rem,5vw,3.45rem);line-height:1.2;overflow-wrap:anywhere}
+.amount small{font-size:.53em;letter-spacing:-.02em}
+.hero p{font-size:.9rem;margin-top:6px;font-weight:500}
+.actions{margin-top:26px;justify-content:flex-start;flex-wrap:wrap}
+.actions button,.primary{font-size:.875rem;background:#0b2a37;color:white;border-radius:14px;padding:0 16px;min-height:44px;font-weight:600}
+.actions button+button{background:#ffffffa8;color:#092833}
+.primary{background:var(--pe-accent);color:var(--pe-accent-ink);justify-self:start}
+.wallet button:hover{filter:brightness(.93)}
+.wallet button:disabled{opacity:.6}
+.detail,.empty,.list{padding:clamp(16px,3vw,26px);background:var(--pe-card-solid);border:1px solid var(--pe-border);border-radius:20px;overflow-wrap:anywhere}
+.detail summary,.token summary{cursor:pointer}
+.detail summary,.detail b{color:var(--pe-ink);font-weight:600}
+.detail p,.empty p{margin:.6rem 0}
+.wallet h3{font-size:1.15rem;font-weight:650}
+.list .line{padding-bottom:15px}
+.token{display:grid;grid-template-columns:40px minmax(0,1fr) minmax(0,auto);align-items:center;gap:14px;border-top:1px solid var(--pe-border);padding:16px 0}
+.token strong{text-align:right;font-size:1.1rem}
+.token details span{font:13px monospace;user-select:all}
+.coin{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:#dcecff;color:#174a9c;font-size:.9rem;font-weight:700}
+.coin:has(svg){background:#151519;color:white}
+.note{padding-top:12px;border-top:1px solid var(--pe-border)}
+@media(max-width:540px){.wallet{gap:14px}.token{gap:8px;grid-template-columns:40px minmax(0,1fr) minmax(0,46%)}.token strong{font-size:.96rem}.token summary,.token p{font-size:.76rem}.actions button{padding:0 10px;gap:5px;font-size:.8rem}.hero>svg{opacity:.25}.amount{font-size:clamp(1.35rem,6.6vw,2rem)}.amount small{font-size:1rem}}
+@media(prefers-reduced-motion:no-preference){.spin{animation:spin 1s linear infinite}}
+@keyframes spin{to{transform:rotate(360deg)}}

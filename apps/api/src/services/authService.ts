@@ -10,7 +10,9 @@ import { getEmailProviderStatus, sendAccountCode, sendSecurityAlertEmail } from 
  */
 export interface AuthRepository {
   signUp(input: { name: string; username?: string; email: string; password: string; code?: string }): Promise<AuthSessionResponse>;
-  requestEmailCode(email: string, purpose: EmailCodePurpose): Promise<boolean>;
+  requestEmailCode(email: string, purpose: Exclude<EmailCodePurpose,"pin">): Promise<boolean>;
+  requestPinCode(user:AuthUser):Promise<boolean>;
+  resetPin(user:AuthUser,code:string,pin:string):Promise<boolean>;
   resetPassword(email: string, code: string, password: string): Promise<void>;
   sendAccountAlert(userId: string, title: string, text: string): Promise<void>;
   emailVerified(userId: string): Promise<boolean>;
@@ -69,7 +71,7 @@ export class LocalAuthService implements AuthRepository {
     this.codes = new AuthEmailCodes(db, emailCodeSecret);
   }
 
-  public async requestEmailCode(rawEmail: string, purpose: EmailCodePurpose): Promise<boolean> {
+  public async requestEmailCode(rawEmail: string, purpose: Exclude<EmailCodePurpose,"pin">): Promise<boolean> {
     if (!this.codes.enabled) return false;
     const email = rawEmail.trim().toLowerCase();
     const account = await this.db.db.prepare("SELECT email_verified_at, supabase_user_id, password_salt FROM users WHERE email = ?")
@@ -80,6 +82,30 @@ export class LocalAuthService implements AuthRepository {
       // Do not expose account existence or provider response details.
       void sendAccountCode(email, purpose, code).catch(() => {});
     }
+    return true;
+  }
+
+  public async requestPinCode(user:AuthUser) {
+    if (!this.codes.enabled || !await this.emailVerified(user.id)) return false;
+    const code = await this.codes.issue(user.email,"pin");
+    if (!code) return false;
+    return (await sendAccountCode(user.email,"pin",code)).sent;
+  }
+
+  public async resetPin(user:AuthUser,code:string,pin:string) {
+    if (!/^[0-9]{4}$/.test(pin) || !await this.emailVerified(user.id)) return false;
+    if (!await this.codes.consume(user.email,"pin",code)) return false;
+    const salt=crypto.randomBytes(16).toString("hex");
+    const hash=await hashPassword(pin,salt);
+    await this.db.db.transaction(async()=>{
+      await this.db.db.lockRow("users",user.id);
+      const updated=await this.db.db.prepare("UPDATE users SET pin_hash=?,pin_salt=?,pin_failures=0,pin_blocked_until=0 WHERE id=? AND email=? AND email_verified_at IS NOT NULL")
+        .run(hash,salt,user.id,user.email);
+      if(!updated.changes) throw new Error("Account changed.");
+      await this.db.db.prepare("UPDATE bob_test_wallets SET enabled_session=NULL,revision=? WHERE vault_id=?").run(crypto.randomUUID(),user.vaultId);
+      await this.db.db.prepare("DELETE FROM sessions WHERE user_id=?").run(user.id);
+    });
+    await this.sendAccountAlert(user.id,"App PIN changed","Your PIN changed. PayEven signed out all sessions and stopped XLM Turbo.");
     return true;
   }
 

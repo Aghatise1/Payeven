@@ -1,24 +1,27 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Outfit } from "next/font/google";
+import localFont from "next/font/local";
 import { RouteUtilities } from "@/components/RouteUtilities";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import "./globals.css";
 
-const geistSans = Geist({
+const geistSans = localFont({
+  src: "../../public/fonts/geist-latin-variable.woff2",
+  weight: "100 900",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
   preload: false,
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "../../public/fonts/geistmono-latin-variable.woff2",
+  weight: "100 900",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
   preload: false,
 });
 
-const outfitFont = Outfit({
+const outfitFont = localFont({
+  src: "../../public/fonts/outfit-latin-variable.woff2",
+  weight: "100 900",
   variable: "--font-outfit",
-  subsets: ["latin"],
   preload: false,
 });
 
@@ -27,21 +30,11 @@ const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://payeven.app").rep
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "PayEven — Autonomous Virtual Debit Cards, Bills & Multi-Chain Vault",
+    default: "PayEven | Crew payouts on Stellar Testnet",
     template: "%s | PayEven",
   },
-  description:
-    "PayEven isolates subscriptions across prepaid virtual debit cards, auto-cancels expiring free trials, automates utility bills, and tracks live CoinGecko crypto prices across 7 blockchains with Bob AI.",
-  keywords: [
-    "PayEven",
-    "virtual debit cards",
-    "subscription manager",
-    "Bob AI financial assistant",
-    "Stellar Soroban",
-    "Solana wallet",
-    "CoinGecko crypto prices",
-    "Nigerian bill payments",
-  ],
+  description: "Track a client invoice, split the shoot budget with Bob and review each crew payment before signing in Freighter.",
+  keywords: ["PayEven", "Stellar Testnet", "crew payouts", "project budgets", "Freighter", "XLM"],
   authors: [{ name: "Aghatise · PayEven Engineering", url: SITE_URL }],
   creator: "Aghatise · PayEven Engineering",
   publisher: "PayEven",
@@ -63,20 +56,13 @@ export const metadata: Metadata = {
     type: "website",
     url: SITE_URL,
     siteName: "PayEven",
-    title: "PayEven — Autonomous Virtual Debit Cards, Bills & Multi-Chain Vault",
-    description:
-      "Isolate subscriptions on prepaid virtual debit cards, automate bills and utilities, and manage 7-chain Testnet wallets with Bob AI and live CoinGecko pricing.",
+    title: "PayEven | Crew payouts on Stellar Testnet",
+    description: "Track a client invoice, split the shoot budget with Bob and review each crew payment before signing in Freighter.",
   },
   twitter: {
     card: "summary_large_image",
-    title: "PayEven — Autonomous Virtual Debit Cards, Bills & Multi-Chain Vault",
-    description:
-      "Prepaid virtual debit cards, trial shield, automated bills, and 7-chain Testnet wallets powered by Bob AI.",
-  },
-  other: {
-    "article:published_time": "2026-12-08T00:00:00Z",
-    "article:modified_time": "2026-12-08T18:00:00Z",
-    "article:author": "Aghatise · PayEven Engineering",
+    title: "PayEven | Crew payouts on Stellar Testnet",
+    description: "Track a client invoice, split the shoot budget with Bob and review each crew payment before signing in Freighter.",
   },
   manifest: "/manifest.webmanifest",
   appleWebApp: {
@@ -103,7 +89,8 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} ${outfitFont.variable}`}
       suppressHydrationWarning
     >
-      <body className="min-h-screen bg-[var(--pe-bg)] font-sans text-[var(--pe-ink)] antialiased">
+      {/* Grammarly injects data-gr-* attributes on body before hydration. */}
+      <body suppressHydrationWarning className="min-h-screen bg-[var(--pe-bg)] font-sans text-[var(--pe-ink)] antialiased">
         <ThemeProvider>
           <a
             href="#main-content"

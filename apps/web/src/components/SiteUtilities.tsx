@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowUp,
   ChatCircle,
-  Check,
   EnvelopeSimple,
   MagnifyingGlass,
   Phone,
@@ -23,62 +22,13 @@ export interface SearchItem {
 }
 
 const DEFAULT_SITE_ITEMS: SearchItem[] = [
-  {
-    id: "home",
-    title: "Home",
-    subtitle: "PayEven overview and interactive card preview",
-    category: "Page",
-    href: "/",
-  },
-  {
-    id: "dashboard",
-    title: "Dashboard",
-    subtitle: "Money made, money saved, yield chart, and app activity",
-    category: "App",
-    href: "/dashboard?tab=dashboard",
-  },
-  {
-    id: "cards",
-    title: "Cards",
-    subtitle: "Flower card deck for up to 10 Verve, Visa, Mastercard, and Amex cards",
-    category: "App",
-    href: "/dashboard?tab=cards",
-  },
-  {
-    id: "alerts",
-    title: "Alerts",
-    subtitle: "Pending freeze and sweep approvals",
-    category: "App",
-    href: "/dashboard?tab=alerts",
-  },
-  {
-    id: "bills",
-    title: "Bills",
-    subtitle: "Recurring utility bills, monthly payroll, and group batches",
-    category: "App",
-    href: "/dashboard?tab=bills",
-  },
-  {
-    id: "yield",
-    title: "Yield",
-    subtitle: "Yield earnings and verified transaction history",
-    category: "App",
-    href: "/dashboard?tab=yield",
-  },
-  {
-    id: "settings",
-    title: "Settings",
-    subtitle: "Stellar wallet, Standard plan, Turbo Mode agreement, and Kill Switch",
-    category: "App",
-    href: "/dashboard?tab=settings",
-  },
-  {
-    id: "faq",
-    title: "Frequently Asked Questions",
-    subtitle: "How virtual cards, Yield, and Ask-First safety work",
-    category: "Section",
-    href: "/#faq",
-  },
+  { id: "home", title: "PayEven", subtitle: "Stellar Testnet for freelance producers", category: "Page", href: "/" },
+  { id: "demo", title: "Try the demo", subtitle: "Wedding Shoot example", category: "Page", href: "/demo" },
+  { id: "chat", title: "Ask Bob", subtitle: "Draft and revise payments", category: "App", href: "/dashboard?tab=chat" },
+  { id: "projects", title: "Projects", subtitle: "Client invoices and crew payments", category: "App", href: "/dashboard?tab=projects" },
+  { id: "wallet", title: "Wallet", subtitle: "Check XLM and connect Freighter", category: "App", href: "/dashboard?tab=wallet" },
+  { id: "activity", title: "Activity", subtitle: "Review invoices and payout receipts", category: "App", href: "/dashboard?tab=activity" },
+  { id: "settings", title: "Settings", subtitle: "Account, PIN and security", category: "App", href: "/dashboard?tab=settings" },
 ];
 
 export function ScrollProgressBar() {
@@ -164,7 +114,7 @@ export function SearchModal({
             type="button"
             onClick={onClose}
             aria-label="Close search"
-            className="cursor-pointer rounded p-1 text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
+            className="min-h-11 min-w-11 grid place-items-center rounded text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
           >
             <X size={15} />
           </button>
@@ -277,12 +227,7 @@ export function FloatingUtilities() {
     pathname === "/signup" ||
     pathname.startsWith("/dashboard");
   const [showTop, setShowTop] = useState(false);
-  const [contactOpen, setContactOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [message, setMessage] = useState("");
-  const [status, setStatus] = useState<"idle" | "error" | "sent">("idle");
-  const [errorText, setErrorText] = useState("");
+  const contact = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     if (isImmersive) return;
@@ -300,35 +245,17 @@ export function FloatingUtilities() {
 
   if (isImmersive) return null;
 
-  function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    if (!name.trim() || !email.includes("@") || message.trim().length < 5) {
-      setStatus("error");
-      setErrorText("Enter your name, a valid email, and a short message.");
-      return;
-    }
-    setStatus("sent");
-    setErrorText("");
-    setName("");
-    setEmail("");
-    setMessage("");
-  }
-
   return (
     <div className="no-print fixed right-4 bottom-4 z-40 flex flex-col items-end gap-2.5">
-      {contactOpen && (
-        <div
-          role="dialog"
-          aria-label="Contact PayEven"
-          className="pe-modal mb-1 w-[310px] rounded-2xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] p-4 text-[var(--pe-ink)]"
-        >
+        <dialog ref={contact} aria-label="Contact PayEven"
+          className="m-auto max-h-[90dvh] w-[min(23rem,92vw)] overflow-auto rounded-2xl border border-[var(--pe-border-strong)] bg-[var(--pe-card-solid)] p-5 text-[var(--pe-ink)] shadow-xl backdrop:bg-black/60">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Contact PayEven</h3>
             <button
               type="button"
-              onClick={() => setContactOpen(false)}
+              onClick={() => contact.current?.close()}
               aria-label="Close contact panel"
-              className="cursor-pointer rounded p-1 text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
+              className="min-h-11 min-w-11 grid place-items-center rounded text-[var(--pe-muted)] hover:text-[var(--pe-ink)]"
             >
               <X size={15} />
             </button>
@@ -351,70 +278,22 @@ export function FloatingUtilities() {
             </a>
           </div>
 
-          {status === "sent" ? (
-            <div className="mt-3 flex items-start gap-2 rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-rail)] p-3 text-xs">
-              <Check size={15} weight="bold" className="mt-0.5 shrink-0" />
-              <div>
-                <p className="font-medium">Message received.</p>
-                <p className="mt-0.5 text-[var(--pe-muted)]">
-                  We reply within one business day.
-                </p>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleSend} className="mt-3 space-y-2.5">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="contact-name" className="text-[11px] font-medium">
-                  Name
-                </label>
-                <input
-                  id="contact-name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] px-2.5 py-1.5 text-xs outline-none"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label htmlFor="contact-email" className="text-[11px] font-medium">
-                  Email
-                </label>
-                <input
-                  id="contact-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] px-2.5 py-1.5 text-xs outline-none"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label htmlFor="contact-msg" className="text-[11px] font-medium">
-                  Message
-                </label>
-                <textarea
-                  id="contact-msg"
-                  rows={2}
-                  value={message}
-                  onChange={(e) => setMessage(e.target.value)}
-                  className="rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] px-2.5 py-1.5 text-xs outline-none"
-                />
-              </div>
-
-              {status === "error" && (
-                <p className="text-[11px] font-medium text-[var(--pe-ink)] underline">
-                  {errorText}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                className="pe-press w-full cursor-pointer rounded-lg bg-[var(--pe-invert-bg)] py-1.5 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90"
-              >
-                Send message
-              </button>
-            </form>
-          )}
-        </div>
-      )}
+          <form className="mt-4 space-y-3 text-sm" onSubmit={event=>{
+            event.preventDefault();
+            const fields=new FormData(event.currentTarget);
+            const body=String(fields.get("message")).trim()+"\n\n"+String(fields.get("name")).trim()+"\n"+fields.get("email");
+            window.location.href="mailto:hello@payeven.app?subject=PayEven%20support&body="+encodeURIComponent(body);
+          }}>
+            {["Name","Email","Message"].map(label=>{
+              const props={name:label.toLowerCase(),required:true,className:"block mt-1 w-full rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-bg)] p-3"};
+              return <label key={label} className="block">{label}
+                {label==="Message"?<textarea {...props} rows={4} maxLength={700} minLength={5}/>:<input {...props} maxLength={120} type={label==="Email"?"email":"text"}/>}
+              </label>;
+            })}
+            <p className="text-xs text-[var(--pe-muted)]">Review and send in your email app. Never include a PIN or wallet secret.</p>
+            <button type="submit" className="min-h-11 w-full rounded-xl bg-[var(--pe-invert-bg)] font-semibold text-[var(--pe-invert-ink)]">Open email draft</button>
+          </form>
+        </dialog>
 
       <div className="flex items-center gap-2">
         {showTop && (
@@ -430,10 +309,7 @@ export function FloatingUtilities() {
 
         <button
           type="button"
-          onClick={() => {
-            setContactOpen((v) => !v);
-            setStatus("idle");
-          }}
+          onClick={() => contact.current?.showModal()}
           aria-label="Open contact support"
           className="pe-press flex h-10 items-center gap-2 cursor-pointer rounded-full bg-[var(--pe-invert-bg)] px-4 text-xs font-semibold text-[var(--pe-invert-ink)] hover:opacity-90"
         >

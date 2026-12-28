@@ -150,6 +150,17 @@ const tablesSql = `
         PRIMARY KEY (email, purpose)
       );
 
+      CREATE TABLE IF NOT EXISTS bob_test_wallets (
+        vault_id TEXT PRIMARY KEY REFERENCES vaults(id) ON DELETE CASCADE,
+        address TEXT NOT NULL UNIQUE, encrypted_seed TEXT NOT NULL,
+        enabled_session TEXT, revision TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS bob_test_payments (
+        vault_id TEXT NOT NULL REFERENCES bob_test_wallets(vault_id) ON DELETE CASCADE,
+        request_id TEXT NOT NULL, destination TEXT NOT NULL, amount TEXT NOT NULL,
+        tx_hash TEXT NOT NULL UNIQUE, status TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (vault_id, request_id)
+      );
       CREATE TABLE IF NOT EXISTS bob_threads (
         vault_id TEXT NOT NULL REFERENCES vaults(id) ON DELETE CASCADE,
         thread_id TEXT NOT NULL,
@@ -319,6 +330,168 @@ const tablesSql = `
         updated_at TEXT NOT NULL,
         FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        client_name TEXT,
+        notes TEXT,
+        allocated_stroops TEXT NOT NULL DEFAULT '0',
+        savings_allocated_stroops TEXT NOT NULL DEFAULT '0',
+        committed_stroops TEXT NOT NULL DEFAULT '0',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS project_collaborators (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        role TEXT,
+        stellar_address TEXT NOT NULL,
+        verified INTEGER NOT NULL DEFAULT 0,
+        verified_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS project_allocations (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        amount_stroops TEXT NOT NULL,
+        status TEXT NOT NULL,
+        note TEXT NOT NULL,
+        idempotency_key TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS payout_drafts (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        thread_id TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'DRAFT',
+        asset TEXT NOT NULL DEFAULT 'XLM',
+        estimated_fee_stroops TEXT NOT NULL DEFAULT '0',
+        spendable_override_stroops TEXT,
+        approval_hash TEXT,
+        approved_version INTEGER,
+        approved_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS payout_draft_recipients (
+        id TEXT PRIMARY KEY,
+        draft_id TEXT NOT NULL,
+        collaborator_id TEXT,
+        name TEXT NOT NULL,
+        stellar_address TEXT NOT NULL,
+        amount_stroops TEXT NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (draft_id) REFERENCES payout_drafts(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS project_chat_context (
+        vault_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        active_project_id TEXT,
+        active_draft_id TEXT,
+        last_market_asset TEXT,
+        pending_preference_json TEXT,
+        pending_request_json TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (vault_id, thread_id),
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS bob_preferences (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        project_id TEXT,
+        pref_key TEXT NOT NULL,
+        pref_value TEXT NOT NULL,
+        sensitive INTEGER NOT NULL DEFAULT 0,
+        confirmed INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS payout_attempts (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        draft_id TEXT NOT NULL,
+        draft_version INTEGER NOT NULL,
+        approval_hash TEXT NOT NULL,
+        network TEXT NOT NULL DEFAULT 'STELLAR_TESTNET',
+        source_account TEXT NOT NULL,
+        expected_tx_hash TEXT NOT NULL,
+        unsigned_xdr TEXT NOT NULL,
+        memo_text TEXT NOT NULL,
+        max_fee_stroops TEXT NOT NULL,
+        charged_fee_stroops TEXT,
+        sequence TEXT NOT NULL,
+        time_bounds_max INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PREPARED',
+        submitted_tx_hash TEXT,
+        ledger INTEGER,
+        explorer_url TEXT,
+        verified_operations_json TEXT,
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (draft_id) REFERENCES payout_drafts(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS project_invoices (
+        id TEXT PRIMARY KEY,
+        vault_id TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        reference TEXT NOT NULL UNIQUE,
+        destination_address TEXT NOT NULL,
+        asset TEXT NOT NULL DEFAULT 'XLM',
+        amount_stroops TEXT NOT NULL,
+        client_label TEXT,
+        description TEXT,
+        status TEXT NOT NULL DEFAULT 'OPEN',
+        matched_tx_hash TEXT,
+        matched_operation_id TEXT,
+        matched_at TEXT,
+        explorer_url TEXT,
+        notification_sent INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS project_invoice_events (
+        network TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        vault_id TEXT NOT NULL,
+        invoice_id TEXT,
+        tx_hash TEXT NOT NULL,
+        status TEXT NOT NULL,
+        amount_stroops TEXT,
+        memo TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (network, operation_id)
+      );
     `;
 const migrations = [
       "ALTER TABLE users ADD COLUMN username TEXT",
@@ -347,6 +520,19 @@ const migrations = [
       "CREATE INDEX IF NOT EXISTS stored_receipts_vault ON stored_receipts(vault_id, created_at)",
       "CREATE INDEX IF NOT EXISTS stellar_allowances_vault ON stellar_allowances(vault_id, updated_at)",
       "CREATE INDEX IF NOT EXISTS stellar_allowance_events_vault ON stellar_allowance_events(vault_id, updated_at)",
+      "CREATE INDEX IF NOT EXISTS projects_vault ON projects(vault_id, updated_at)",
+      "CREATE INDEX IF NOT EXISTS project_collaborators_project ON project_collaborators(vault_id, project_id)",
+      "CREATE INDEX IF NOT EXISTS project_allocations_project ON project_allocations(vault_id, project_id, created_at)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS project_allocations_idemp ON project_allocations(vault_id, idempotency_key)",
+      "CREATE INDEX IF NOT EXISTS payout_drafts_project ON payout_drafts(vault_id, project_id, updated_at)",
+      "CREATE INDEX IF NOT EXISTS payout_draft_recipients_draft ON payout_draft_recipients(draft_id, position)",
+      "CREATE INDEX IF NOT EXISTS bob_preferences_vault ON bob_preferences(vault_id, project_id, pref_key)",
+      "ALTER TABLE project_collaborators ADD COLUMN verified_at TEXT",
+      "UPDATE project_collaborators SET verified = 0 WHERE verified = 1 AND (verified_at IS NULL OR TRIM(verified_at) = '')",
+      "ALTER TABLE project_chat_context ADD COLUMN pending_request_json TEXT",
+      "CREATE INDEX IF NOT EXISTS payout_attempts_draft ON payout_attempts(vault_id, draft_id, created_at)",
+      "CREATE INDEX IF NOT EXISTS payout_attempts_hash ON payout_attempts(expected_tx_hash)",
+      "CREATE INDEX IF NOT EXISTS project_invoices_project ON project_invoices(vault_id, project_id, created_at)",
 ];
 
 class ExistingDatabase {

@@ -6,6 +6,7 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
+    "./testnetSwap": { "types": "./dist/testnetSwap.d.ts", "import": "./dist/testnetSwap.js", "default": "./dist/testnetSwap.js" },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -16,6 +17,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@stellar/stellar-sdk": "^13.1.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {

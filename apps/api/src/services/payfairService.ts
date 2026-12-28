@@ -575,6 +575,11 @@ export class PayFairService {
     return Boolean(ledgerMatch);
   }
 
+  public async getTestnetWalletSnapshot(vaultId: string) {
+    const {stellar_public_key: address} = await this.getVaultRowOrThrow(vaultId);
+    return StrKey.isValidEd25519PublicKey(address) ? this.stellar.getTestnetAccountSnapshot(address) : null;
+  }
+
   public async getTestnetWalletBalance(vaultId: string): Promise<string | null> {
     const { stellar_public_key: address } = await this.getVaultRowOrThrow(vaultId);
     return StrKey.isValidEd25519PublicKey(address) ? this.stellar.getTestnetXlmBalance(address) : null;

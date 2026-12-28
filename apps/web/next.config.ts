@@ -2,6 +2,7 @@ import path from "node:path";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  devIndicators: false, // Keep the mobile composer controls accessible during local testing.
   poweredByHeader: false,
   transpilePackages: ["@payfair/shared"],
   outputFileTracingRoot: path.join(__dirname, "../../"),
