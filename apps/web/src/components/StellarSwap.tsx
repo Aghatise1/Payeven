@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from "react";
 import {createPortal} from "react-dom";
 import {payfairApi,type BobAccount} from "../lib/api";
+import {freighterSwapAccount} from "../lib/freighter";
 import {issuer,units,quoteSwap,submitSwap,type SwapInput,type SwapQuote} from "../lib/stellarSwap";
 
 type WalletName="Freighter"|"PayEven";
@@ -10,23 +11,11 @@ type Props={
   setupOnly?:boolean;inline?:boolean;refresh?:()=>Promise<BobAccount|undefined>;onReceipt?:(text:string)=>void;
 };
 export function StellarSwap(props:Props){
-  const key="bob-swap-wallet-"+props.id+"-"+(props.native?.turbo?"turbo":props.start);
-  const [choice,setChoice]=useState<WalletName>(()=>{
-    if(!props.inline || props.setupOnly)return props.start;
-    try{
-      const saved=sessionStorage.getItem(key);
-      if(saved==="Freighter" || saved==="PayEven")return saved;
-    }catch{/* Remember the active choice in this view only. */}
-    return props.start;
-  });
-  const wallet=props.setupOnly?"PayEven":props.inline && !props.address?"PayEven":props.inline && !props.native?.address && props.address?"Freighter":choice;
+  // The current mode selection wins over any choice made in an earlier chat.
+  const [override,setOverride]=useState<WalletName>();
+  const wallet=props.setupOnly?"PayEven":override??props.start;
   const enabled=props.native?.assets?.some(a=>a.code==="USDC" && a.issuer===issuer);
-  function change(next:WalletName){
-    setChoice(next);
-    try{sessionStorage.setItem(key,next);}catch{/* Storage may be disabled. */}
-  }
-  if(props.inline && !props.native && !props.address)return <p>Check your wallet connection before swapping.</p>;
-  if(props.setupOnly && enabled)return <p>USDC is enabled. Send the swap command again when you are ready. Nothing was swapped.</p>;
+  const change=(next:WalletName)=>setOverride(next);
   return <SwapReview key={wallet+props.address+(props.native?.revision??"")+String(enabled)} {...props} start={wallet} change={change}/>;
 }
 
@@ -34,7 +23,8 @@ function SwapReview({id,address:external,native,start:wallet,initial,close,inlin
   const [pin,setPin]=useState("");
   const [receipt,setReceipt]=useState("");
   const own=wallet==="PayEven";
-  const address=own?native?.address??"":external;
+  const [connected,setConnected]=useState<string>();
+  const address=own?native?.address??"":connected??"";
   const setup=own && !!native?.balance && !native.assets?.some(a=>a.code==="USDC" && a.issuer===issuer);
   const turbo=own && native?.turbo;
   const running=useRef(false);
@@ -60,7 +50,7 @@ function SwapReview({id,address:external,native,start:wallet,initial,close,inlin
     const frame=requestAnimationFrame(()=>card.current?.scrollIntoView({block:"nearest",behavior:"instant"}));
     return ()=>cancelAnimationFrame(frame);
   },[inline,quote,result,error]);
-  async function available(){
+  async function available(address:string){
     const [{snapshot},{projects}]=await Promise.all([payfairApi.getStellarAccountSnapshot(id,address),payfairApi.listProjects(id)]);
     if(!snapshot)throw Error("Check your Testnet account first.");
     // Conservatively retain all outstanding budgets, even if a payout is in review.
@@ -70,19 +60,25 @@ function SwapReview({id,address:external,native,start:wallet,initial,close,inlin
     },BigInt(snapshot.spendableStroops));
   }
   const unavailable=own && !native?.spendable;
-  async function price(){
-    if(!address || setup || unavailable || running.current)return;
+  async function price(interactive=true){
+    if(setup || unavailable || running.current)return;
     running.current=true;
     setBusy(true);setError("");
     try{
-      const availableUnits=own?units(native!.spendable!.replaceAll(",","")):await available();
-      const [priced]=await Promise.all([quoteSwap(address,input,availableUnits),own?null:import("@stellar/freighter-api")]);
+      // Access and pricing never request a signature. Bind both balance and XDR
+      // to the same live account, even if the project wallet was connected earlier.
+      if(!own)setConnected(undefined);
+      const source=own?native?.address:await freighterSwapAccount(interactive);
+      if(!source)return;
+      if(!own)setConnected(source);
+      const availableUnits=own?units(native!.spendable!.replaceAll(",","")):await available(source);
+      const priced=await quoteSwap(source,input,availableUnits);
       setQuote(priced);
     }catch(e){setError(e instanceof Error?e.message:"Quote unavailable.");}
     finally{setBusy(false);running.current=false;}
   }
   // Opening a conversation or switching wallets can only fetch a quote.
-  useEffect(()=>{if(inline && initial.amount)void price();},[]);
+  useEffect(()=>{if(inline && initial.amount)void price(false);},[]);
   async function run(){
     if(running.current)return;
     if(!setup && (!quote || Date.now()>=quote.expires*1000)){
@@ -103,7 +99,7 @@ function SwapReview({id,address:external,native,start:wallet,initial,close,inlin
       setReceipt(hash);setResult(status);
       onReceipt?.((setup?"USDC setup":input.amount+" "+input.from+" to "+to+" swap")+" on "+wallet+" Testnet: "+status+". Transaction: "+hash);
       if(setup && status==="confirmed" && refresh)await refresh();
-    }catch(e){setQuote(undefined);setError(e instanceof Error?e.message:"Check wallet history before retrying.");}
+    }catch(e){setQuote(undefined);if(!own)setConnected(undefined);setError(e instanceof Error?e.message:"Check wallet history before retrying.");}
     finally{running.current=false;setBusy(false);setPin("");}
   }
   const needsPin=setup || (own && !turbo && !!quote && seconds>0);
@@ -114,8 +110,13 @@ function SwapReview({id,address:external,native,start:wallet,initial,close,inlin
       <h2 className="text-sm font-semibold">{wallet}{turbo?" Turbo":""} &middot; Testnet</h2>
       <button className="min-h-11" disabled={busy} onClick={close}>{result?"Done":"Cancel"}</button>
     </div>
-    {inline && !setupOnly && !result && external && native?.address && <button className="mb-2 text-xs underline" disabled={busy}
+    {inline && !setupOnly && !result && (own || native?.address) && <button className="mb-2 text-xs underline" disabled={busy}
       onClick={()=>change(own?"Freighter":"PayEven")}>Use {own?"Freighter":"PayEven"}</button>}
+    {!own && <p className="mb-2 text-xs" role="status">
+      {connected ? <>Freighter account <strong>{connected.slice(0,6)}...{connected.slice(-6)}</strong>
+        {external && connected!==external && <span className="block">This differs from your saved project wallet. Check the address before signing.</span>}</>
+        : busy?"Checking your Freighter account...":"Connect Freighter for a quote. You approve the swap separately."}
+    </p>}
     {unavailable?<p className="py-3">Check your PayEven wallet balance before swapping.</p>:<>
     {quote?<div className="py-2">
       <p className="text-sm">{input.amount} {input.from} &rarr; estimated</p>
@@ -131,7 +132,7 @@ function SwapReview({id,address:external,native,start:wallet,initial,close,inlin
     <details className="my-2 text-xs text-[var(--pe-muted)]">
       <summary className="cursor-pointer">{quote?"Minimum "+quote.minimum+" "+to+" / fee up to 0.001 XLM":"Wallet and USDC issuer"}</summary>
       {quote && <p>Route {[input.from,...quote.route,to].join(" > ")} &middot; 0.5% tolerance</p>}
-      <p className="break-all py-2">Account {address}</p><p className="break-all">USDC issuer {issuer}</p>
+      {address && <p className="break-all py-2">Account {address}</p>}<p className="break-all">USDC issuer {issuer}</p>
     </details>
     {error && <p className="my-3 text-sm" role="alert">{error}</p>}
     {result && hash?<div role="status">
@@ -143,7 +144,7 @@ function SwapReview({id,address:external,native,start:wallet,initial,close,inlin
       </label>}
       {!setup && quote && <p className="my-3 text-xs">{seconds?"Valid for "+seconds+"s. "+(own?"":"Signing submits the swap."):"Quote expired."}</p>}
       <button className={primary} disabled={busy||(!setup&&!input.amount)||(needsPin && pin.length!==4)} onClick={()=>void run()}>
-        {busy?(!own&&quote?"Check Freighter...":quote||setup?"Processing...":"Getting quote..."):setup?"Enable USDC only":quote&&seconds?(own?"Confirm swap":"Review in Freighter"):"Get quote"}</button>
+        {busy?(!own&&quote?"Check Freighter...":quote||setup?"Processing...":"Getting quote..."):setup?"Enable USDC only":quote&&seconds?(own?"Confirm swap":"Review in Freighter"):!own && !connected?"Connect Freighter & get quote":"Get quote"}</button>
       {quote && <button disabled={busy} className="min-h-11 w-full text-sm" onClick={()=>setQuote(undefined)}>Edit amount</button>}
     </>}
     </>}

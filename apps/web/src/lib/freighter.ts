@@ -26,11 +26,12 @@ async function walletResponse<T>(request: Promise<T>, timeout: number): Promise<
   } finally { clearTimeout(timer); }
 }
 
-export async function connectFreighterExtension(): Promise<FreighterConnectResult> {
+export async function connectFreighterExtension(requestAccess=true): Promise<FreighterConnectResult> {
   try {
     const freighter = await import("@stellar/freighter-api");
     const current = await walletResponse(freighter.getAddress(),5000).catch(() => null);
     if (current?.address && !current.error) return { connected: true, publicKey: current.address };
+    if (!requestAccess) return {connected:false};
     const access = await walletResponse(freighter.requestAccess(), 25000);
     if (access.error || !access.address) {
       return { connected: false, error: "Unlock Freighter and allow PayEven to connect. " +
@@ -45,6 +46,22 @@ export async function connectFreighterExtension(): Promise<FreighterConnectResul
 export async function freighterNetwork() {
   const freighter = await import("@stellar/freighter-api");
   return walletResponse(freighter.getNetwork(), 7000);
+}
+
+export async function freighterSwapAccount(
+  interactive:boolean,
+  connect:(requestAccess:boolean)=>Promise<FreighterConnectResult> = connectFreighterExtension,
+  network:()=>Promise<{networkPassphrase?:string;error?:unknown}> = freighterNetwork
+) {
+  const current=await connect(interactive);
+  if (!current.connected || !current.publicKey) {
+    if (!interactive) return;
+    throw Error(current.error || "Connect Freighter to request a quote.");
+  }
+  const net=await network();
+  if(net.error || net.networkPassphrase!=="Test SDF Network ; September 2015")
+    throw Error("Switch Freighter to Stellar Testnet, then get a new quote.");
+  return current.publicKey;
 }
 
 export interface FreighterSignResult {
@@ -65,7 +82,7 @@ export async function signStellarTransactionWithFreighter(
     if (!current.connected) return { error:current.error };
 
     if (!current.publicKey || (address && current.publicKey !== address)) {
-      return { error: "Unlock Freighter and select the same account you reviewed." };
+      return { error: "The Freighter account changed. Nothing signed. Switch back to the reviewed account or start a new review." };
     }
     const network = await freighterNetwork();
     if (network.error || network.networkPassphrase !== networkPassphrase) {

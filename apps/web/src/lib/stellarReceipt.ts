@@ -34,9 +34,16 @@ export function parseStellarReceiptMessage(text: string): ParsedStellarReceipt |
   if (/^(?:Confirmed on Stellar Testnet|Swapped\b)/i.test(first)) status = "confirmed";
   else if (/failed/i.test(first)) status = "failed";
 
+  // Inline Ask First receipts store the result after the wallet name.
+  // Parse these before the generic "10 XLM to ..." transfer pattern.
+  const reviewed = /^(\d+(?:\.\d+)?) (XLM|USDC) to (USDC|XLM) swap on (Freighter|PayEven) Testnet: (confirmed|failed|unknown|pending)\.\s*Transaction: [0-9a-f]{64}$/i.exec(first);
+  if (reviewed) {
+    const recorded=reviewed[5].toLowerCase();
+    status=recorded==="confirmed"?"confirmed":recorded==="failed"?"failed":"pending";
+  }
   // Swap receipt format
   const swapMatch = /^(Swapped|Swap failed|Waiting for Stellar to confirm)\s+(.+?)\s+on Stellar Testnet/i.exec(first);
-  if (swapMatch || /Swapped\s+\d/i.test(first)) {
+  if (reviewed || swapMatch || /Swapped\s+\d/i.test(first)) {
     const amtMatch = /(\d+(?:\.\d+)?)\s*(XLM|USDC)/i.exec(first);
     return {
       status,
@@ -49,7 +56,7 @@ export function parseStellarReceiptMessage(text: string): ParsedStellarReceipt |
       totalAmount: amtMatch ? formatCleanAmount(amtMatch[1]) : "",
       asset: (amtMatch?.[2]?.toUpperCase() as "XLM" | "USDC") || "XLM",
       isSwap: true,
-      swapSummary: first,
+      swapSummary: reviewed ? reviewed[1]+" "+reviewed[2]+" to "+reviewed[3]+" via "+reviewed[4] : first,
       recipients: [],
       txHash,
     };

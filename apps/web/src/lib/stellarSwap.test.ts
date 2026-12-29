@@ -34,3 +34,25 @@ test("unsigned swap returns to the same account, honours limits and rejects miss
   row.source_asset_issuer=address;
   await assert.rejects(quoteSwap(address,input,10000n),/liquidity/);
 });
+import {freighterSwapAccount} from "./freighter";
+
+test("Ask First opens without requesting access and prices the account chosen in Freighter",async()=>{
+  const calls:boolean[]=[];
+  const address=Keypair.random().publicKey();
+  const connect=async(ask:boolean)=>{calls.push(ask);return ask?{connected:true,publicKey:address}:{connected:false};};
+  const testnet=async()=>({networkPassphrase:Networks.TESTNET});
+  assert.equal(await freighterSwapAccount(false,connect,testnet),undefined);
+  assert.equal(await freighterSwapAccount(true,connect,testnet),address);
+  assert.deepEqual(calls,[false,true]);
+  await assert.rejects(freighterSwapAccount(true,connect,async()=>({networkPassphrase:Networks.PUBLIC})),/Testnet/);
+  await assert.rejects(freighterSwapAccount(true,async()=>({connected:false,error:"Declined"}),testnet),/Declined/);
+});
+
+test("each new swap quote follows the current Testnet account",async()=>{
+  const first=Keypair.random().publicKey(),second=Keypair.random().publicKey();
+  let current=first;
+  const read=()=>freighterSwapAccount(false,async()=>({connected:true,publicKey:current}),async()=>({networkPassphrase:Networks.TESTNET}));
+  assert.equal(await read(),first);
+  current=second;
+  assert.equal(await read(),second);
+});

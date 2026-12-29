@@ -35,3 +35,13 @@ test("acknowledgements keep the receipt context without claiming unverified sett
   assert.equal(chatFollowUp("who did you pay?",[...history,{role:"user",text:"it worked"}])?.name,"Wedding");
   assert.doesNotMatch(chatFollowUp("it worked",[prompt])?.answer ?? "",/receipt|confirmed/i);
 });
+
+test("restored Ask First swaps retain wallet, pair and recorded outcome",()=>{
+  for(const wallet of ["Freighter","PayEven"]) for(const state of ["confirmed","failed","unknown","pending"]){
+    const receipt=parseStellarReceiptMessage("10 XLM to USDC swap on "+wallet+" Testnet: "+state+". Transaction: "+paid.hash);
+    assert.equal(receipt?.isSwap,true);
+    assert.equal(receipt.status,state==="unknown"?"pending":state);
+    assert.equal(receipt.swapSummary,"10 XLM to USDC via "+wallet);
+    assert.deepEqual(receipt.recipients,[]);
+  }
+});

@@ -1179,7 +1179,7 @@ export function AiChatWorkspace({
                               : "border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-ink)]"
                           }`}
                         >
-                          {swap && msg.id===swap.messageId ? <StellarSwap inline key={msg.id}
+                          {swap && msg.id===swap.messageId ? <StellarSwap inline key={msg.id+account.source+String(turbo)}
                             id={vaultId} address={snapshot.vault.walletMode==="FREIGHTER"?snapshot.vault.stellarPublicKey:""}
                             native={account.data} setupOnly={turbo} start={turbo?"PayEven":account.source} initial={swap.input}
                             refresh={account.refresh} close={()=>{setSwap(undefined);void account.refresh();}}
