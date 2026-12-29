@@ -9,7 +9,7 @@
 .hero{position:relative;isolation:isolate;overflow:hidden;background:linear-gradient(115deg,#b8eafb,#81d4ee 65%,#69bde2);color:#092833;padding:clamp(18px,4vw,32px);border-radius:24px}
 .hero>svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1;opacity:.5;mask-image:linear-gradient(90deg,transparent 41%,black)}
 .line{font-size:.94rem;font-weight:550}
-.line button{display:grid;place-items:center;background:#ffffff75;width:44px;height:44px;border-radius:50%}
+.hero .line button{display:grid;place-items:center;background:#ffffff75;width:44px;height:44px;border-radius:50%}
 .amount{font-weight:650;letter-spacing:-.05em;font-size:clamp(2rem,5vw,3.45rem);line-height:1.2;overflow-wrap:anywhere}
 .amount small{font-size:.53em;letter-spacing:-.02em}
 .hero p{font-size:.9rem;margin-top:6px;font-weight:500}
@@ -34,3 +34,13 @@
 @media(max-width:540px){.wallet{gap:14px}.token{gap:8px;grid-template-columns:40px minmax(0,1fr) minmax(0,46%)}.token strong{font-size:.96rem}.token summary,.token p{font-size:.76rem}.actions button{padding:0 10px;gap:5px;font-size:.8rem}.hero>svg{opacity:.25}.amount{font-size:clamp(1.35rem,6.6vw,2rem)}.amount small{font-size:1rem}}
 @media(prefers-reduced-motion:no-preference){.spin{animation:spin 1s linear infinite}}
 @keyframes spin{to{transform:rotate(360deg)}}
+
+.overview{display:grid;gap:16px;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);font-variant-numeric:tabular-nums}
+.overview .hero{padding:18px 24px;border-radius:20px}
+.overview .amount{font-size:clamp(1.6rem,3vw,2.65rem);margin-top:4px}
+.overview .actions{margin-top:16px}
+.overview .list{min-width:0;align-self:stretch}
+.overview h3{font-weight:600}
+.overview button:hover{filter:brightness(.94)}
+@media(max-width:1100px){.overview{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:540px){.overview .hero{padding:14px}.actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}.actions button{justify-content:center}}

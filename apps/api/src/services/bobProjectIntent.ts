@@ -1,5 +1,5 @@
 import { parseAddressPayments, projectCashFlow } from "./bobStellarRequests.js";
-import { calculateSplit, parseSplit } from "./bobSplit.js";
+import { calculateSplit, parseSplit, startReservePlan, reviseShares } from "./bobSplit.js";
 import type { BobChatReply, PayoutDraft, ProjectRecord } from "@payfair/shared";
 import {
   ProjectFinanceService,
@@ -547,6 +547,22 @@ export async function handleBobProjectIntent(params: {
       return reply((error instanceof Error ? error.message : "Check each address and XLM amount.") + " Nothing sent.");
     }
   }
+  try {
+    const split = startReservePlan(message);
+    if (split) {
+      const {reserve,pool} = calculateSplit(split);
+      if (threadId) await projects.setThreadContext(vaultId, threadId, {
+        pendingRequest: buildPendingRequest({kind:"split_preview",split,originalMessage:message,candidateProjectIds:[]},nowMs),
+        activeDraftId:null,
+      });
+      return reply("Planned reserve: "+formatStroopsToXlm(reserve)+" XLM ("+split.reserve+"%). "+
+        formatStroopsToXlm(pool)+" XLM remains before fees. No funds moved. "+
+        (threadId ? "Who should share the remainder?" : "Use a saved chat to continue."));
+    }
+  } catch (error) {
+    if (threadId) await projects.setThreadContext(vaultId,threadId,{pendingRequest:null});
+    return reply(error instanceof Error ? error.message : "Check the amount and reserve.");
+  }
   const cashFlow = projectCashFlow(message);
   if (cashFlow) return reply(cashFlow);
   const freshSplit = /\b(?:split|divide|share|distribute|allocate)\b/i.test(message) && message.includes("%") && /\bxlm\b/i.test(message);
@@ -574,7 +590,7 @@ export async function handleBobProjectIntent(params: {
   const reserveEdit = message.match(/^(?:actually[,\s]+)?(?:reserve|set aside|keep|save|hold back)\s+(\d+(?:\.\d+)?)\s*%(?:\s+instead)?(?:\s+(?:for|before|of)\b[^%]*)?[.!?]*$/i);
   const recap = /^(?:how much (?:will|does|would) (?:everyone|each person|each of them|they|each) (?:receive|get)|show (?:me )?(?:the |my )?(?:updated |revised )?split)(?: now)?[?.!]*$/i.test(message);
   const coverage = /^(?:do i have enough(?: in my wallet)?(?: to cover (?:this|it|the split))?|can (?:i|my wallet) cover (?:this|it|the split))[?.!]*$/i.test(message);
-  const prepare = message.replace(/,?\s+(?:but\s+)?(?:don't|do not|dont) send(?: anything)?[.!]*$/i, "").match(/^(?:prepare|draft) (?:the |these )?(?:payments|payouts|split) for (?:my )?review(?: (?:in|for) (.+?))?[\s,.!]*$/i);
+  const prepare = message.replace(/^prepare their (?:payments|payouts)[.!]?$/i,"Prepare payments for review").replace(/,?\s+(?:but\s+)?(?:don't|do not|dont) send(?: anything)?[.!]*$/i, "").match(/^(?:prepare|draft) (?:the |these )?(?:payments|payouts|split) for (?:my )?review(?: (?:in|for) (.+?))?[\s,.!]*$/i);
 
   // 0a. Resume, cancel, expire, or clear pending project-disambiguation request in this thread
   if (threadId && !temporaryChat) {
@@ -603,6 +619,28 @@ export async function handleBobProjectIntent(params: {
           await projects.setThreadContext(vaultId, threadId, { pendingRequest: null });
           if (thanks) return reply("You’re welcome.");
           if (acknowledged || reserveEdit || recap || coverage || prepare) return reply("That split expired. Please repeat the amount and shares.");
+        } else if (/^(?:cancel everything|cancel (?:the |this )?(?:preview|split))[.!]?$/i.test(message)) {
+          await projects.setThreadContext(vaultId,threadId,{pendingRequest:null});
+          return reply("Cancelled this split preview. Nothing sent. Existing payments and other drafts are unchanged.");
+        } else if (/^how much (?:will|would) I have left[?.!]?$/i.test(message)) {
+          const {reserve,pool}=calculateSplit(plan);
+          return reply(plan.shares.length
+            ? "After the "+formatStroopsToXlm(pool)+" XLM crew payout, "+formatStroopsToXlm(reserve)+" XLM would remain as your reserve before fees. Nothing sent."
+            : formatStroopsToXlm(pool)+" XLM available to split, with "+formatStroopsToXlm(reserve)+" XLM reserved in the preview.");
+        } else if (/^(?:(?:split|divide|share) .+ equally[.!]?|(?:actually[,\s]+)?(?:give|allocate) .+%[.!]?)$/i.test(message)) {
+          try {
+            const split = reviseShares(plan,message);
+            if (!split) return reply("Please specify the crew names and their shares.");
+            const preview = calculateSplit(split);
+            await projects.setThreadContext(vaultId,threadId,{
+              pendingRequest:buildPendingRequest({...pending,split,shareOffer:undefined},nowMs),
+            });
+            return reply(preview.text);
+          } catch (error) {
+            return reply(error instanceof Error ? error.message : "Please check the shares.");
+          }
+        } else if (!plan.shares.length && (prepare || recap || coverage || accepted || acknowledged)) {
+          return reply("Who should share the remainder? Give the names and shares first. Nothing sent.");
         } else if (thanks || declined) {
           await setOffer("closed");
           return reply(thanks ? "You’re welcome." : "Okay. I’ll leave the preview unchanged.");

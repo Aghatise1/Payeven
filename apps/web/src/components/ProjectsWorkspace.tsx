@@ -10,7 +10,7 @@ import type {
   ProjectRecord,
   WalletReserveSnapshot,
 } from "@payfair/shared";
-import { payfairApi } from "@/lib/api";
+import { ApiRequestError, payfairApi, type ProjectJob } from "@/lib/api";
 import {
   connectFreighterExtension,
   signStellarTransactionWithFreighter,
@@ -64,6 +64,43 @@ export function ProjectsWorkspace({
 
   // Savings earmark form
   const [savingsAmount, setSavingsAmount] = useState("200");
+
+  const [jobs,setJobs] = useState<ProjectJob[]>([]);
+  const [jobsError,setJobsError] = useState("");
+  const native = jobs.find(j=>j.projectId===selectedId);
+  useEffect(()=>{
+    let stopped=false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const list=await payfairApi.projectJobs(vaultId);
+        if(stopped) return;
+        setJobs(list);
+        setJobsError("");
+        if(!list.some(j=>["scheduled","processing","pending"].includes(j.state))) return;
+      } catch (err) {
+        if (stopped) return;
+        if (err instanceof ApiRequestError && err.status===404) {
+          setJobsError("Automatic payouts are unavailable. Refresh after the PayEven API is updated.");
+          return;
+        }
+        setJobsError("Could not refresh PayEven payouts. Check wallet activity before sending again.");
+      }
+      timer=setTimeout(refresh,10000);
+    }
+    void refresh();
+    return ()=>{stopped=true;clearTimeout(timer);};
+  },[vaultId]);
+  async function cancelScheduled(job:ProjectJob) {
+    setBusy(true);
+    setError("");
+    try {
+      await payfairApi.cancelProjectPay(vaultId,job.id);
+      setJobs(await payfairApi.projectJobs(vaultId));
+      setStatusMsg("Payout cancelled. To change the plan, send Bob a new instruction with the same project name.");
+    } catch {setError("Could not confirm cancellation. Refresh and check before retrying.");}
+    finally {setBusy(false);}
+  }
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -400,11 +437,11 @@ export function ProjectsWorkspace({
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-[var(--pe-ink)]">Projects</h2>
           <p className="mt-1 text-xs text-[var(--pe-muted)]">
-            Track client invoices, confirm crew destinations, revise payout drafts, and sign on Stellar Testnet.
+            Paid a team with Bob? Select the project below to see each recipient and check the receipt. You can also cancel a scheduled payout here.
           </p>
         </div>
 
-        {/* Connected Signing Account & Server-Trusted Reserve Snapshot */}
+        {native ? <span className="text-sm font-semibold">PayEven wallet · Stellar Testnet</span> : <>
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3.5 py-2.5 text-xs">
           <div className="min-w-0">
             <p className="font-medium text-[var(--pe-ink)]">
@@ -437,7 +474,14 @@ export function ProjectsWorkspace({
             </button>
           )}
         </div>
+        </>}
       </div>
+      {jobsError && <p role="alert">{jobsError}</p>}
+      <details className="rounded-xl border border-[var(--pe-border)] p-4 text-sm">
+        <summary className="cursor-pointer font-semibold">How to pay a team with Turbo</summary>
+        <p className="my-2">In Ask Bob, enable Turbo and replace each placeholder with a full Testnet address. Send one message. Use “Pay now” for an immediate payment.</p>
+        <p className="rounded-lg bg-[var(--pe-subtle)] p-3">Create project Wedding. Pay in 30 minutes: Videographer 10 XLM [address], Caterer 10 XLM [address], Decorator 10 XLM [address], DJ 10 XLM [address]</p>
+      </details>
 
       {statusMsg && (
         <p role="status" className="rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-4 py-2.5 text-xs text-[var(--pe-ink)]">
@@ -458,11 +502,12 @@ export function ProjectsWorkspace({
             {loading ? (
               <p className="text-xs text-[var(--pe-muted)]">Loading projects…</p>
             ) : projects.length === 0 ? (
-              <p className="text-xs text-[var(--pe-muted)]">No projects yet. Create one below (e.g. Wedding Shoot).</p>
+              <p className="text-xs text-[var(--pe-muted)]">No projects yet. Start a PayEven project in Ask Bob, or create a manual project below for Freighter.</p>
             ) : (
               <div className="space-y-2">
                 {projects.map((p) => {
                   const active = p.id === selectedId;
+                  const job=jobs.find(j=>j.projectId===p.id);
                   return (
                     <button
                       key={p.id}
@@ -477,11 +522,11 @@ export function ProjectsWorkspace({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-semibold text-[var(--pe-ink)]">{p.name}</span>
                         <span className="font-mono text-xs font-semibold text-[var(--pe-ink)]">
-                          {p.id.startsWith("direct_") ? "Wallet" : p.availableXlm + " XLM"}
+                          {job ? job.total+" "+job.asset : p.id.startsWith("direct_") ? "Wallet" : p.availableXlm + " XLM"}
                         </span>
                       </div>
                       <p className="mt-0.5 text-[11px] text-[var(--pe-muted)]">
-                        Allocated {p.allocatedXlm} · Paid {p.committedXlm} · Savings {p.savingsAllocatedXlm}
+                        {job ? "PayEven · "+job.state : <>Allocated {p.allocatedXlm} · Paid {p.committedXlm} · Savings {p.savingsAllocatedXlm}</>}
                       </p>
                     </button>
                   );
@@ -494,7 +539,8 @@ export function ProjectsWorkspace({
             onSubmit={handleCreateProject}
             className="rounded-2xl border border-[var(--pe-border)] bg-[var(--pe-card)] p-4 space-y-3"
           >
-            <h3 className="text-sm font-semibold text-[var(--pe-ink)]">Create project</h3>
+            <h3 className="text-sm font-semibold text-[var(--pe-ink)]">Manual project with Freighter</h3>
+            <p className="text-xs text-[var(--pe-muted)]">Use this for client invoices and payouts you sign yourself. Skip this form for payments made through Bob.</p>
             <div>
               <label htmlFor="proj-name" className="block text-xs font-medium text-[var(--pe-muted)]">
                 Project name
@@ -531,8 +577,28 @@ export function ProjectsWorkspace({
         </div>
 
         {/* Right column: Selected project workspace */}
-        <div className="space-y-5 lg:col-span-8">
-          {!selectedProject ? (
+        <div className="min-w-0 space-y-5 lg:col-span-8">
+          {native ? (
+            <section className="space-y-4 rounded-2xl border border-[var(--pe-border)] bg-[var(--pe-card)] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-lg font-semibold">{native.name}</h3>
+                <span role="status" className="rounded-full bg-[var(--pe-subtle)] px-3 py-1 text-sm capitalize">{native.state}</span>
+              </div>
+              <p className="text-3xl font-semibold">{native.total} {native.asset}</p>
+              <p className="text-sm">PayEven wallet · Due {new Date(native.due).toLocaleString()}</p>
+              {native.rows.map(r=><div key={r.address} className="border-t border-[var(--pe-border)] pt-3">
+                <div className="flex flex-wrap justify-between gap-2 font-semibold"><span>{r.role}</span><span>{r.amount} {native.asset}</span></div>
+                <p className="break-all font-mono text-xs text-[var(--pe-muted)]">{r.address}</p>
+              </div>)}
+              {native.reason && <p className="text-sm">{native.reason}</p>}
+              {native.state==="scheduled" && <>
+                <p className="text-sm">Funds are checked when due. Stay signed in with Turbo on. You can close this tab. To edit the payout, cancel and send updated instructions.</p>
+                <button type="button" disabled={busy} onClick={()=>void cancelScheduled(native)} className="min-h-11 rounded-xl border border-[var(--pe-border-strong)] px-4 font-semibold">Cancel scheduled payout</button>
+              </>}
+              {["pending","processing"].includes(native.state) && <p>Checking payment status. Do not resend.</p>}
+              {native.hash && <a className="block break-all text-sm underline" href={"https://stellar.expert/explorer/testnet/tx/"+native.hash} target="_blank" rel="noreferrer">Check transaction on Stellar Expert · {native.hash}</a>}
+            </section>
+          ) : !selectedProject ? (
             <div className="rounded-2xl border border-[var(--pe-border)] bg-[var(--pe-card)] p-6 text-sm text-[var(--pe-muted)]">
               Create or select a project to manage client invoices, crew destinations, payout drafts, and savings earmarks.
             </div>

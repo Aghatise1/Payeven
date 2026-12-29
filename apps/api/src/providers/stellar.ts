@@ -40,6 +40,8 @@ export interface HorizonVerifiedTransaction {
     from: string;
     to: string;
     assetType: string;
+    assetCode?: string;
+    assetIssuer?: string;
     amountStroops: bigint;
   }>;
 }
@@ -256,21 +258,39 @@ export class StellarTestnetProvider {
           type: string;
           from?: string;
           to?: string;
+          funder?: string;
+          account?: string;
+          starting_balance?: string;
           asset_type?: string;
+          asset_code?: string;
+          asset_issuer?: string;
           amount?: string;
         }>;
       };
     };
     const operations = (opsJson._embedded?.records ?? [])
-      .filter((op) => op.type === "payment")
-      .map((op) => ({
-        id: String(op.id),
-        type: String(op.type),
-        from: String(op.from ?? ""),
-        to: String(op.to ?? ""),
-        assetType: String(op.asset_type ?? ""),
-        amountStroops: parseNonNegativeXlmToStroops(op.amount ?? "0"),
-      }));
+      .filter((op) => op.type === "payment" || op.type === "create_account")
+      .map((op) =>
+        op.type === "create_account"
+          ? {
+              id: String(op.id),
+              type: "create_account",
+              from: String(op.funder ?? ""),
+              to: String(op.account ?? ""),
+              assetType: "native",
+              amountStroops: parseNonNegativeXlmToStroops(op.starting_balance ?? "0"),
+            }
+          : {
+              id: String(op.id),
+              type: String(op.type),
+              from: String(op.from ?? ""),
+              to: String(op.to ?? ""),
+              assetType: String(op.asset_type ?? ""),
+              assetCode: op.asset_code ? String(op.asset_code) : undefined,
+              assetIssuer: op.asset_issuer ? String(op.asset_issuer) : undefined,
+              amountStroops: parseNonNegativeXlmToStroops(op.amount ?? "0"),
+            }
+      );
     return {
       hash: String(tx.hash),
       successful: Boolean(tx.successful),

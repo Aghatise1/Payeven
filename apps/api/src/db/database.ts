@@ -345,6 +345,16 @@ const tablesSql = `
         FOREIGN KEY (vault_id) REFERENCES vaults(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS bob_project_jobs (
+        id TEXT PRIMARY KEY, vault_id TEXT NOT NULL REFERENCES vaults(id) ON DELETE CASCADE,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        auth_hash TEXT NOT NULL, turbo_hash TEXT NOT NULL, revision TEXT NOT NULL,
+        command TEXT NOT NULL, due_at TEXT NOT NULL, state TEXT NOT NULL, reason TEXT
+      );
+      CREATE INDEX IF NOT EXISTS bob_jobs_due ON bob_project_jobs(state,due_at);
+      CREATE UNIQUE INDEX IF NOT EXISTS bob_jobs_active ON bob_project_jobs(project_id)
+        WHERE state IN ('scheduled','processing','submitted');
+
       CREATE TABLE IF NOT EXISTS project_collaborators (
         id TEXT PRIMARY KEY,
         vault_id TEXT NOT NULL,

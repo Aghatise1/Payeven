@@ -1774,6 +1774,33 @@ it("routes the producer split through saved chat without yield actions or mutati
   } finally { await server.close(); }
 });
 
+it("retains a reserve before recipients, splits exact stroops and clears the preview on cancellation", async () => {
+  const server = await startTestApiServer();
+  try {
+    const threadId = crypto.randomUUID();
+    const ask = async (message: string, thread = threadId) => {
+      const response = await fetch(server.baseUrl + "/api/vault/" + server.vaultId + "/chat", {
+        method:"POST", headers:server.headers, body:JSON.stringify({threadId:thread,message}),
+      });
+      assert.equal(response.status,200);
+      const result = await response.json();
+      assert.deepEqual(result.actions,[]);
+      return result.text as string;
+    };
+    assert.match(await ask("I received 1,000 XLM. Reserve 20%."), /200 XLM.*800 XLM/);
+    assert.match(await ask("Prepare their payments."), /names and shares/);
+    const equal = "Divide the remainder between Alex, John and Sarah equally.";
+    assert.doesNotMatch(await ask(equal,crypto.randomUUID()), /266\.666/);
+    assert.match(await ask(equal), /Alex: 266\.6666667.*John: 266\.6666667.*Sarah: 266\.6666666/s);
+    assert.match(await ask("Actually, give Alex 50%, John 30% and Sarah 20%."), /Alex: 400.*John: 240.*Sarah: 160/s);
+    assert.match(await ask("Give Alex 50%, John 20% and Sarah 20%."), /100%/);
+    assert.match(await ask("How much will I have left?"), /800 XLM.*200 XLM/);
+    assert.match(await ask("Prepare their payments."), /Create a project/);
+    assert.match(await ask("Cancel everything."), /Cancelled this split preview/);
+    assert.doesNotMatch(await ask("Show my split"), /Alex: 400/);
+  } finally { await server.close(); }
+});
+
 it("rounds split previews in stroops and requires an explicit project for a review-only draft", async () => {
   const { db, projects, snapshot } = await setup();
   try {

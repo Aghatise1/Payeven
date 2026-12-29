@@ -232,7 +232,40 @@ export type BobPayment = {amount:string;destination:string;tx_hash:string;status
 export type BobAccount = {address:string|null;revision?:string;turbo:boolean;inactive?:boolean;balance?:string;reserve?:string;assets?:WalletReserveSnapshot["assets"];spendable?:string;history:BobPayment[]};
 export type BobControl = {op:"create"|"fund"|"stop"} | {op:"enable";revision:string;pin:string};
 
+import { previousPayout, projectCommand } from "./projectChat";
+
+export type ProjectJob = {
+  id:string; projectId:string; name:string; due:string; state:string; reason?:string; hash?:string;
+  total:string; asset:string; rows:{role:string;amount:string;address:string}[];
+};
 export const payfairApi = {
+  async projectJobs(id:string) {
+    // Older local APIs serve balances but have no scheduled payout routes.
+    const health = await apiFetch<{projectPayouts?:boolean}>("/api/health",{cache:"no-store"});
+    if (health?.projectPayouts !== true) {
+      throw new ApiRequestError("Automatic project payouts are unavailable on this API.", 404);
+    }
+    return apiFetch<ProjectJob[]>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet/projects",{cache:"no-store"});
+  },
+  async projectPay(id:string,revision:string,text:string,requestId:string) {
+    // A hot-reloaded web client can be ahead of the running API. Never probe with a payment.
+    const token=getSavedAuthToken();
+    const unsupported="This server does not support automatic project payouts yet. Update or restart the PayEven API. No instruction was submitted.";
+    try {
+      const jobs=await payfairApi.projectJobs(id);
+      if (!Array.isArray(jobs)) throw new ApiRequestError(unsupported,404);
+      const blocked=previousPayout(text,jobs);
+      if(blocked) throw new ApiRequestError(blocked,409);
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status===404) throw new ApiRequestError(unsupported,404);
+      throw err;
+    }
+    if (getSavedAuthToken()!==token) throw new ApiRequestError("Session changed. No instruction was submitted.",409);
+    return apiFetch<ProjectJob>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({op:"projectPay",revision,text:projectCommand(text),requestId})});
+  },
+  cancelProjectPay(id:string,job:string) {
+    return apiFetch<{ok:true}>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({op:"cancelProjectPay",job})});
+  },
   bobAccount(id:string) {
     return apiFetch<BobAccount>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{cache:"no-store"});
   },
@@ -240,12 +273,12 @@ export const payfairApi = {
     return apiFetch<{ok:true}>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify(command)});
   },
   bobPreview(id:string,revision:string,text:string) {
-    return apiFetch<{address:string;destination:string;amount:string;maxFee:string}>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({op:"preview",revision,text})});
+    return apiFetch<{address:string;asset?:"XLM"|"USDC";destination:string;destinations?:string[];recipients?:Array<{destination:string;amount:string}>;amount:string;perRecipientAmount?:string;totalAmount?:string;maxFee:string}>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({op:"preview",revision,text})});
   },
   bobConfirm(id:string,revision:string,requestId:string,text:string,maxFee:string,pin:string) {
     return apiFetch<BobPayment>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({op:"confirm",revision,requestId,text,maxFee,pin})});
   },
-  bobExchange(id:string,revision:string,command:{op:"trustUSDC";pin:string}|{op:"swap";amount:string;from:"XLM"|"USDC"}|{op:"reviewSwap";pin:string;minimum:string;amount:string;from:"XLM"|"USDC"}) {
+  bobExchange(id:string,revision:string,command:{op:"turboSwap";text:string}|{op:"trustUSDC";pin:string}|{op:"swap";minimum:string;amount:string;from:"XLM"|"USDC"}|{op:"reviewSwap";pin:string;minimum:string;amount:string;from:"XLM"|"USDC"}) {
     return apiFetch<BobPayment>("/api/vault/"+encodeURIComponent(id)+"/bob-test-wallet",{method:"POST",body:JSON.stringify({...command,revision,requestId:crypto.randomUUID()})});
   },
   bobTransfer(id:string,revision:string,requestId:string,text:string) {

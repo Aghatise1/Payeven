@@ -121,3 +121,30 @@ test("a warm Google callback skips the health request and keeps the PIN gate", a
   assert.deepEqual(urls,[base + "/api/auth/google"]);
   assert.equal(context.window.localStorage.getItem("payeven_vault_id"), "existing");
 });
+
+test("a client ahead of the project API never probes with a payment", async () => {
+  const methods: string[] = [];
+  let missingRouteCalls=0;
+  const {api}=setup(async (url,init)=>{
+    if(String(url).endsWith("/projects")) missingRouteCalls++;
+    methods.push(init?.method ?? "GET");
+    return String(url).endsWith("/projects") ? new Response("Not found",{status:404}) : Response.json({ok:true});
+  });
+  await assert.rejects(api.projectPay("v","rev","Create project Wedding. Pay now: ...","id"),/No instruction was submitted/);
+  assert.equal(missingRouteCalls,0);
+  assert.ok(methods.length>0);
+  assert.ok(methods.every(method=>method==="GET"));
+});
+
+test("a supported project API receives exactly one payment instruction", async () => {
+  let posted=0;
+  const {api}=setup(async (url,init)=>{
+    if(init?.method==="POST") {
+      posted++;
+      return Response.json({state:"scheduled"});
+    }
+    return Response.json(String(url).endsWith("/projects")?[]:{ok:true,projectPayouts:true});
+  });
+  assert.equal((await api.projectPay("v","rev","placeholder","id")).state,"scheduled");
+  assert.equal(posted,1);
+});

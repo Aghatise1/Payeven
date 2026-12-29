@@ -12,11 +12,11 @@ export class DatabaseQueries {
   constructor(
     private readonly query: Query,
     readonly transaction: <T>(action: () => Promise<T>) => Promise<T>,
-    private readonly rowLockClause = "",
+    readonly engine: "sqlite" | "postgres" = "sqlite",
   ) {}
 
   async lockRow(table: "users" | "vaults", id: string): Promise<void> {
-    await this.prepare("SELECT id FROM " + table + " WHERE id = ?" + this.rowLockClause).get(id);
+    await this.prepare("SELECT id FROM " + table + " WHERE id = ?" + (this.engine === "postgres" ? " FOR UPDATE" : "")).get(id);
   }
 
   prepare(sql: string) {
@@ -132,5 +132,5 @@ export async function connectPostgres(connectionString: string, schemaSql: strin
     await pool.end();
     throw error;
   }
-  return { queries: new DatabaseQueries(query, transaction, " FOR UPDATE"), close: () => pool.end() };
+  return { queries: new DatabaseQueries(query, transaction, "postgres"), close: () => pool.end() };
 }

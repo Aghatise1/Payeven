@@ -1,4 +1,5 @@
 "use client";
+import {OverviewDashboard} from "./OverviewDashboard";
 import {WalletPortfolio} from "./WalletPortfolio";
 import {bobTools} from "./BobTools";
 import {clearConnections} from "@/lib/connectedWallets";
@@ -61,7 +62,6 @@ import { PinGate } from "./PinGate";
 import { PayEvenMark } from "./Navbar";
 import { OgletFace, type OgletAgentId } from "./OgletAgentCrew";
 import { OgletMiniBuddy } from "./OgletMiniBuddy";
-import { OverviewDashboard } from "./OverviewDashboard";
 import { SearchModal, type SearchItem } from "./SiteUtilities";
 import { useTheme } from "./ThemeProvider";
 
@@ -78,7 +78,6 @@ const AlertsInbox = dynamic(() => import("./AlertsInbox").then(module => module.
 const BudgetPrioritiesPanel = dynamic(() => import("./BudgetPrioritiesPanel").then(module => module.BudgetPrioritiesPanel), { loading: renderTabLoading });
 const ProfileSettingsPanel = dynamic(() => import("./ProfileSettingsPanel").then(module => module.ProfileSettingsPanel), { loading: renderTabLoading });
 const TaskStudio = dynamic(() => import("./TaskStudio").then(module => module.TaskStudio), { loading: renderTabLoading });
-const WalletHub = dynamic(() => import("./StellarWallet").then(module => module.StellarWallet), { loading: renderTabLoading });
 const ProjectsWorkspace = dynamic(() => import("./ProjectsWorkspace").then(module => module.ProjectsWorkspace), { loading: renderTabLoading });
 const StellarActivityPanel = dynamic(() => import("./StellarActivityPanel").then(module => module.StellarActivityPanel), { loading: renderTabLoading });
 
@@ -114,7 +113,7 @@ export function DashboardClient({ initial }: {
       chat: () => import("./AiChatWorkspace"),
       projects: () => import("./ProjectsWorkspace"),
       activity: () => import("./StellarActivityPanel"),
-      wallet: () => import("./StellarWallet"),
+      wallet: () => import("./WalletPortfolio"),
       alerts: () => import("./AlertsInbox"),
       agents: () => import("./AgentsStudio"),
       bills: () => import("./TaskStudio"),
@@ -188,6 +187,30 @@ export function DashboardClient({ initial }: {
     },
     []
   );
+
+  // Only read job outcomes. Leaving the app must not keep the PIN session active.
+  const jobsVault = snapshot?.vault.id;
+  useEffect(() => {
+    if (!jobsVault) return;
+    let closed = false;
+    const check = async () => {
+      if (closed || document.hidden) return;
+      try {
+        const jobs = await payfairApi.projectJobs(jobsVault);
+        if (closed) return;
+        const key = "payeven:last-project-result:" + jobsVault;
+        const result = jobs.find(j=>["confirmed","failed","expired","cancelled"].includes(j.state));
+        if (!result || localStorage.getItem(key) === result.id + result.state) return;
+        localStorage.setItem(key, result.id + result.state);
+        notify(result.name + " · " + result.total + " " + result.asset + " · " + result.state,
+          result.hash ? "https://stellar.expert/explorer/testnet/tx/" + result.hash : null);
+      } catch { /* Projects also shows the durable receipt when the session is ready. */ }
+    };
+    void check();
+    const timer = setInterval(check, 30000);
+    window.addEventListener("focus", check);
+    return () => { closed = true; clearInterval(timer); window.removeEventListener("focus", check); };
+  }, [jobsVault, notify]);
 
   // Load saved card and sidebar preferences.
   useEffect(() => {
@@ -700,8 +723,8 @@ export function DashboardClient({ initial }: {
     badge?: number;
   }> = [
     { id: "dashboard", label: "Dashboard", group: "workspace", icon: ChartLineUp },
-    { id: "alerts", label: "Approvals", group: "workspace", icon: Bell },
     { id: "chat", label: "Ask Bob", group: "workspace", icon: ChatCircleDots },
+    { id: "alerts", label: "Approvals", group: "workspace", icon: Bell },
     { id: "projects", label: "Projects", group: "workspace", icon: Receipt },
     { id: "wallet", label: "Wallet", group: "ops", icon: Wallet },
     { id: "bills", label: "Bills & Airtime", group: "ops", icon: Receipt },
@@ -1274,35 +1297,27 @@ export function DashboardClient({ initial }: {
               exit={reduceMotion ? undefined : { opacity: 0 }}
               transition={{ duration: 0.14, ease: [0.23, 1, 0.32, 1] }}
             >
-          {activeTab === "wallet" && <WalletPortfolio key={vault.id+vault.stellarPublicKey}
-            id={vault.id} external={vault.stellarPublicKey} managed={vault.walletMode==="DEMO_FRIENDBOT"}
-            connect={handleConnectFreighter} projects={()=>setActiveTab("projects")} busy={busy}
-            create={() => withBusy(async () => setSnapshot(await payfairApi.createTestnetWallet(vault.id)))} />}
-          {activeTab === "dashboard" && vault.stellarPublicKey && (
-            <WalletHub compact={activeTab === "dashboard"}
-              key={vault.stellarPublicKey || vault.id}
-              vaultId={vault.id}
-              address={vault.stellarPublicKey}
-              busy={busy}
-              connect={handleConnectFreighter}
-              create={() => withBusy(async () => setSnapshot(await payfairApi.createTestnetWallet(vault.id)))}
-              projects={() => setActiveTab("projects")}
-            />
-          )}
-          {activeTab === "dashboard" && <h2 className="my-5 text-lg font-semibold">Naira · Demo funds</h2>}
-          {activeTab === "dashboard" && (
-            <OverviewDashboard
-              snapshot={snapshot}
-              busy={busy}
-              onTopUp={handleTopUp}
-              onOpenNewCard={() => setCreateCardOpen(true)}
-              onRunScan={handleAgentScan}
-              onApproveProposal={handleRequestApproveProposal}
-              onRejectProposal={handleRejectProposal}
-              onChatWithAgent={openAgentChat}
-              onNavigateTab={(t) => setActiveTab(t)}
-              onSimulateIdleAndScan={handleSimulateIdleAndScan}
-            />
+          {(activeTab === "wallet" || activeTab === "dashboard") && (
+            <WalletPortfolio key={activeTab+vault.id+vault.stellarPublicKey}
+              renderOverview={activeTab==="dashboard" ? (wallet, panel) => (
+                <OverviewDashboard
+                  snapshot={snapshot}
+                  wallet={wallet}
+                  walletPanel={panel}
+                  busy={busy}
+                  onOpenNewCard={() => setCreateCardOpen(true)}
+                  onRunScan={handleAgentScan}
+                  onApproveProposal={handleRequestApproveProposal}
+                  onRejectProposal={handleRejectProposal}
+                  onChatWithAgent={openAgentChat}
+                  onNavigateTab={setActiveTab}
+                  onSimulateIdleAndScan={handleSimulateIdleAndScan}
+                />
+              ) : undefined}
+              chat={()=>setActiveTab("chat")}
+              id={vault.id} external={vault.stellarPublicKey} managed={vault.walletMode==="DEMO_FRIENDBOT"}
+              connect={handleConnectFreighter} projects={()=>setActiveTab("projects")} busy={busy}
+              create={() => withBusy(async () => setSnapshot(await payfairApi.createTestnetWallet(vault.id)))} />
           )}
 
           {activeTab === "chat" && (

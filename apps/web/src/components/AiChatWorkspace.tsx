@@ -1,12 +1,13 @@
 "use client";
 import {StellarSwap} from "./StellarSwap";
-import {parseSwap,type SwapInput} from "../lib/stellarSwap";
+import {issuer,parseSwap,type SwapInput} from "../lib/stellarSwap";
 import {BobAccountPanel, useBobAccount} from "./BobAccountPanel";
 import {BobTools} from "./BobTools";
 import {walletSummary} from "@/lib/connectedWallets";
 
 import { useStellarAllowance } from "./StellarAllowance";
 import { SavedTransfer } from "./SavedTransfer";
+import { parseStellarReceiptMessage, StellarReceiptCard } from "./StellarReceiptCard";
 import { ProjectDraftReview } from "./ProjectDraftReview";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -31,6 +32,7 @@ import {
   type AgentProposal,
   type DashboardSnapshot,
 } from "@payfair/shared";
+import { chatFollowUp, projectReply } from "../lib/projectChat";
 import { payfairApi } from "../lib/api";
 import { AgentOrbCanvas } from "./AgentOrbCanvas";
 import { OgletFace, type BobMood, type OgletAgentId } from "./OgletAgentCrew";
@@ -181,7 +183,7 @@ export function AiChatWorkspace({
   const [temporaryChat, setTemporaryChat] = useState(false);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const vaultId = snapshot.vault.id;
-  const [swap,setSwap]=useState<SwapInput>();
+  const [swap,setSwap]=useState<{input:SwapInput;messageId:string}>();
   const storageKey = "bob-current-"+vaultId;
   const blankKey = storageKey + ":blank";
   const [currency,setCurrency] = useState("NGN");
@@ -544,6 +546,7 @@ export function AiChatWorkspace({
       timestamp: nowLabel,
     };
 
+    setSwap(undefined);
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
 
@@ -579,13 +582,30 @@ export function AiChatWorkspace({
       }
     }
 
+    const projectOrder = /^(?:bob[, ]+)?(?:please\s+)?create (?:a )?(?:[a-z][a-z0-9 '’-]{0,59} )?project\b/i.test(text) && /\b(?:pay|send)\b/i.test(text);
     const direct = /^(?:send|pay|transfer)\b/i.test(text);
-    const balance = /^(?:what(?:'s| is|s) |show |check )?(?:my )?(?:payeven |turbo )?(?:wallet )?balance\??$/i.test(text);
-    if ((turbo || account.source==="PayEven") && (direct || balance)) {
+    const balance = /^(?:bob[,\s]+)?(?:what(?:['\u2019]s| is|s) |show (?:me )?|check |tell me )?(?:my )?(?:(?:current|available|payeven|turbo|wallet|xlm) )*balance[.?!]*$/i.test(text);
+    const nativeBalance = balance && (turbo || account.source==="PayEven" || /\b(?:payeven|turbo)\b/i.test(text));
+    const followUp=chatFollowUp(text,messages);
+    if (followUp || projectOrder || nativeBalance || ((turbo || account.source==="PayEven") && direct)) {
       setThinking(true);
       let answer = "";
       try {
-        if (balance) {
+        if (followUp?.answer) {
+          answer=followUp.answer;
+        } else if(followUp?.name) {
+          const jobs=await payfairApi.projectJobs(vaultId);
+          const job=jobs.find(j=>j.name.toLowerCase()===followUp.name?.toLowerCase());
+          answer=job ? projectReply(job,true) : "I couldn\u2019t find a payout for "+followUp.name+" in Projects.";
+        } else if (projectOrder) {
+          if (!fromComposer || temporaryChat || activeCustomBob && !activeCustomBob.isPrimary || !turbo || !account.data?.revision) {
+            answer="Use Turbo in a saved chat with the main Bob for automatic project payouts from PayEven. Freighter requires signing. Nothing scheduled.";
+          } else {
+            const j=await payfairApi.projectPay(vaultId,account.data.revision,text,chatId());
+            answer=projectReply(j);
+            void account.refresh();
+          }
+        } else if (balance) {
           const fresh = await account.refresh();
           answer = fresh?.balance ? "PayEven Testnet wallet: "+fresh.balance+" XLM total, "+fresh.spendable+" XLM spendable before fees."
             : fresh?.inactive ? "Your PayEven Testnet wallet needs funding." : "Wallet balance unavailable. Refresh in Wallet.";
@@ -596,11 +616,25 @@ export function AiChatWorkspace({
           const preview = await payfairApi.bobPreview(vaultId,revision,text);
           if(request.signal.aborted) return;
           setReview({...preview,revision,requestId:chatId(),text});
-          answer = "PayEven wallet: "+preview.amount+" XLM requested. Review before sending.";
+          const asset = preview.asset ?? "XLM";
+          const count = preview.recipients?.length ?? preview.destinations?.length ?? 1;
+          answer = count > 1
+            ? `PayEven wallet: ${preview.amount} ${asset} total across ${count} addresses requested. Review before sending.`
+            : `PayEven wallet: ${preview.amount} ${asset} requested. Review before sending.`;
         } else {
           const p = await payfairApi.bobTransfer(vaultId,account.data.revision,chatId(),text);
+          const isUsdc = p.destination.endsWith("|USDC");
+          const asset = isUsdc ? "USDC" : "XLM";
+          const cleanDest = isUsdc ? p.destination.slice(0, -5) : p.destination;
+          const parts = cleanDest.split(",").map(s=>s.trim()).filter(Boolean);
+          const destLabel = parts.length > 1
+            ? `${parts.length} addresses:\n` + parts.map(part => {
+                const [addr, amt] = part.split(":");
+                return amt ? `• ${addr} · ${amt} ${asset}` : `• ${addr}`;
+              }).join("\n")
+            : parts[0]?.split(":")[0] ?? cleanDest;
           answer = (p.status==="confirmed" ? "Confirmed on Stellar Testnet" : p.status==="failed" ? "Testnet payment failed" : "Pending confirmation. Do not resend")+
-            "\n"+p.amount+" XLM to "+p.destination+"\nTransaction: "+p.tx_hash;
+            "\n"+p.amount+" "+asset+" to "+destLabel+"\nTransaction: "+p.tx_hash;
           void account.refresh();
         }
       } catch(e) {
@@ -620,13 +654,42 @@ export function AiChatWorkspace({
     const conversion = /\b(?:convert|swap|exchange|bridge)\b/i.test(text) && /\b(?:xlm|btc|bitcoin|sol|solana|usdt|usdc)\b/i.test(text);
     if (conversion || bill) {
       setWalletSelection(undefined);
-      const trade=parseSwap(text.replace(/\bUSD\b/gi,"USDC"));
+      const trade=turbo?parseSwap(text):parseSwap(text.replace(/\bUSD\b/gi,"USDC"));
       const open=trade && fromComposer && !temporaryChat && (!activeCustomBob || activeCustomBob.isPrimary);
-      if(open)setSwap(trade);
+      // Only typed, complete commands may execute here. Rendering a message,
+      // restoring history and loading quotes must never start a swap.
+      if(open && turbo && parseSwap(text) && account.data?.revision){
+        const wallet=account.data;
+        if(wallet.assets?.some(a=>a.code==="USDC" && a.issuer===issuer)){
+          setThinking(true);
+          let answer="";
+          try{
+            const payment=await payfairApi.bobExchange(vaultId,account.data.revision,{op:"turboSwap",text});
+            const pair=trade.amount+" "+trade.from+" to "+(trade.from==="XLM"?"USDC":"XLM");
+            const status=payment.status==="confirmed"?"Swapped "+pair+" on Stellar Testnet.":
+              payment.status==="failed"?"Swap failed on Stellar Testnet. A fee may apply.":
+              "Waiting for Stellar to confirm "+pair+". Do not retry.";
+            answer=status+"\nPayEven wallet / Transaction: "+payment.tx_hash;
+          }catch(e){
+            answer=e instanceof Error?e.message:"Check PayEven wallet activity before retrying.";
+          }finally{
+            void account.refresh();
+            if(requestRef.current===request)requestRef.current=null;
+            if(!request.signal.aborted){
+              setMessages(prev=>[...prev,{id:"a_"+chatId(),role:"agent",agentId:selectedAgent,text:answer,timestamp:nowLabel}]);
+              setThinking(false);
+            }
+          }
+          return;
+        }
+      }
+      const messageId="a_"+chatId();
+      if(open)setSwap({input:trade,messageId});
       setMessages(prev => [...prev, {
-        id: "a_" + Date.now(), role: "agent", agentId: selectedAgent, timestamp: nowLabel,
-        text: open ? "Which wallet? This swaps test tokens only. USDC is a token, not US dollars." :
-          trade ? "Use a saved chat with the main Bob to choose your wallet." :
+        id: messageId, role: "agent", agentId: selectedAgent, timestamp: nowLabel,
+        text: open ? "Swap request for "+trade.amount+" "+trade.from+" to "+(trade.from==="XLM"?"USDC":"XLM")+" on Stellar Testnet." :
+          trade ? "Use a saved chat with the main Bob for a swap quote." :
+          turbo ? "Use both token names, for example Swap 10 USDC to XLM. Turbo executes complete commands immediately. Nothing sent." :
           "For a Stellar Testnet quote, type Swap 10 XLM to USDC or Swap 5 USDC to XLM. Nothing sent.",
       }]);
       requestRef.current = null;
@@ -689,8 +752,18 @@ export function AiChatWorkspace({
       if (account.data?.turbo || review.revision!==account.data?.revision || account.source!=="PayEven")
         throw new Error("Payment settings changed. Review again.");
       const p = await payfairApi.bobConfirm(vaultId,review.revision,review.requestId,review.text,review.maxFee,pin);
+      const isUsdc = p.destination.endsWith("|USDC");
+      const asset = isUsdc ? "USDC" : "XLM";
+      const cleanDest = isUsdc ? p.destination.slice(0, -5) : p.destination;
+      const parts = cleanDest.split(",").map(s=>s.trim()).filter(Boolean);
+      const destLabel = parts.length > 1
+        ? `${parts.length} addresses:\n` + parts.map(part => {
+            const [addr, amt] = part.split(":");
+            return amt ? `• ${addr} · ${amt} ${asset}` : `• ${addr}`;
+          }).join("\n")
+        : parts[0]?.split(":")[0] ?? cleanDest;
       result = (p.status==="confirmed" ? "Confirmed on Stellar Testnet" : p.status==="failed" ? "Testnet payment failed" : "Pending confirmation. Do not resend")+
-        "\n"+p.amount+" XLM to "+p.destination+"\nTransaction: "+p.tx_hash;
+        "\n"+p.amount+" "+asset+" to "+destLabel+"\nTransaction: "+p.tx_hash;
     } catch(e) {
       result = (e instanceof Error ? e.message : "Could not verify this payment.")+" Check your PayEven wallet history before retrying.";
     } finally {
@@ -762,7 +835,6 @@ export function AiChatWorkspace({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--pe-card)]">
-      {swap && <StellarSwap key={snapshot.vault.stellarPublicKey} id={vaultId} address={snapshot.vault.walletMode==="FREIGHTER"?snapshot.vault.stellarPublicKey:""} native={account.data} initial={swap} close={()=>{setSwap(undefined);void account.refresh();}}/>}
       {/* Header + Agent Switcher Bar */}
       <div className="flex max-h-[22dvh] shrink-0 flex-wrap items-center justify-between gap-2 overflow-y-auto px-4 py-2">
         <div>
@@ -1095,17 +1167,28 @@ export function AiChatWorkspace({
                           </div>
                         )}
 
+                        {(() => {
+                          const receipt = !isUser && !transfer && swap?.messageId !== msg.id && !saved
+                            ? parseStellarReceiptMessage(msg.text)
+                            : null;
+                          return (
                         <div
-                          className={transfer ? "min-w-0 w-full max-w-[34rem] text-xs" : `min-w-0 max-w-[88%] overflow-hidden rounded-2xl px-4 py-3 text-xs leading-relaxed ${
+                          className={transfer || swap?.messageId===msg.id || receipt ? "min-w-0 w-full max-w-[32rem] text-xs" : `min-w-0 max-w-[88%] overflow-hidden rounded-2xl px-4 py-3 text-xs leading-relaxed ${
                             isUser
                               ? "pe-focal-white font-medium"
                               : "border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] text-[var(--pe-ink)]"
                           }`}
                         >
-                          {saved ? <SavedTransfer vaultId={vaultId} transferId={msg.transferId} messageId={msg.id}
+                          {swap && msg.id===swap.messageId ? <StellarSwap inline key={msg.id}
+                            id={vaultId} address={snapshot.vault.walletMode==="FREIGHTER"?snapshot.vault.stellarPublicKey:""}
+                            native={account.data} setupOnly={turbo} start={turbo?"PayEven":account.source} initial={swap.input}
+                            refresh={account.refresh} close={()=>{setSwap(undefined);void account.refresh();}}
+                            onReceipt={text=>setMessages(prev=>prev.map(m=>m.id===msg.id?{...m,text}:m))}/>
+                            : saved ? <SavedTransfer vaultId={vaultId} transferId={msg.transferId} messageId={msg.id}
                             prompt={messages[index-1]?.role === "user" ? messages[index-1].text : ""}
                             previousApproval={msg.text.startsWith("You already approved")}
                             walletAddress={snapshot.vault.stellarPublicKey} onConnected={onWalletApproved} />
+                            : receipt ? <StellarReceiptCard receipt={receipt} />
                             : !transfer && <p className={"whitespace-pre-wrap break-words [overflow-wrap:anywhere]"}>{msg.role === "agent" ? msg.text.split(/(Market data by CoinGecko)/g).map((part,i) =>
                             part === "Market data by CoinGecko" ? <a key={i} className="underline underline-offset-2" href="https://www.coingecko.com/" target="_blank" rel="noreferrer">Price data by CoinGecko</a> : part
                           ) : msg.text}</p>}
@@ -1179,6 +1262,8 @@ export function AiChatWorkspace({
                             {msg.timestamp}
                           </p>
                         </div>
+                          );
+                        })()}
                       </motion.div>
                     );
                   })}
@@ -1299,9 +1384,28 @@ export function AiChatWorkspace({
             void confirmPayEven(pin);
           }}>
             <h2 className="font-semibold">PayEven wallet / Stellar Testnet</h2>
-            <p className="text-2xl font-semibold">{review.amount} XLM</p>
+            <p className="text-2xl font-semibold">{review.amount} {review.asset ?? "XLM"}</p>
+            {(review.recipients?.length ?? review.destinations?.length ?? 1) > 1 && (
+              <p className="text-xs text-[var(--pe-muted)]">
+                One atomic Stellar Testnet transaction · {review.recipients?.length ?? review.destinations?.length} recipients
+              </p>
+            )}
             <p>From <span className="block break-all font-mono text-xs">{review.address}</span></p>
-            <p>To <span className="block break-all font-mono text-xs">{review.destination}</span></p>
+            <div>
+              <p>To {(review.recipients?.length ?? review.destinations?.length ?? 1) > 1 ? `(${review.recipients?.length ?? review.destinations?.length} recipients)` : ""}</p>
+              {review.recipients && review.recipients.length > 1 ? (
+                <ul className="mt-1 space-y-1">
+                  {review.recipients.map((r) => (
+                    <li key={r.destination} className="flex items-center justify-between gap-2 rounded-lg bg-[var(--pe-subtle)] px-2.5 py-1.5 font-mono text-[11px]">
+                      <span className="truncate" title={r.destination}>{r.destination.slice(0, 8)}…{r.destination.slice(-6)}</span>
+                      <span className="shrink-0 font-semibold">{r.amount} {review.asset ?? "XLM"}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <span className="block break-all font-mono text-xs">{review.destination.replace(/\|USDC$/, "")}</span>
+              )}
+            </div>
             <p>Maximum fee: {review.maxFee} XLM</p>
             <label className="block">App PIN
               <input name="pin" autoComplete="off" required type="password" pattern="[0-9]{4}" inputMode="numeric" maxLength={4}

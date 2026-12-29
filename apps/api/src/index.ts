@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { BobProjectJobs } from "./services/bobProjectJobs.js";
+import { configuredTestWallet } from "./services/bobTestWallet.js";
 import path from "node:path";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -128,6 +130,11 @@ export async function createApp(dbPath = DB_PATH) {
   const db = databaseUrl ? await PayFairDatabase.postgres(databaseUrl, process.env.PAYEVEN_DATABASE_MANAGE_SCHEMA !== "false") : new PayFairDatabase(dbPath);
   // Fail fast BEFORE modifying any database rows if production encryption key is missing or cannot decrypt existing secrets.
   await verifyWalletEncryptionKeyConfiguration(db);
+  if (process.env.PAYEVEN_HOSTED_TESTNET_WALLET === "true") {
+    const wallet = configuredTestWallet(db.db);
+    if (!wallet) throw new Error("Hosted Testnet wallet requires PostgreSQL, Testnet Horizon and a dedicated 32-byte hex key.");
+    await wallet.verifyStoredKeys();
+  }
 
   const cardIssuer = createCardIssuerProvider();
   const stellar = new StellarTestnetProvider();
@@ -152,6 +159,14 @@ export async function createApp(dbPath = DB_PATH) {
   const priceTimer = setInterval(() => {
     void priceTriggers.evaluateActiveRules().catch(() => {});
   }, 60_000).unref();
+  const nativeWallet = configuredTestWallet(db.db);
+  const jobs = nativeWallet && new BobProjectJobs(db,nativeWallet);
+  let polling=false;
+  const jobTimer=setInterval(()=>{
+    if(!jobs || polling) return;
+    polling=true;
+    void jobs.tick().catch(()=>console.error("Could not check scheduled Testnet payouts.")).finally(()=>{polling=false;});
+  },10000).unref();
   const automationTimer = setInterval(() => {
     void automation.runDueBills().catch(() => {});
     void weeklyReports.runDueReports().catch(() => {});
@@ -183,6 +198,7 @@ export async function createApp(dbPath = DB_PATH) {
     automation,
     weeklyReports,
     close: async () => {
+      clearInterval(jobTimer);
       clearInterval(priceTimer);
       clearInterval(automationTimer);
       await db.close();

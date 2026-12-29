@@ -1,19 +1,15 @@
 "use client";
 import { StellarAllowanceButton } from "./StellarAllowance";
 
-import { useMemo, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import type {BobAccount} from "../lib/api";
+import { type ReactNode, useMemo, useState } from "react";
+import { motion } from "motion/react";
 import {
   ArrowRight,
-  Bell,
   ChatCircleDots,
   CheckCircle,
-  Coins,
   CreditCard,
-  Plus,
-  ShieldCheck,
   Sparkle,
-  TrendUp,
   Wallet,
   XCircle,
 } from "@phosphor-icons/react";
@@ -29,16 +25,21 @@ import { OgletFace, type OgletAgentId } from "./OgletAgentCrew";
 interface OverviewDashboardProps {
   snapshot: DashboardSnapshot;
   busy: boolean;
-  onTopUp: () => Promise<void>;
+  wallet?: BobAccount;
+  walletPanel: ReactNode;
   onOpenNewCard: () => void;
   onRunScan: () => Promise<void>;
   onApproveProposal: (proposal: AgentProposal) => void;
   onRejectProposal: (proposalId: string) => Promise<void>;
   onChatWithAgent: (agent: OgletAgentId) => void;
   onNavigateTab: (
-    tab: "cards" | "alerts" | "bills" | "yield" | "chat" | "agents"
+    tab: "wallet" | "cards" | "alerts" | "bills" | "yield" | "chat" | "agents"
   ) => void;
   onSimulateIdleAndScan: (card: VirtualSubCard) => Promise<void>;
+}
+
+function formatXlm(units: number) {
+  return (units / 10_000_000).toLocaleString("en-US", {maximumFractionDigits: 7}) + " XLM";
 }
 
 type ChartRange = "6m" | "12m";
@@ -49,7 +50,7 @@ const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 export function OverviewDashboard({
   snapshot,
   busy,
-  onTopUp,
+  wallet, walletPanel,
   onOpenNewCard,
   onRunScan,
   onApproveProposal,
@@ -58,8 +59,8 @@ export function OverviewDashboard({
   onNavigateTab,
   onSimulateIdleAndScan,
 }: OverviewDashboardProps) {
-  const reduceMotion = useReducedMotion();
-  const { vault, cards, tasks, proposals } = snapshot;
+
+  const { cards, tasks, proposals } = snapshot;
 
   const [chartRange, setChartRange] = useState<ChartRange>("6m");
   const [hoveredBar, setHoveredBar] = useState<number | null>(null);
@@ -88,12 +89,6 @@ export function OverviewDashboard({
     ? cards.find((c) => c.id === selectedProposal.cardId) ?? null
     : cards[0] ?? null;
 
-  const allocatedCardsTotal = cards.reduce(
-    (acc, c) => acc + c.allocatedBalanceNgn,
-    0
-  );
-  const totalTreasury =
-    vault.mainBalanceNgn + vault.yieldBalanceNgn + allocatedCardsTotal;
 
   const frozenCount = cards.filter((c) => c.status === "FROZEN").length;
   const idleCount = cards.filter(
@@ -102,32 +97,28 @@ export function OverviewDashboard({
       c.activity.daysInactive >= c.inactivityThresholdDays
   ).length;
   const healthyCount = Math.max(0, cards.length - frozenCount - idleCount);
-  const budgetPct = Math.min(
-    100,
-    Math.round((allocatedCardsTotal / Math.max(1, totalTreasury)) * 100)
-  );
-
 
   const chartData = useMemo(() => {
     const count = chartRange === "6m" ? 6 : 12;
     const now = new Date();
     return Array.from({ length: count }, (_, index) => {
       const month = new Date(now.getFullYear(), now.getMonth() - count + index + 1, 1);
-      let incoming = 0, outgoing = 0;
-      for (const tx of snapshot.transactions) {
-        const date = new Date(tx.createdAt);
-        if (tx.status === "BLOCKED" || date.getFullYear() !== month.getFullYear() ||
+      let sent = 0, swapped = 0;
+      for (const tx of wallet?.history ?? []) {
+        const date = new Date(tx.created_at);
+        if (tx.status !== "confirmed" || date.getFullYear() !== month.getFullYear() ||
             date.getMonth() !== month.getMonth()) continue;
-        if (tx.kind === "VAULT_FUND") incoming += tx.amountNgn;
-        if (tx.kind === "CARD_CHARGE" || tx.kind === "TASK_BATCH_PAYOUT") outgoing += tx.amountNgn;
+        const units = Math.round(Number(tx.amount) * 10_000_000);
+        if (tx.destination.startsWith("G") && !tx.destination.endsWith("|USDC")) sent += units;
+        if (tx.destination === "Swap XLM to USDC") swapped += units;
       }
-      return { incoming, outgoing, total: incoming - outgoing,
+      return { sent, swapped, total: sent + swapped,
         label: month.toLocaleDateString("en-US", { month: "short" }),
         fullMonth: month.toLocaleDateString("en-US", { month: "long", year: "numeric" }) };
     });
-  }, [chartRange, snapshot.transactions]);
+  }, [chartRange, wallet?.history]);
 
-  const peak = Math.max(1, ...chartData.flatMap(d => [d.incoming, d.outgoing]));
+  const peak = Math.max(1, ...chartData.flatMap(d => [d.sent, d.swapped]));
   const activePoint =
     hoveredBar !== null && chartData[hoveredBar]
       ? chartData[hoveredBar]
@@ -146,55 +137,37 @@ export function OverviewDashboard({
     id: OgletAgentId;
     name: string;
     role: string;
-    pct: number;
-    secondaryPct: number;
     metric: string;
-    color: string;
   }> = [
     {
       id: "cookie",
       name: "Cookie",
-      role: "Trials",
-      pct: Math.min(82, 24 + pendingProposals.length * 16),
-      secondaryPct: 14,
+      role: "Pending reviews",
       metric: `${pendingProposals.length}`,
-      color: "#F0B90B",
     },
     {
       id: "bean",
       name: "Bean",
       role: "Cards",
-      pct: Math.round((cards.length / MAX_SUB_CARDS) * 78),
-      secondaryPct: 12,
       metric: `${cards.length}/${MAX_SUB_CARDS}`,
-      color: "#93939f",
     },
     {
       id: "pebble",
       name: "Pebble",
       role: "Bills",
-      pct: Math.min(76, 22 + tasks.length * 18),
-      secondaryPct: 10,
       metric: `${tasks.length}`,
-      color: "#F2542D",
     },
     {
       id: "sun",
       name: "Sun",
-      role: "Yield",
-      pct: 68,
-      secondaryPct: 16,
-      metric: `${vault.yieldApy}%`,
-      color: "#b7b7c2",
+      role: "Payment mode",
+      metric: wallet ? wallet.turbo ? "Turbo" : "Ask first" : "-",
     },
     {
       id: "wobble",
       name: "Wobble",
       role: "Audit",
-      pct: Math.min(72, 26 + idleCount * 18),
-      secondaryPct: 12,
       metric: `${idleCount} idle`,
-      color: "#E879B9",
     },
   ];
 
@@ -210,7 +183,7 @@ export function OverviewDashboard({
       <div className="flex flex-wrap items-end justify-between gap-4 pb-1">
         <div>
           <p className="font-mono text-[11px] font-medium text-[var(--pe-muted)]">
-            {reportingMonth} · {snapshot.systemMeta.stellarNetwork}
+            {reportingMonth} · Stellar Testnet
           </p>
           <h2 className="mt-0.5 text-2xl font-semibold tracking-tight text-[var(--pe-ink)] sm:text-[26px]">
             Dashboard
@@ -219,15 +192,10 @@ export function OverviewDashboard({
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            type="button"
-            disabled={busy}
-            onClick={() => void onTopUp()}
-            className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3.5 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]/50 disabled:opacity-50"
-          >
-            <Plus size={14} weight="bold" />
-            <span>Add ₦100k</span>
+            type="button" onClick={() => onNavigateTab("wallet")}
+            className="pe-press inline-flex min-h-11 items-center gap-2 rounded-xl bg-[var(--pe-accent)] px-4 text-sm font-semibold text-[var(--pe-accent-ink)]">
+            <Wallet size={16}/> Open wallet
           </button>
-
           <button
             type="button"
             disabled={busy || cards.length >= MAX_SUB_CARDS}
@@ -235,217 +203,41 @@ export function OverviewDashboard({
             className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-card)] px-3.5 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]/50 disabled:opacity-40"
           >
             <CreditCard size={15} weight="bold" />
-            <span>Issue Card</span>
+            <span>Create demo card</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => onNavigateTab("chat")}
-            className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-accent)] px-4 text-xs font-semibold text-[var(--pe-accent-ink)] hover:opacity-90"
-          >
-            <ChatCircleDots size={15} weight="fill" />
-            <span>Ask Bob</span>
-          </button>
+
           <StellarAllowanceButton />
         </div>
       </div>
 
-      {/* First-Time Quick Start (only shown when account is completely empty; zero fake data) */}
-      {totalTreasury === 0 && cards.length === 0 && tasks.length === 0 && (
-        <section
-          aria-label="Getting started with PayEven"
-          className="pe-glass-panel rounded-[20px] p-4 sm:p-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-[var(--pe-ink)]">
-                Welcome to PayEven — start in 3 quick steps
-              </h3>
-              <p className="mt-0.5 text-xs text-[var(--pe-muted)]">
-                Simulated Naira balances &amp; cards stay separate from public Testnet crypto wallets.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void onTopUp()}
-                className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--pe-accent)] px-3.5 text-xs font-semibold text-[var(--pe-accent-ink)] disabled:opacity-50"
-              >
-                <Plus size={13} weight="bold" />
-                <span>1. Add test funds</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenNewCard}
-                className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3.5 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
-              >
-                <CreditCard size={14} weight="bold" />
-                <span>2. Create first card</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab("chat")}
-                className="pe-press inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-3.5 text-xs font-medium text-[var(--pe-ink)] hover:border-[var(--pe-accent)]"
-              >
-                <ChatCircleDots size={14} weight="fill" />
-                <span>3. Ask Bob</span>
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* ROW 1: 5-Column Agentix Focal KPI Strip (Solid White Tile 1 + Smoked Glass + Vivid Emerald Tile 4) */}
-      <section
-        aria-label="Key treasury metrics"
-        className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5"
-      >
-        {/* Tile 1: SOLID CRISP WHITE FOCAL ANCHOR */}
-        <button
-          type="button"
-          onClick={() => onNavigateTab("alerts")}
-          className="pe-focal-white pe-press flex cursor-pointer flex-col justify-between rounded-[20px] p-4 text-left"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium opacity-75">
-              <Bell size={14} weight="bold" />
-              <span>Pending review</span>
-            </span>
-            <ArrowRight size={13} className="opacity-50" />
-          </div>
-          <div className="mt-3 flex items-end justify-between gap-2">
-            <div>
-              <p className="font-mono text-2xl font-bold tracking-tight tabular-nums">
-                {pendingProposals.length}
-              </p>
-              <p className="mt-0.5 text-[11px] opacity-65">
-                vs 14d idle rule
-              </p>
-            </div>
-            <div className="flex items-end gap-1 pb-0.5" aria-hidden="true">
-              {[42, 76, 56, 30, 64].map((h, i) => (
-                <span
-                  key={i}
-                  className="w-1.5 rounded-sm bg-current opacity-80"
-                  style={{ height: `${Math.round(h * 0.28)}px` }}
-                />
-              ))}
-            </div>
-          </div>
-        </button>
-
-        {/* Tile 2: Total Treasury (Smoked Glass) */}
-        <div className="pe-glass-panel flex flex-col justify-between rounded-[20px] p-4">
-          <div className="flex items-center gap-1.5 text-xs text-[var(--pe-muted)]">
-            <Wallet size={14} weight="bold" className="text-[var(--pe-accent)]" />
-            <span>Total balance</span>
-          </div>
-          <div className="mt-3">
-            <p className="font-mono text-xl font-semibold tracking-tight text-[var(--pe-ink)] tabular-nums">
-              {formatNgn(totalTreasury)}
-            </p>
-            <p className="mt-1 inline-flex items-center gap-1 text-[11px] text-[var(--pe-accent)] tabular-nums">
-              <TrendUp size={11} weight="bold" />
-              <span>+{formatNgn(vault.totalSavedNgn)} saved vs Nov</span>
-            </p>
-          </div>
-        </div>
-
-        {/* Tile 3: Main Vault Cash (Smoked Glass) */}
-        <div className="pe-glass-panel flex flex-col justify-between rounded-[20px] p-4">
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs text-[var(--pe-muted)]">
-              <ShieldCheck size={14} weight="bold" className="shrink-0 text-[var(--pe-accent)]" />
-              <span>Available</span>
-            </span>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void onTopUp()}
-              className="pe-press inline-flex min-h-8 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-lg border border-[var(--pe-border-strong)] bg-[var(--pe-subtle)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--pe-ink)] hover:border-[var(--pe-accent)] disabled:opacity-50"
-            >
-              +₦100k
-            </button>
-          </div>
-          <div className="mt-3">
-            <p className="font-mono text-xl font-semibold tracking-tight text-[var(--pe-ink)] tabular-nums">
-              {formatNgn(vault.mainBalanceNgn)}
-            </p>
-            <p className="mt-1 text-[11px] text-[var(--pe-muted)] tabular-nums">
-              Ready for cards &amp; bills
-            </p>
-          </div>
-        </div>
-
-        {/* Tile 4: Yield */}
-        <button
-          type="button"
-          onClick={() => onNavigateTab("yield")}
-          className="pe-focal-emerald pe-press flex cursor-pointer flex-col justify-between rounded-[20px] p-4 text-left"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold opacity-85">
-              <Coins size={14} weight="bold" />
-              <span>Yield</span>
-            </span>
-            <span className="font-mono text-[10px] font-bold opacity-80">
-              {vault.yieldApy}% APY
-            </span>
-          </div>
-          <div className="mt-3 flex items-end justify-between gap-2">
-            <div>
-              <p className="font-mono text-xl font-bold tracking-tight tabular-nums">
-                {formatNgn(vault.yieldBalanceNgn)}
-              </p>
-              <p className="mt-0.5 font-mono text-[11px] font-semibold opacity-80 tabular-nums">
-                +{formatNgn(vault.estimatedAnnualYieldNgn)}/yr estimated
-              </p>
-            </div>
-            <div className="grid grid-cols-3 gap-0.5 pb-1 opacity-70" aria-hidden="true">
-              {Array.from({ length: 9 }, (_, i) => (
-                <span key={i} className="h-1.5 w-1.5 rounded-[2px] bg-current" />
-              ))}
-            </div>
-          </div>
-        </button>
-
-        {/* Tile 5: Card Budget Allocation (Smoked Glass) */}
-        <div className="pe-glass-panel flex flex-col justify-between rounded-[20px] p-4">
-          <div className="flex items-center justify-between gap-2 text-xs text-[var(--pe-muted)]">
-            <span className="inline-flex items-center gap-1.5">
-              <CreditCard size={14} weight="bold" className="text-[#F0B90B]" />
-              <span>Card budget</span>
-            </span>
-            <span className="font-mono text-[11px] text-[var(--pe-ink)] tabular-nums">
-              {cards.length}/{MAX_SUB_CARDS}
-            </span>
-          </div>
-          <div className="mt-3">
-            <p className="font-mono text-lg font-semibold tracking-tight text-[var(--pe-ink)] tabular-nums">
-              {formatNgn(allocatedCardsTotal)}
-            </p>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--pe-subtle)]">
-              <div
-                className="h-full rounded-full bg-[var(--pe-accent)]"
-                style={{ width: `${budgetPct}%` }}
-              />
-            </div>
-          </div>
-        </div>
+      {walletPanel}
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-5">
+        {([
+          ["Pending review", pendingProposals.length, "alerts"],
+          ["Wallet assets", wallet?.balance ? 1 + (wallet.assets?.length ?? 0) : "-", "wallet"],
+          ["Dedicated cards", cards.length + " / " + MAX_SUB_CARDS, "cards"],
+          ["Healthy cards", healthyCount, "cards"],
+          ["Bills & airtime", tasks.length, "bills"],
+        ] as const).map(([label, value, tab], index) => (
+          <button key={label} type="button" onClick={() => onNavigateTab(tab)}
+            className={`pe-press rounded-[20px] p-4 text-left ${index === 0 ? "pe-focal-white" : index === 3 ? "pe-focal-emerald" : "pe-glass-panel"}`}>
+            <span className="flex items-center justify-between gap-1 text-xs font-medium">{label}<ArrowRight size={15}/></span>
+            <strong className="mt-2 block text-2xl tabular-nums">{value}</strong>
+          </button>
+        ))}
       </section>
-
       {/* ROW 2: 3-Panel Analytics Row (5 cols Trend / 3 cols Donut / 4 cols Oglet Agent Work) */}
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Yield & Savings Trend (5 cols) */}
+        {/* Confirmed XLM outflow (5 cols) */}
         <div className="pe-glass-panel flex flex-col justify-between rounded-[20px] p-5 lg:col-span-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-xs font-semibold text-[var(--pe-ink)]">
-                Cash flow · {snapshot.transactions.length} {snapshot.transactions.length === 1 ? "record" : "records"}
+                Recent PayEven activity (XLM)
               </h3>
               <p className="mt-0.5 font-mono text-sm font-semibold text-[var(--pe-ink)] tabular-nums">
-                Net {formatNgn(activePoint.total)}{" "}
+                {wallet?.address ? formatXlm(activePoint.total) + " spent" : "Unavailable"}{" "}
                 <span className="text-[11px] font-normal text-[var(--pe-muted)]">
                   · {activePoint.fullMonth}
                 </span>
@@ -489,14 +281,14 @@ export function OverviewDashboard({
 
           <div className="pe-flow mt-5">
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
-              <span><i className="pe-in" /> In {formatNgn(activePoint.incoming)}</span>
-              <span><i className="pe-out" /> Out {formatNgn(activePoint.outgoing)}</span>
+              <span><i className="pe-in" /> Sent {formatXlm(activePoint.sent)}</span>
+              <span><i className="pe-out" /> Swapped {formatXlm(activePoint.swapped)}</span>
             </div>
             <div className="mt-3 flex" role="group" aria-label="Monthly deposits and payments">
               {chartData.map((item, idx) => (
                 <button type="button" key={item.fullMonth}
                   aria-pressed={item === activePoint}
-                  aria-label={item.fullMonth + ", in " + formatNgn(item.incoming) + ", out " + formatNgn(item.outgoing)}
+                  aria-label={item.fullMonth + ", sent " + formatXlm(item.sent) + ", swapped " + formatXlm(item.swapped)}
                   onMouseEnter={() => setHoveredBar(idx)} onClick={() => setHoveredBar(idx)}
                   onFocus={() => setHoveredBar(idx)}
                   onKeyDown={e => {
@@ -506,8 +298,8 @@ export function OverviewDashboard({
                     if (target instanceof HTMLElement) target.focus();
                   }}>
                   <span aria-hidden="true">
-                    <i className="pe-in" style={{transform: "scaleY(" + item.incoming / peak + ")"}} />
-                    <i className="pe-out" style={{transform: "scaleY(" + item.outgoing / peak + ")"}} />
+                    <i className="pe-in" style={{transform: "scaleY(" + item.sent / peak + ")"}} />
+                    <i className="pe-out" style={{transform: "scaleY(" + item.swapped / peak + ")"}} />
                   </span>
                   {chartRange === "12m" ? item.label[0] : item.label}
                 </button>
@@ -520,7 +312,7 @@ export function OverviewDashboard({
         <div className="pe-glass-panel flex flex-col justify-between rounded-[20px] p-5 lg:col-span-3">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold text-[var(--pe-ink)]">
-              Card health
+              Card health (demo)
             </h3>
             <button
               type="button"
@@ -644,20 +436,8 @@ export function OverviewDashboard({
                 <span className="w-16 shrink-0 truncate text-xs font-medium text-[var(--pe-ink)]">
                   {ag.name}
                 </span>
-                <div className="flex h-2 flex-1 overflow-hidden rounded-full bg-[var(--pe-subtle)]">
-                  <div
-                    className="h-full rounded-l-full"
-                    style={{ width: `${ag.pct}%`, backgroundColor: ag.color }}
-                  />
-                  <div
-                    className="h-full opacity-45"
-                    style={{
-                      width: `${ag.secondaryPct}%`,
-                      backgroundColor: "#b7b7c2",
-                    }}
-                  />
-                </div>
-                <span className="w-11 shrink-0 text-right font-mono text-[11px] font-semibold text-[var(--pe-muted)] tabular-nums group-hover:text-[var(--pe-ink)]">
+                <span className="flex-1 text-left text-xs text-[var(--pe-muted)]">{ag.role}</span>
+                <span className="shrink-0 text-right font-mono text-[11px] font-semibold text-[var(--pe-muted)] tabular-nums group-hover:text-[var(--pe-ink)]">
                   {ag.metric}
                 </span>
               </button>
@@ -800,7 +580,7 @@ export function OverviewDashboard({
                       </strong>
                     </span>
                     <span className="font-mono font-semibold text-[var(--pe-accent)] tabular-nums">
-                      Save{" "}
+                      Demo savings{" "}
                       {formatNgn(
                         selectedProposal.cheaperAlternative.annualSavingsNgn
                       )}
@@ -915,7 +695,7 @@ export function OverviewDashboard({
                   <div className="flex justify-between gap-2">
                     <span className="text-[var(--pe-muted)]">Held balance</span>
                     <span className="font-mono font-semibold text-[var(--pe-accent)] tabular-nums">
-                      {formatNgn(selectedCard.allocatedBalanceNgn)}
+                      Demo {formatNgn(selectedCard.allocatedBalanceNgn)}
                     </span>
                   </div>
                 </>
@@ -926,21 +706,12 @@ export function OverviewDashboard({
                   <div className="flex justify-between gap-2 border-b border-[var(--pe-border)] pb-2">
                     <span className="text-[var(--pe-muted)]">Network</span>
                     <span className="font-mono text-[var(--pe-ink)]">
-                      {snapshot.systemMeta.stellarNetwork}
+                      Stellar Testnet
                     </span>
                   </div>
                   <div className="flex justify-between gap-2 border-b border-[var(--pe-border)] pb-2">
-                    <span className="text-[var(--pe-muted)]">Yield APY</span>
-                    <span className="font-mono font-semibold text-[var(--pe-accent)]">
-                      {vault.yieldApy}%
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pe-muted)]">Vault</span>
-                    <span className="font-mono text-[11px] text-[var(--pe-ink)]">
-                      {vault.yieldVaultPublicKey.slice(0, 6)}...
-                      {vault.yieldVaultPublicKey.slice(-4)}
-                    </span>
+                    <span className="text-[var(--pe-muted)]">PayEven wallet</span>
+                    <span className="select-all break-all font-mono">{wallet?.address ?? "Unavailable"}</span>
                   </div>
                 </>
               )}
@@ -956,15 +727,10 @@ export function OverviewDashboard({
                   <div className="flex justify-between gap-2 border-b border-[var(--pe-border)] pb-2">
                     <span className="text-[var(--pe-muted)]">Autonomy</span>
                     <span className="font-mono text-[var(--pe-ink)]">
-                      {vault.autonomyMode === "TURBO" ? "Signed Turbo" : "Ask-First"}
+                      {wallet ? wallet.turbo ? "Turbo" : "Ask first" : "Unavailable"}
                     </span>
                   </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-[var(--pe-muted)]">Auto-sweep</span>
-                    <span className="font-mono text-[var(--pe-accent)]">
-                      Enabled
-                    </span>
-                  </div>
+
                 </>
               )}
             </div>

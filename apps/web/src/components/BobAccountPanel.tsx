@@ -68,8 +68,8 @@ export function BobAccountPanel({account,chat=false}:{account:ReturnType<typeof 
           onClick={()=>setSetup(!data?.turbo)}>Turbo</button>
       </div>
       {showTurbo ? <p role="status">{data?.turbo ? "Turbo is on. " : "Turbo is off until you enter your PIN. "}
-        Bob sends XLM and swaps XLM or USDC from PayEven without another PIN. Freighter still requires a signature.</p> : <>
-        <p>Review each direct XLM payment before sending.</p>
+        PayEven sends and swaps without another prompt. Timed project payments run when due, even with the chat closed. Freighter still requires a signature.</p> : <>
+        <p>Review each payment before sending.</p>
         <div role="group" aria-label="Pay from" className="space-y-1">
           <p className="font-semibold">Pay from</p>
           {(["PayEven","Freighter"] as const).map(source=>
@@ -89,9 +89,9 @@ export function BobAccountPanel({account,chat=false}:{account:ReturnType<typeof 
       <h3 className="font-semibold">PayEven wallet</h3>
       <button type="button" className="min-h-10 text-xs underline" disabled={busy} onClick={()=>void refresh()}>Refresh</button>
     </div>
-    <p className="text-xs text-[var(--pe-muted)]">Testnet only. PayEven keeps this wallet's key on this computer.</p>
+    <p className="text-xs text-[var(--pe-muted)]">Testnet only. PayEven manages this wallet's key on the server. Use free test tokens only.</p>
     {data && !data.address && <>
-      <p>Give Bob a separate balance for automatic XLM payments. Creating the wallet keeps Turbo off.</p>
+      <p>Give Bob a separate balance for automatic Testnet payments. Creating the wallet keeps Turbo off.</p>
       <button type="button" className={primary} disabled={busy} onClick={()=>void change({op:"create"})}>Create PayEven wallet</button>
     </>}
     {data?.address && <>
@@ -105,7 +105,7 @@ export function BobAccountPanel({account,chat=false}:{account:ReturnType<typeof 
       </div>
       {data.inactive && <p><button type="button" disabled={busy} onClick={()=>void change({op:"fund"})} className={primary}>Get test XLM from Friendbot</button></p>}
       {!chat && data.turbo && <>
-        <p>Turbo is on for this session. Direct XLM commands send immediately from this wallet.</p>
+        <p>Turbo is on for this session. Direct XLM and USDC payments send immediately from this wallet.</p>
         <button type="button" className={primary} disabled={busy} onClick={()=>void change({op:"stop"})}>Stop Turbo / Ask first</button>
       </>}
       {chat && setup && !data.turbo && <form className="space-y-3" onSubmit={event=>{
@@ -115,7 +115,7 @@ export function BobAccountPanel({account,chat=false}:{account:ReturnType<typeof 
         form.reset();
         if(data.revision) void change({op:"enable",pin,revision:data.revision});
       }}>
-        <p>Bob can use the full spendable balance. Choose Ask first to stop Turbo.</p>
+        <p>Bob can use your full spendable balance. Scheduled project payments can run while the app is closed. Stopping Turbo cancels scheduled payments. Swaps use a live quote with 0.5% tolerance and a maximum fee of 0.001 XLM. Choose Ask first to stop Turbo.</p>
         <label className="block">App PIN
           <input name="pin" autoComplete="off" required type="password" pattern="[0-9]{4}" inputMode="numeric" maxLength={4}
             className="mt-1 block w-full rounded-xl border border-[var(--pe-border)] bg-[var(--pe-subtle)] p-3"/>
@@ -125,7 +125,7 @@ export function BobAccountPanel({account,chat=false}:{account:ReturnType<typeof 
       {data.history.length>0 && <details>
         <summary className="cursor-pointer py-2 font-medium">Recent activity</summary>
         {data.history.map(p=><div key={p.tx_hash} className="space-y-1 border-t border-[var(--pe-border)] py-3">
-          <p>{p.destination.startsWith("Add ")?"":p.amount+(p.destination.startsWith("Swap USDC")?" USDC":" XLM")} / {p.status}</p>
+          <p>{p.destination.startsWith("Add ")?"":p.amount+((p.destination.startsWith("Swap USDC") || p.destination.endsWith("|USDC"))?" USDC":" XLM")} / {p.status}</p>
           <p className="break-all font-mono text-xs">{p.destination}</p>
           <p className="text-xs">{new Date(p.created_at).toLocaleString()}</p>
           <a className="underline" href={"https://stellar.expert/explorer/testnet/tx/"+p.tx_hash} target="_blank" rel="noreferrer">Check transaction</a>

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { PayFairDatabase } from "../db/database.js";
 import express from "express";
 import { createPayFairRouter } from "./payfairRoutes.js";
 import type { AuthRepository } from "../services/authService.js";
 import type { PayFairService } from "../services/payfairService.js";
 
-test("Stellar allowance routes and Bob action require the existing vault session and unlocked PIN", async () => {
+test("Stellar allowance routes and Bob action require the existing vault session and unlocked PIN", async t => {
+  const database = new PayFairDatabase(":memory:");
+  t.after(() => database.close());
   const app = express();
   app.use(express.json());
   const auth = {
@@ -13,7 +16,7 @@ test("Stellar allowance routes and Bob action require the existing vault session
       ? { vaultId: "vault-a", name: "Test", email: "test@example.test" } : null,
     pinAccess: async (token: string) => token === "locked" ? "unlock" : "ready",
   } as unknown as AuthRepository;
-  app.use("/api", createPayFairRouter({} as PayFairService, "", auth));
+  app.use("/api", createPayFairRouter({ getDatabase: () => database } as unknown as PayFairService, "", auth));
   const server = await new Promise<ReturnType<typeof app.listen>>(resolve => {
     const listening = app.listen(0, "127.0.0.1", () => resolve(listening));
   });

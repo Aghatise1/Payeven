@@ -1,4 +1,7 @@
-import { BobTestWallet, WalletNotice } from "../services/bobTestWallet.js";
+import {parseSwap} from "@payfair/shared/testnetSwap";
+import { BobProjectJobs } from "../services/bobProjectJobs.js";
+import { hashSessionToken } from "../services/authService.js";
+import { configuredTestWallet, WalletNotice } from "../services/bobTestWallet.js";
 import { createStellarAllowanceRouter } from "./stellarAllowanceRoutes.js";
 import { createProjectFinanceRouter } from "./projectFinanceRoutes.js";
 import { ProjectFinanceService, type WalletBalanceProvider } from "../services/projectFinanceService.js";
@@ -72,9 +75,10 @@ export function createPayFairRouter(
   storage?: StorageProvider
 ): Router {
   const router = Router();
+  const bobWallet = auth ? configuredTestWallet(service.getDatabase().db) : null;
 
   router.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "payeven-api", release: process.env.RENDER_GIT_COMMIT?.slice(0, 12) || "local", network: "STELLAR_TESTNET" });
+    res.set("Cache-Control","no-store").json({ ok: true, projectPayouts: !!bobWallet, service: "payeven-api", release: process.env.RENDER_GIT_COMMIT?.slice(0, 12) || "local", network: "STELLAR_TESTNET" });
   });
 
   router.get("/market/usd-ngn", asyncHandler(async (_req,res)=>{
@@ -276,33 +280,36 @@ export function createPayFairRouter(
         res.status(403).json({ error: "Access denied: you can only access your own vault." });
         return;
       }
-      if (await auth.pinAccess(token, user, true) !== "ready") {
+      const jobPoll = req.method==="GET" && req.path==="/bob-test-wallet/projects";
+      if (await auth.pinAccess(token, user, !jobPoll) !== "ready") {
         res.status(423).json({ error: "Unlock your vault with your app PIN." });
         return;
       }
       next();
     }));
-    const bobWallet = new BobTestWallet(service.getDatabase().db);
+    const jobs = bobWallet && new BobProjectJobs(service.getDatabase(),bobWallet);
     const swapFields={revision:z.string().uuid(),requestId:z.string().uuid(),
       amount:z.string().regex(/^\d{1,12}(?:\.\d{1,7})?$/),from:z.enum(["XLM","USDC"])};
     const command = z.discriminatedUnion("op", [
-      z.object({op:z.literal("swap"),...swapFields}).strict(),
+      z.object({op:z.literal("projectPay"),revision:swapFields.revision,requestId:swapFields.requestId,text:z.string().max(1600)}).strict(),
+      z.object({op:z.literal("cancelProjectPay"),job:z.string().uuid()}).strict(),
+      z.object({op:z.literal("turboSwap"),revision:swapFields.revision,requestId:swapFields.requestId,text:z.string().max(100)}).strict(),
+      z.object({op:z.literal("swap"),...swapFields,minimum:swapFields.amount}).strict(),
       z.object({op:z.literal("reviewSwap"),...swapFields,pin:z.string().regex(/^\d{4}$/),minimum:swapFields.amount}).strict(),
       z.object({op:z.literal("trustUSDC"),revision:swapFields.revision,requestId:swapFields.requestId,pin:z.string().regex(/^\d{4}$/)}).strict(),
       z.object({op:z.literal("create")}).strict(),
       z.object({op:z.literal("fund")}).strict(),
       z.object({op:z.literal("enable"),revision:z.string().uuid(),pin:z.string().regex(/^[0-9]{4}$/)}).strict(),
       z.object({op:z.literal("stop")}).strict(),
-      z.object({op:z.literal("preview"),revision:z.string().uuid(),text:z.string().max(160)}).strict(),
-      z.object({op:z.literal("confirm"),pin:z.string().regex(/^[0-9]{4}$/),maxFee:z.string().regex(/^0[.][0-9]{7}$/),revision:z.string().uuid(),requestId:z.string().uuid(),text:z.string().max(160)}).strict(),
-      z.object({op:z.literal("send"),revision:z.string().uuid(),requestId:z.string().uuid(),text:z.string().max(160)}).strict(),
+      z.object({op:z.literal("preview"),revision:z.string().uuid(),text:z.string().max(1600)}).strict(),
+      z.object({op:z.literal("confirm"),pin:z.string().regex(/^[0-9]{4}$/),maxFee:z.string().regex(/^0[.][0-9]{7}$/),revision:z.string().uuid(),requestId:z.string().uuid(),text:z.string().max(1600)}).strict(),
+      z.object({op:z.literal("send"),revision:z.string().uuid(),requestId:z.string().uuid(),text:z.string().max(1600)}).strict(),
     ]);
     const walletPath = "/vault/:vaultId/bob-test-wallet";
     const handleWallet = asyncHandler(async (req,res)=>{
       res.set("Cache-Control","private, no-store");
-      if (process.env.NODE_ENV === "production" ||
-        (process.env.STELLAR_HORIZON_URL || "https://horizon-testnet.stellar.org").replace(/\/$/,"") !== "https://horizon-testnet.stellar.org") {
-        res.status(403).json({error:"PayEven wallet requires local Stellar Testnet."}); return;
+      if (!bobWallet) {
+        res.status(403).json({error:"The PayEven Testnet wallet is unavailable on this server."}); return;
       }
       const id = String(req.params.vaultId);
       const token = extractBearerToken(req);
@@ -310,6 +317,12 @@ export function createPayFairRouter(
       try {
         if (req.method==="POST") {
           const input = command.parse(req.body);
+          if (jobs && input.op==="projectPay") {
+            res.json(await jobs.create(id,hashSessionToken(token),session,input.revision,input.requestId,input.text)); return;
+          }
+          if (jobs && input.op==="cancelProjectPay") {
+            await jobs.cancel(id,input.job);res.json({ok:true});return;
+          }
           if (input.op==="create") await bobWallet.create(id);
           if (input.op==="fund") {
             const row = await service.getDatabase().db.prepare("SELECT address FROM bob_test_wallets WHERE vault_id=?").get(id);
@@ -329,12 +342,21 @@ export function createPayFairRouter(
               throw new WalletNotice("Check your app PIN or try again later.");
             if (input.op==="enable") await bobWallet.mode(id,session,input.revision);
           }
+          if(input.op==="turboSwap"){
+            const inputPair=parseSwap(input.text);
+            if(!inputPair)throw new WalletNotice("Specify the amount and both test tokens. Nothing submitted.");
+            const payment=await bobWallet.exchange(id,session,input.revision,input.requestId,inputPair,async()=>{
+              const user=await auth.getSessionUser(token);
+              return !!user && user.vaultId===id && await auth.pinAccess(token,user)==="ready";
+            });
+            res.json(payment);return;
+          }
           if(input.op==="trustUSDC" || input.op==="swap" || input.op==="reviewSwap"){
             const result=await bobWallet.exchange(id,session,input.revision,input.requestId,
               input.op==="trustUSDC"?null:{from:input.from,amount:input.amount},async()=>{
                 const user=await auth.getSessionUser(token);
                 return !!user && user.vaultId===id && await auth.pinAccess(token,user)==="ready";
-              },input.op==="reviewSwap"?input.minimum:undefined);
+              },input.op==="trustUSDC"?undefined:input.minimum,input.op==="reviewSwap");
             res.json(result);return;
           }
           if (input.op==="send" || input.op==="confirm") {
@@ -351,6 +373,10 @@ export function createPayFairRouter(
         res.status(400).json({error:err instanceof WalletNotice ? err.message : "Check your PayEven wallet and history before retrying."});
       }
     });
+    router.get(walletPath+"/projects",asyncHandler(async(req,res)=>{
+      res.set("Cache-Control","private, no-store");
+      res.json(jobs ? await jobs.list(String(req.params.vaultId)) : []);
+    }));
     router.get(walletPath,handleWallet);
     router.post(walletPath,handleWallet);
   }

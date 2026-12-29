@@ -19,3 +19,4 @@ Thumbs.db
 /apps/web/public/landing-assets/
 
 /apps/api/data/outbox.jsonl
+/data/

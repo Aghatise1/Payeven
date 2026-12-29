@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "git": {
+    "deploymentEnabled": {
+      "codex/stellar-full-orbit-edition": false
+    }
+  },
   "installCommand": "cd ../.. && npm install",
   "buildCommand": "cd ../.. && npm run build -w @payfair/shared && npm run build -w @payfair/web"
 }
