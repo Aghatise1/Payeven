@@ -211,7 +211,11 @@ const isDirectRun =
   (process.argv[1].endsWith("index.ts") || process.argv[1].endsWith("index.js"));
 
 if (isDirectRun) {
-  const { app } = await createApp().catch(() => {
+  const { app } = await createApp().catch((err: unknown) => {
+    // Do not log credentials, raw SQL, user data or connection strings.
+    const code = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+    const site = err instanceof Error ? err.stack?.match(/(?:db|services|routes)\/[A-Za-z]+\.js:\d+/g)?.slice(0, 3) : [];
+    console.error("[PayEven] Startup diagnostic", /^[A-Z0-9_]{4,30}$/.test(code) ? code : "NO_CODE", site?.join(", "));
     console.error("[PayEven] API startup failed. Check the database configuration and connectivity.");
     process.exit(1);
   });
