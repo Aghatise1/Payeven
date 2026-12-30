@@ -1,3 +1,4 @@
+import { stellarAllowanceReply } from "./stellarAllowanceIntent.js";
 import { planningReply } from "./bobPlanning.js";
 import crypto from "node:crypto";
 import {
@@ -135,20 +136,34 @@ function buildRedactedVaultContext(
  * Optional OpenAI adapter when OPENAI_API_KEY is configured in the server environment.
  * Always keeps provider credentials and full card PAN/CVV out of model context.
  */
+// Only canonical education questions may leave via the optional shared router.
+// Never forward the user's raw prompt, history, wallet, contacts or timezone.
+export function generalEducationPrompt(raw: string): string | null {
+  const topic = raw.trim().match(/^(?:explain|what (?:is|are)|how (?:does|do)) (?:a |an |the )?(cash flow|liquidity|profit margins?|compound interest|inflation|budgeting|opportunity cost|working capital|depreciation|exchange rates?|emergency funds?|break[- ]even points?|accounts receivable|diversification|financial risk)(?: work)?[.?!]*$/i);
+  return topic ? "Explain " + topic[1].toLowerCase() + " in plain language with a short hypothetical example." : null;
+}
+
+let routerAuthFailed = false;
+
 async function tryOpenAiBobReply(
   prompt: string,
   snapshot: DashboardSnapshot,
   timezone?: string
 ): Promise<BobChatReply | null> {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  const base = (process.env.OPENAI_API_BASE || process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
+  const router = base === "https://agentrouter.org/v1";
+  const apiKey = (router ? process.env.BOB_AGENTROUTER_API_KEY?.trim() : undefined) || process.env.OPENAI_API_KEY?.trim();
   if (!apiKey) return null;
-
+  if (!router && base !== "https://api.openai.com/v1") return null;
+  const question = router ? generalEducationPrompt(prompt) : prompt;
+  if (!question || (router && routerAuthFailed)) return null;
   const model = process.env.OPENAI_MODEL || "gpt-4o-mini";
   const requestId = `bob_${crypto.randomBytes(6).toString("hex")}`;
-  const contextJson = buildRedactedVaultContext(prompt, snapshot, timezone);
+  const contextJson = router ? null : buildRedactedVaultContext(prompt, snapshot, timezone);
 
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    const res = await fetch(base + "/chat/completions", {
+      redirect: "error",
       method: "POST",
       signal: AbortSignal.timeout(15_000),
       headers: {
@@ -164,19 +179,20 @@ async function tryOpenAiBobReply(
             role: "system",
             content: BOB_SYSTEM_PROMPT,
           },
-          {
+          ...(contextJson ? [{
             role: "system",
             content: `RequestId: ${requestId}\nVaultContext: ${contextJson}`,
-          },
+          }] : []),
           {
             role: "user",
-            content: prompt,
+            content: question,
           },
         ],
       }),
     });
 
     if (!res.ok) {
+      if (router && (res.status === 401 || res.status === 403)) routerAuthFailed = true;
       console.warn(`[Bob OpenAI] request=${requestId} status=${res.status}`);
       return null;
     }
@@ -197,7 +213,51 @@ async function tryOpenAiBobReply(
   }
 }
 
+function evaluateChainedMath(prompt: string): BobChatReply | null {
+  const cleaned = prompt
+    .trim()
+    .replace(/^(?:what(?:'s| is)|how much is|calculate|solve)\s+/i, "")
+    .replace(/[?.!=]+$/, "")
+    .trim();
+  const hasNaira = /₦|\b(?:ngn|naira)\b/i.test(cleaned);
+  const hasUsd = /\$|\b(?:usd|dollars?)\b/i.test(cleaned);
+  if (hasNaira && hasUsd) return null;
+
+  const normalized = cleaned
+    .replace(/(?<=\d),(?=\d{3}\b)/g, "")
+    .replace(/[₦$]/g, "")
+    .replace(/\b(?:ngn|naira|usd|dollars?)\b/gi, "")
+    .replace(/\bplus\b/gi, "+")
+    .replace(/\bminus\b/gi, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // Match 3+ terms (e.g. 20000 - 2500 - 15000) using exact integer hundredths
+  if (!/^-?\d+(?:\.\d{1,2})?(?:\s*[+-]\s*\d+(?:\.\d{1,2})?){2,}$/.test(normalized)) {
+    return null;
+  }
+  const tokens = normalized.match(/[+-]?\s*\d+(?:\.\d{1,2})?/g);
+  if (!tokens || tokens.length < 3) return null;
+  let totalScaled = 0n;
+  for (const tok of tokens) {
+    const compact = tok.replace(/\s+/g, "");
+    const sign = compact.startsWith("-") ? -1n : 1n;
+    const unsigned = compact.replace(/^[+-]/, "");
+    const [w, f = ""] = unsigned.split(".");
+    totalScaled += sign * (BigInt(w) * 100n + BigInt(f.padEnd(2, "0")));
+  }
+  const neg = totalScaled < 0n;
+  const abs = neg ? -totalScaled : totalScaled;
+  const whole = abs / 100n;
+  const frac = abs % 100n;
+  const numStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (frac > 0n ? "." + frac.toString().padStart(2, "0") : "");
+  const formatted = (neg ? "-" : "") + (hasNaira ? "₦" : hasUsd ? "$" : "") + numStr;
+  return { text: `Remaining balance: ${formatted}.`, actions: [] };
+}
+
 function answerBasicPrompt(prompt: string): BobChatReply | null {
+  const chained = evaluateChainedMath(prompt);
+  if (chained) return chained;
   const numbers = prompt.replace(/(?<=\d),(?=\d{3}\b)/g, "");
   const percent = numbers.match(/^(?:(?:what(?:'s| is)|calculate|how much is)\s+)?(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(?:(₦|\$|ngn|usd)\s*)?(\d+(?:\.\d+)?)(?:\s*(naira|dollars?|ngn|usd))?[.!?]*$/i);
   if (percent) {
@@ -246,11 +306,18 @@ function answerBasicPrompt(prompt: string): BobChatReply | null {
 function localRequest(prompt: string, snapshot: DashboardSnapshot) {
   const plan = planningReply(prompt, snapshot);
   if (plan) return plan;
-  if (/\b(?:don't|do not|never|avoid|cancel|stop|no longer|no wan)\b/i.test(prompt) &&
-      /\b(?:schedule|draft|send|pay|buy|sell|transfer|alert|create|add|notify)\b/i.test(prompt)) {
+  const isDraftWithNoSend =
+    /\b(?:draft|prepare|create|schedule)\b/i.test(prompt) &&
+    /\b(?:do not send|don['’]?t send|without sending)\b/i.test(prompt) &&
+    !/\b(?:don['’]?t|do not|never|avoid|cancel|stop)\s+(?:please\s+)?(?:draft|prepare|create|schedule)\b/i.test(prompt);
+  if (
+    !isDraftWithNoSend &&
+    /\b(?:don't|do not|never|avoid|cancel|stop|no longer|no wan)\b/i.test(prompt) &&
+    /\b(?:schedule|draft|send|pay|buy|sell|transfer|alert|create|add|notify)\b/i.test(prompt)
+  ) {
     return {text:"I haven’t created or changed anything. Check your existing schedules separately.",actions:[]};
   }
-  return draftBobRequest(prompt);
+  return draftBobRequest(prompt, snapshot.vault.mainBalanceNgn);
 }
 
 export function buildBobReply(
@@ -260,6 +327,8 @@ export function buildBobReply(
   userProfile?: BobUserProfile
 ): BobChatReply {
   prompt = normalizeBobQuestion(prompt);
+  const stellarReply = stellarAllowanceReply(prompt);
+  if (stellarReply) return stellarReply;
   const firstName = (userProfile?.name || snapshot.vault.displayName).trim().split(/\s+/)[0] || "there";
   const quickAnswer = answerBobGreeting(prompt, firstName) || answerFinanceQuestion(prompt);
   if (quickAnswer) return quickAnswer;
@@ -386,7 +455,7 @@ export function buildBobReply(
     };
   }
 
-  if (q.includes("yield") || q.includes("stellar") || q.includes("earning") || q.includes("project")) {
+  if (/\b(?:yield|apy|earnings?)\b/i.test(q)) {
     return {
       text: `Your Stellar Testnet Yield Vault holds ${formatNgn(vault.yieldBalanceNgn)} at a simulated ${vault.yieldApy}% APY (est. +${formatNgn(vault.estimatedAnnualYieldNgn)}/yr). Combined with ${formatNgn(vault.totalSavedNgn)} saved from paused waste, sweeps target ${vault.yieldVaultPublicKey.slice(0, 6)}...${vault.yieldVaultPublicKey.slice(-5)}.`,
       actions: [
@@ -474,7 +543,7 @@ export function buildBobReply(
 
   if (!/\b(?:balance|total treasury|how much (?:do i have|is in my vault))\b/i.test(q)) {
     return {
-      text: "Tell me what you’d like to work out, such as a budget, a fee, or a savings goal. Include the amounts and currency if you have them.",
+      text: "I couldn’t answer that with my built-in tools. I can check an XLM cash gap, split a project budget or prepare a payout for review.",
       actions: [],
     };
   }
@@ -573,7 +642,7 @@ function extractCoinGeckoQuery(prompt: string): string | null {
   if (explicitMarket && !/^(my|the|this|that|a|an)$/i.test(explicitMarket[1])) return explicitMarket[1];
 
   const knownCoin = "(btc|bitcoin|eth|ethereum|sol|solana|xlm|stellar|pol|polygon|ton|sui|bonk|jup|wif|pyth|usdc|usdt)";
-  const shorthand = trimmed.match(new RegExp("^\\s*(?:(?:check|look up|lookup|price of)\\s+)?\\$?" + knownCoin + "[?!. ]*$", "i"));
+  const shorthand = trimmed.match(new RegExp("^\\s*(?:(?:check|look up|lookup|price of|what about|how about|and)\\s+)?\\$?" + knownCoin + "[?!. ]*$", "i"));
   if (shorthand) return shorthand[1];
   const priceQuestion = trimmed.match(new RegExp("\\bhow much is\\s+\\$?" + knownCoin + "\\b", "i"));
   if (priceQuestion) return priceQuestion[1];
@@ -648,6 +717,8 @@ export async function buildBobReplyAsync(
 ): Promise<BobChatReply> {
   // Always run structured draft detection and exact clock queries locally first
   prompt = normalizeBobQuestion(prompt);
+  const stellarReply = stellarAllowanceReply(prompt);
+  if (stellarReply) return stellarReply;
   const firstName = (userProfile?.name || snapshot.vault.displayName).trim().split(/\s+/)[0] || "there";
   const quickAnswer = answerBobGreeting(prompt, firstName) || answerFinanceQuestion(prompt);
   if (quickAnswer) return quickAnswer;

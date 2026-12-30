@@ -1,7 +1,7 @@
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import type { PayFairDatabase } from "../db/database.js";
 
-export type EmailCodePurpose = "signup" | "reset";
+export type EmailCodePurpose = "signup" | "reset" | "pin";
 
 export class AuthEmailCodes {
   constructor(private readonly database: PayFairDatabase, private readonly secret: string) {}

@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { BobProjectJobs } from "./services/bobProjectJobs.js";
+import { configuredTestWallet } from "./services/bobTestWallet.js";
 import path from "node:path";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -13,6 +15,12 @@ import { LocalAuthService } from "./services/authService.js";
 import { MultiWalletService } from "./services/multiWalletService.js";
 import { PayFairService } from "./services/payfairService.js";
 import { PriceTriggerService } from "./services/priceTriggerService.js";
+import { AutomationService } from "./services/automationService.js";
+import { WeeklyReportService } from "./services/weeklyReportService.js";
+import {
+  migratePlaintextWalletSecrets,
+  verifyWalletEncryptionKeyConfiguration,
+} from "./services/secretVault.js";
 
 const PORT = Number(process.env.PORT || 4000);
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -120,10 +128,18 @@ export async function createApp(dbPath = DB_PATH) {
     throw new Error("PAYEVEN_DATABASE_URL is required.");
   }
   const db = databaseUrl ? await PayFairDatabase.postgres(databaseUrl, process.env.PAYEVEN_DATABASE_MANAGE_SCHEMA !== "false") : new PayFairDatabase(dbPath);
+  // Fail fast BEFORE modifying any database rows if production encryption key is missing or cannot decrypt existing secrets.
+  await verifyWalletEncryptionKeyConfiguration(db);
+  if (process.env.PAYEVEN_HOSTED_TESTNET_WALLET === "true") {
+    const wallet = configuredTestWallet(db.db);
+    if (!wallet) throw new Error("Hosted Testnet wallet requires PostgreSQL, Testnet Horizon and a dedicated 32-byte hex key.");
+    await wallet.verifyStoredKeys();
+  }
+
   const cardIssuer = createCardIssuerProvider();
   const stellar = new StellarTestnetProvider();
   const ai = new AIAgentProvider();
-  const storage = createStorageProvider(DATA_DIR);
+  const storage = createStorageProvider(DATA_DIR, db);
 
   const service = new PayFairService({
     db,
@@ -134,12 +150,28 @@ export async function createApp(dbPath = DB_PATH) {
   });
 
   const auth = new LocalAuthService(db, service);
+  await migratePlaintextWalletSecrets(db);
+  await auth.migrateLegacySessions();
   const multiWallet = new MultiWalletService(db, service);
   const priceTriggers = new PriceTriggerService(db);
+  const automation = new AutomationService(db, storage);
+  const weeklyReports = new WeeklyReportService(db);
   const priceTimer = setInterval(() => {
     void priceTriggers.evaluateActiveRules().catch(() => {});
   }, 60_000).unref();
-  app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth, multiWallet, priceTriggers));
+  const nativeWallet = configuredTestWallet(db.db);
+  const jobs = nativeWallet && new BobProjectJobs(db,nativeWallet);
+  let polling=false;
+  const jobTimer=setInterval(()=>{
+    if(!jobs || polling) return;
+    polling=true;
+    void jobs.tick().catch(()=>console.error("Could not check scheduled Testnet payouts.")).finally(()=>{polling=false;});
+  },10000).unref();
+  const automationTimer = setInterval(() => {
+    void automation.runDueBills().catch(() => {});
+    void weeklyReports.runDueReports().catch(() => {});
+  }, 15 * 60_000).unref();
+  app.use("/api", createPayFairRouter(service, path.join(DATA_DIR, "receipts"), auth, multiWallet, priceTriggers, automation, weeklyReports, storage));
 
   app.use(
     (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -160,7 +192,18 @@ export async function createApp(dbPath = DB_PATH) {
     }
   );
 
-  return { app, service, close: async () => { clearInterval(priceTimer); await db.close(); } };
+  return {
+    app,
+    service,
+    automation,
+    weeklyReports,
+    close: async () => {
+      clearInterval(jobTimer);
+      clearInterval(priceTimer);
+      clearInterval(automationTimer);
+      await db.close();
+    },
+  };
 }
 
 const isDirectRun =

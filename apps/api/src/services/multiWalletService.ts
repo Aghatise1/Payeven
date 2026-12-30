@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import type {
   ChainWalletAccount,
   MultiWalletPortfolio,
@@ -6,8 +5,17 @@ import type {
 } from "@payfair/shared";
 import type { PayFairDatabase } from "../db/database.js";
 import type { PayFairService } from "./payfairService.js";
-
-import {getRate} from "./naira.js";
+import { getRate } from "./naira.js";
+import {
+  chainSecretAad,
+  decryptWalletSecret,
+  encryptWalletSecret,
+  vaultSecretAad,
+} from "./secretVault.js";
+import {
+  generateValidChainKeypair,
+  verifyChainAddressIntegrity,
+} from "./walletCrypto.js";
 
 interface ChainSpec {
   chainId: WalletChainId;
@@ -109,68 +117,6 @@ const CHAIN_SPECS: readonly ChainSpec[] = [
   },
 ];
 
-const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-function encodeBase58(bytes: Uint8Array): string {
-  let num = BigInt(0);
-  for (const b of bytes) {
-    num = (num << BigInt(8)) + BigInt(b);
-  }
-  let encoded = "";
-  while (num > BigInt(0)) {
-    const rem = Number(num % BigInt(58));
-    num = num / BigInt(58);
-    encoded = BASE58_ALPHABET[rem] + encoded;
-  }
-  for (const b of bytes) {
-    if (b === 0) encoded = "1" + encoded;
-    else break;
-  }
-  return encoded || "1";
-}
-
-function generateChainAddress(family: ChainWalletAccount["family"]): {
-  address: string;
-  secretKey: string;
-} {
-  if (family === "EVM") {
-    const secret = `0x${crypto.randomBytes(32).toString("hex")}`;
-    const address = `0x${crypto.createHash("sha256").update(secret).digest("hex").slice(0, 40)}`;
-    return { address, secretKey: secret };
-  }
-  if (family === "SVM") {
-    // Generate a genuine Ed25519 keypair whose 32-byte raw public key encodes to a real Solana Devnet address
-    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
-    const spki = publicKey.export({ type: "spki", format: "der" });
-    const rawPub = spki.subarray(spki.length - 32);
-    const pkcs8 = privateKey.export({ type: "pkcs8", format: "der" });
-    const rawSec = pkcs8.subarray(pkcs8.length - 32);
-    return {
-      address: encodeBase58(rawPub),
-      secretKey: Buffer.from(rawSec).toString("hex"),
-    };
-  }
-  if (family === "TON") {
-    const raw = crypto.randomBytes(36).toString("base64url").slice(0, 46);
-    return {
-      address: `0Q${raw}`,
-      secretKey: crypto.randomBytes(32).toString("hex"),
-    };
-  }
-  // MOVE (Sui 32-byte hex address)
-  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
-  const spki = publicKey.export({ type: "spki", format: "der" });
-  const rawPub = spki.subarray(spki.length - 32);
-  const flagged = Buffer.concat([Buffer.from([0x00]), rawPub]);
-  const suiAddr = `0x${crypto.createHash("sha256").update(flagged).digest("hex")}`;
-  const pkcs8 = privateKey.export({ type: "pkcs8", format: "der" });
-  const rawSec = pkcs8.subarray(pkcs8.length - 32);
-  return {
-    address: suiAddr,
-    secretKey: `suiprivkey1${Buffer.from(rawSec).toString("hex")}`,
-  };
-}
-
 async function fetchOnChainNativeBalance(
   spec: ChainSpec,
   address: string
@@ -259,6 +205,7 @@ async function fetchOnChainNativeBalance(
 interface WalletChainRow {
   chain_id: WalletChainId;
   address: string;
+  secret_key: string | null;
   balance_native: number;
   usd_rate: number;
   balance_usd: number;
@@ -270,14 +217,32 @@ export class MultiWalletService {
     private readonly payfair: PayFairService
   ) {}
 
+  private decryptChainSecret(vaultId: string, chainId: string, stored: string | null): string | null {
+    if (!stored) return null;
+    try {
+      return decryptWalletSecret(stored, chainSecretAad(vaultId, chainId));
+    } catch {
+      return null;
+    }
+  }
+
   public async getPortfolio(vaultId: string): Promise<MultiWalletPortfolio> {
     const records = await this.db.db.prepare(
-      "SELECT v.stellar_public_key, c.chain_id, c.address, c.balance_native, c.usd_rate, c.balance_usd FROM vaults v LEFT JOIN wallet_chains c ON c.vault_id = v.id WHERE v.id = ?"
-    ).all(vaultId) as unknown as Array<{ stellar_public_key: string | null; chain_id: null } | (WalletChainRow & { stellar_public_key: string | null })>;
+      "SELECT v.stellar_public_key, v.stellar_secret_key, c.chain_id, c.address, c.secret_key, c.balance_native, c.usd_rate, c.balance_usd FROM vaults v LEFT JOIN wallet_chains c ON c.vault_id = v.id WHERE v.id = ?"
+    ).all(vaultId) as unknown as Array<
+      | { stellar_public_key: string | null; stellar_secret_key: string | null; chain_id: null }
+      | (WalletChainRow & { stellar_public_key: string | null; stellar_secret_key: string | null })
+    >;
     if (records.length === 0) throw new Error("Vault not found.");
-    const rows = records.filter((row): row is WalletChainRow & { stellar_public_key: string | null } => row.chain_id !== null);
+    const rows = records.filter(
+      (row): row is WalletChainRow & { stellar_public_key: string | null; stellar_secret_key: string | null } =>
+        row.chain_id !== null
+    );
     const byChain = new Map(rows.map(row => [row.chain_id, row]));
     const stellarAddress = records[0].stellar_public_key || byChain.get("stellar")?.address || "";
+    const stellarSecret = records[0].stellar_secret_key
+      ? decryptWalletSecret(records[0].stellar_secret_key, vaultSecretAad(vaultId, "stellar"))
+      : null;
     const hasWallet = Boolean(stellarAddress) || rows.length > 0;
 
     const chains: ChainWalletAccount[] = CHAIN_SPECS.map((spec) => {
@@ -286,6 +251,11 @@ export class MultiWalletService {
         spec.chainId === "stellar"
           ? stellarAddress
           : row?.address || "";
+      const plainSecret =
+        spec.chainId === "stellar"
+          ? stellarSecret
+          : this.decryptChainSecret(vaultId, spec.chainId, row?.secret_key ?? null);
+      const addressValid = verifyChainAddressIntegrity(spec.family, address, plainSecret);
       const balanceUsd = Number((row?.balance_usd ?? 0).toFixed(2));
       const balanceNative = Number((row?.balance_native ?? 0).toFixed(6));
       return {
@@ -298,8 +268,8 @@ export class MultiWalletService {
         balanceNative,
         usdRate: spec.usdRate,
         balanceUsd,
-        faucetUrl: spec.faucetUrl,
-        explorerUrl: address ? `${spec.explorerPrefix}${address}` : spec.explorerPrefix,
+        faucetUrl: addressValid ? spec.faucetUrl : "",
+        explorerUrl: address && addressValid ? `${spec.explorerPrefix}${address}` : spec.explorerPrefix,
         isPrimary: spec.isPrimary,
       };
     });
@@ -327,21 +297,30 @@ export class MultiWalletService {
 
     const now = new Date().toISOString();
     const existingRows = await this.db.db
-      .prepare("SELECT chain_id, address, secret_key FROM wallet_chains WHERE vault_id = ?")
+      .prepare("SELECT chain_id, address, secret_key, balance_native, balance_usd FROM wallet_chains WHERE vault_id = ?")
       .all(vaultId) as unknown as Array<{
       chain_id: string;
       address: string;
       secret_key: string | null;
+      balance_native: number;
+      balance_usd: number;
     }>;
     const existingMap = new Map(existingRows.map((r) => [r.chain_id, r]));
 
-    const existingEvm =
-      existingMap.get("ethereum") ||
-      existingMap.get("base") ||
-      existingMap.get("polygon");
-    const sharedEvm = existingEvm
-      ? { address: existingEvm.address, secretKey: existingEvm.secret_key || "" }
-      : generateChainAddress("EVM");
+    // Reuse an existing valid EVM keypair if present, otherwise generate a fresh secp256k1/Keccak-256 keypair.
+    let sharedEvm: { address: string; secretKey: string | null } | null = null;
+    for (const evmId of ["ethereum", "base", "polygon"] as const) {
+      const row = existingMap.get(evmId);
+      if (!row) continue;
+      const plain = this.decryptChainSecret(vaultId, evmId, row.secret_key);
+      if (verifyChainAddressIntegrity("EVM", row.address, plain)) {
+        sharedEvm = { address: row.address, secretKey: plain };
+        break;
+      }
+    }
+    if (!sharedEvm) {
+      sharedEvm = generateValidChainKeypair("EVM");
+    }
 
     const insert = this.db.db.prepare(
       `INSERT INTO wallet_chains (
@@ -351,20 +330,46 @@ export class MultiWalletService {
       ON CONFLICT(vault_id, chain_id) DO NOTHING`
     );
 
+    const repair = this.db.db.prepare(
+      `UPDATE wallet_chains SET address = ?, secret_key = ? WHERE vault_id = ? AND chain_id = ?`
+    );
+
     for (const spec of CHAIN_SPECS) {
-      if (existingMap.has(spec.chainId)) continue;
+      const existing = existingMap.get(spec.chainId);
+      if (existing) {
+        // Preserve all existing valid addresses and any row with a non-zero balance.
+        if (spec.chainId === "stellar") continue;
+        const hasBalance = existing.balance_native > 0 || existing.balance_usd > 0;
+        const plain = this.decryptChainSecret(vaultId, spec.chainId, existing.secret_key);
+        const valid = verifyChainAddressIntegrity(spec.family, existing.address, plain);
+        if (valid || hasBalance) continue;
+
+        // Safe zero-balance repair for legacy invalid EVM/Sui/TON rows
+        const replacement =
+          spec.family === "EVM" ? sharedEvm : generateValidChainKeypair(spec.family);
+        const encryptedSec = replacement.secretKey
+          ? encryptWalletSecret(replacement.secretKey, chainSecretAad(vaultId, spec.chainId))
+          : null;
+        await repair.run(replacement.address, encryptedSec, vaultId, spec.chainId);
+        continue;
+      }
+
       let addr = "";
-      let sec: string | null = null;
+      let encryptedSec: string | null = null;
       if (spec.chainId === "stellar") {
         addr = snap.vault.stellarPublicKey;
-        sec = null;
+        encryptedSec = null;
       } else if (spec.family === "EVM") {
         addr = sharedEvm.address;
-        sec = sharedEvm.secretKey;
+        encryptedSec = sharedEvm.secretKey
+          ? encryptWalletSecret(sharedEvm.secretKey, chainSecretAad(vaultId, spec.chainId))
+          : null;
       } else {
-        const gen = generateChainAddress(spec.family);
+        const gen = generateValidChainKeypair(spec.family);
         addr = gen.address;
-        sec = gen.secretKey;
+        encryptedSec = gen.secretKey
+          ? encryptWalletSecret(gen.secretKey, chainSecretAad(vaultId, spec.chainId))
+          : null;
       }
       await insert.run(
         this.db.generateId("wc"),
@@ -374,7 +379,7 @@ export class MultiWalletService {
         spec.network,
         spec.symbol,
         addr,
-        sec,
+        encryptedSec,
         0,
         spec.usdRate,
         0,
@@ -439,6 +444,29 @@ export class MultiWalletService {
     const current = await this.createUnifiedWallet(vaultId);
     const chain = current.chains.find((c) => c.chainId === chainId);
     const address = chain?.address || "";
+
+    // Verify cryptographic address integrity before funding so users can never fund invalid or simulated addresses.
+    if (chainId === "stellar") {
+      const vaultRow = await this.db.db
+        .prepare("SELECT stellar_public_key, stellar_secret_key FROM vaults WHERE id = ?")
+        .get(vaultId) as { stellar_public_key: string; stellar_secret_key: string | null } | undefined;
+      const plainStellar = vaultRow?.stellar_secret_key
+        ? decryptWalletSecret(vaultRow.stellar_secret_key, vaultSecretAad(vaultId, "stellar"))
+        : null;
+      if (!vaultRow || !verifyChainAddressIntegrity("STELLAR", vaultRow.stellar_public_key, plainStellar)) {
+        throw new Error("Stellar address is invalid or not verifiable and cannot be funded.");
+      }
+    } else {
+      const chainRow = await this.db.db
+        .prepare("SELECT address, secret_key FROM wallet_chains WHERE vault_id = ? AND chain_id = ?")
+        .get(vaultId, chainId) as { address: string; secret_key: string | null } | undefined;
+      const plainSecret = this.decryptChainSecret(vaultId, chainId, chainRow?.secret_key ?? null);
+      if (!chainRow || !verifyChainAddressIntegrity(spec.family, chainRow.address, plainSecret)) {
+        throw new Error(
+          `${spec.name} address is not cryptographically verifiable and cannot be funded.`
+        );
+      }
+    }
 
     // 1. Stellar Testnet — real on-chain Friendbot
     if (chainId === "stellar") {

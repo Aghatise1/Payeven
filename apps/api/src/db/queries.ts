@@ -12,11 +12,11 @@ export class DatabaseQueries {
   constructor(
     private readonly query: Query,
     readonly transaction: <T>(action: () => Promise<T>) => Promise<T>,
-    private readonly rowLockClause = "",
+    readonly engine: "sqlite" | "postgres" = "sqlite",
   ) {}
 
   async lockRow(table: "users" | "vaults", id: string): Promise<void> {
-    await this.prepare("SELECT id FROM " + table + " WHERE id = ?" + this.rowLockClause).get(id);
+    await this.prepare("SELECT id FROM " + table + " WHERE id = ?" + (this.engine === "postgres" ? " FOR UPDATE" : "")).get(id);
   }
 
   prepare(sql: string) {
@@ -92,11 +92,11 @@ export async function connectPostgres(connectionString: string, schemaSql: strin
       await client.query("BEGIN");
       if (initialise) {
         await client.query("SELECT pg_advisory_xact_lock(785375492)");
-        await client.query("CREATE SCHEMA IF NOT EXISTS payeven_private");
-        await client.query("REVOKE ALL ON SCHEMA payeven_private FROM PUBLIC");
+        await client.query("CREATE SCHEMA IF NOT EXISTS payeven_stellar_2026");
+        await client.query("REVOKE ALL ON SCHEMA payeven_stellar_2026 FROM PUBLIC");
       }
       // Preserve the round-trip representation of wallet and ledger amounts.
-      await client.query("SET LOCAL search_path = payeven_private, pg_catalog; SET LOCAL extra_float_digits = 3");
+      await client.query("SET LOCAL search_path = payeven_stellar_2026, pg_catalog; SET LOCAL extra_float_digits = 3");
       const result = await context.run(client, action);
       await client.query("COMMIT");
       return result;
@@ -125,12 +125,12 @@ export async function connectPostgres(connectionString: string, schemaSql: strin
       await transaction(async () => { await context.getStore()!.query(schemaSql); }, true);
     } else {
       await transaction(async () => {
-        await context.getStore()!.query("SELECT id FROM payeven_private.vaults LIMIT 0");
+        await context.getStore()!.query("SELECT id FROM payeven_stellar_2026.vaults LIMIT 0");
       });
     }
   } catch (error) {
     await pool.end();
     throw error;
   }
-  return { queries: new DatabaseQueries(query, transaction, " FOR UPDATE"), close: () => pool.end() };
+  return { queries: new DatabaseQueries(query, transaction, "postgres"), close: () => pool.end() };
 }

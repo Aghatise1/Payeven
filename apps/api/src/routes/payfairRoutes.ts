@@ -1,7 +1,20 @@
+import {parseSwap} from "@payfair/shared/testnetSwap";
+import { BobProjectJobs } from "../services/bobProjectJobs.js";
+import { hashSessionToken } from "../services/authService.js";
+import { configuredTestWallet, WalletNotice } from "../services/bobTestWallet.js";
+import { createStellarAllowanceRouter } from "./stellarAllowanceRoutes.js";
+import { createProjectFinanceRouter } from "./projectFinanceRoutes.js";
+import { ProjectFinanceService, type WalletBalanceProvider } from "../services/projectFinanceService.js";
+import { ProjectSettlementService } from "../services/projectSettlementService.js";
+import { StellarTestnetProvider } from "../providers/stellar.js";
+import { parseNonNegativeXlmToStroops } from "../services/stellarFinanceEngine.js";
+import { handleBobProjectIntent } from "../services/bobProjectIntent.js";
+import { stellarAllowanceReply } from "../services/stellarAllowanceIntent.js";
 import { quoteImpact } from "../services/bobBillCheck.js";
 import { followup, isFollowup } from "../services/bobPlanning.js";
 import { normalizeBobQuestion } from "../services/bobQuestions.js";
 import {getRate, unavailable} from "../services/naira.js";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -33,6 +46,9 @@ import { AccountNotFoundError, type AuthRepository } from "../services/authServi
 import type { MultiWalletService } from "../services/multiWalletService.js";
 import type { PayFairService } from "../services/payfairService.js";
 import type { PriceTriggerService } from "../services/priceTriggerService.js";
+import type { AutomationService } from "../services/automationService.js";
+import type { WeeklyReportService } from "../services/weeklyReportService.js";
+import type { StorageProvider } from "../providers/storage.js";
 
 function asyncHandler(
   fn: (req: Request, res: Response, next: NextFunction) => Promise<void>
@@ -53,12 +69,16 @@ export function createPayFairRouter(
   receiptsDir: string,
   auth?: AuthRepository,
   multiWallet?: MultiWalletService,
-  priceTriggers?: PriceTriggerService
+  priceTriggers?: PriceTriggerService,
+  automation?: AutomationService,
+  weeklyReports?: WeeklyReportService,
+  storage?: StorageProvider
 ): Router {
   const router = Router();
+  const bobWallet = auth ? configuredTestWallet(service.getDatabase().db) : null;
 
   router.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "payeven-api", release: process.env.RENDER_GIT_COMMIT?.slice(0, 12) || "local", network: "STELLAR_TESTNET" });
+    res.set("Cache-Control","no-store").json({ ok: true, projectPayouts: !!bobWallet, service: "payeven-api", release: process.env.RENDER_GIT_COMMIT?.slice(0, 12) || "local", network: "STELLAR_TESTNET" });
   });
 
   router.get("/market/usd-ngn", asyncHandler(async (_req,res)=>{
@@ -137,7 +157,19 @@ export function createPayFairRouter(
       };
       const operation = req.params.operation;
       const access = await auth.pinAccess(token, user);
-      if (operation === "setup" && access === "setup") {
+      if (operation==="request-reset" && access!=="setup") {
+        if (!await auth.requestPinCode(user)) {
+          res.status(409).json({error:"Could not send a code. Check that your email is verified and email delivery is configured. Wait a minute before retrying."});
+          return;
+        }
+        res.json({ok:true});
+      } else if(operation==="reset" && access!=="setup") {
+        const body=pinSchema.extend({code:z.string().regex(/^[0-9]{6}$/)}).parse(req.body);
+        if(!await auth.resetPin(user,body.code,body.pin)) {
+          res.status(403).json({error:"Invalid or expired verification code."}); return;
+        }
+        res.json({ok:true});
+      } else if (operation === "setup" && access === "setup") {
         const updated = await auth.setupPin(user.id, pinSchema.parse(req.body).pin);
         await finishUnlock(updated);
       } else if (operation === "unlock" && (access === "unlock" || access === "ready")) {
@@ -248,12 +280,105 @@ export function createPayFairRouter(
         res.status(403).json({ error: "Access denied: you can only access your own vault." });
         return;
       }
-      if (await auth.pinAccess(token, user, true) !== "ready") {
+      const jobPoll = req.method==="GET" && req.path==="/bob-test-wallet/projects";
+      if (await auth.pinAccess(token, user, !jobPoll) !== "ready") {
         res.status(423).json({ error: "Unlock your vault with your app PIN." });
         return;
       }
       next();
     }));
+    const jobs = bobWallet && new BobProjectJobs(service.getDatabase(),bobWallet);
+    const swapFields={revision:z.string().uuid(),requestId:z.string().uuid(),
+      amount:z.string().regex(/^\d{1,12}(?:\.\d{1,7})?$/),from:z.enum(["XLM","USDC"])};
+    const command = z.discriminatedUnion("op", [
+      z.object({op:z.literal("projectPay"),revision:swapFields.revision,requestId:swapFields.requestId,text:z.string().max(1600)}).strict(),
+      z.object({op:z.literal("cancelProjectPay"),job:z.string().uuid()}).strict(),
+      z.object({op:z.literal("turboSwap"),revision:swapFields.revision,requestId:swapFields.requestId,text:z.string().max(100)}).strict(),
+      z.object({op:z.literal("swap"),...swapFields,minimum:swapFields.amount}).strict(),
+      z.object({op:z.literal("reviewSwap"),...swapFields,pin:z.string().regex(/^\d{4}$/),minimum:swapFields.amount}).strict(),
+      z.object({op:z.literal("trustUSDC"),revision:swapFields.revision,requestId:swapFields.requestId,pin:z.string().regex(/^\d{4}$/)}).strict(),
+      z.object({op:z.literal("create")}).strict(),
+      z.object({op:z.literal("fund")}).strict(),
+      z.object({op:z.literal("enable"),revision:z.string().uuid(),pin:z.string().regex(/^[0-9]{4}$/)}).strict(),
+      z.object({op:z.literal("stop")}).strict(),
+      z.object({op:z.literal("preview"),revision:z.string().uuid(),text:z.string().max(1600)}).strict(),
+      z.object({op:z.literal("confirm"),pin:z.string().regex(/^[0-9]{4}$/),maxFee:z.string().regex(/^0[.][0-9]{7}$/),revision:z.string().uuid(),requestId:z.string().uuid(),text:z.string().max(1600)}).strict(),
+      z.object({op:z.literal("send"),revision:z.string().uuid(),requestId:z.string().uuid(),text:z.string().max(1600)}).strict(),
+    ]);
+    const walletPath = "/vault/:vaultId/bob-test-wallet";
+    const handleWallet = asyncHandler(async (req,res)=>{
+      res.set("Cache-Control","private, no-store");
+      if (!bobWallet) {
+        res.status(403).json({error:"The PayEven Testnet wallet is unavailable on this server."}); return;
+      }
+      const id = String(req.params.vaultId);
+      const token = extractBearerToken(req);
+      const session = crypto.createHash("sha256").update("bob-testnet:"+token).digest("hex");
+      try {
+        if (req.method==="POST") {
+          const input = command.parse(req.body);
+          if (jobs && input.op==="projectPay") {
+            res.json(await jobs.create(id,hashSessionToken(token),session,input.revision,input.requestId,input.text)); return;
+          }
+          if (jobs && input.op==="cancelProjectPay") {
+            await jobs.cancel(id,input.job);res.json({ok:true});return;
+          }
+          if (input.op==="create") await bobWallet.create(id);
+          if (input.op==="fund") {
+            const row = await service.getDatabase().db.prepare("SELECT address FROM bob_test_wallets WHERE vault_id=?").get(id);
+            if (!row) throw new WalletNotice("Create a PayEven wallet first.");
+            const response = await fetch("https://friendbot.stellar.org?addr="+encodeURIComponent(String(row.address)), {
+              redirect:"error", signal:AbortSignal.timeout(12000)
+            });
+            if (!response.ok) throw new WalletNotice("Friendbot could not fund this account. Refresh to check the balance.");
+          }
+          if (input.op==="stop") await bobWallet.mode(id,null,"");
+          if (input.op==="preview") {
+            res.json(await bobWallet.preview(id,session,input.revision,input.text)); return;
+          }
+          if (input.op==="enable" || input.op==="confirm" || input.op==="trustUSDC" || input.op==="reviewSwap") {
+            const user = await auth.getSessionUser(token);
+            if (!user || user.vaultId!==id || !await auth.verifyPin(user.id,input.pin))
+              throw new WalletNotice("Check your app PIN or try again later.");
+            if (input.op==="enable") await bobWallet.mode(id,session,input.revision);
+          }
+          if(input.op==="turboSwap"){
+            const inputPair=parseSwap(input.text);
+            if(!inputPair)throw new WalletNotice("Specify the amount and both test tokens. Nothing submitted.");
+            const payment=await bobWallet.exchange(id,session,input.revision,input.requestId,inputPair,async()=>{
+              const user=await auth.getSessionUser(token);
+              return !!user && user.vaultId===id && await auth.pinAccess(token,user)==="ready";
+            });
+            res.json(payment);return;
+          }
+          if(input.op==="trustUSDC" || input.op==="swap" || input.op==="reviewSwap"){
+            const result=await bobWallet.exchange(id,session,input.revision,input.requestId,
+              input.op==="trustUSDC"?null:{from:input.from,amount:input.amount},async()=>{
+                const user=await auth.getSessionUser(token);
+                return !!user && user.vaultId===id && await auth.pinAccess(token,user)==="ready";
+              },input.op==="trustUSDC"?undefined:input.minimum,input.op==="reviewSwap");
+            res.json(result);return;
+          }
+          if (input.op==="send" || input.op==="confirm") {
+            const payment = await bobWallet.send(id,session,input.revision,input.requestId,input.text, async()=>{
+              const user = await auth.getSessionUser(token);
+              return !!user && user.vaultId===id && await auth.pinAccess(token,user)==="ready";
+            }, input.op==="confirm" ? input.maxFee : undefined);
+            res.json(payment); return;
+          }
+          res.json({ok:true}); return;
+        }
+        res.json(await bobWallet.info(id,session));
+      } catch (err) {
+        res.status(400).json({error:err instanceof WalletNotice ? err.message : "Check your PayEven wallet and history before retrying."});
+      }
+    });
+    router.get(walletPath+"/projects",asyncHandler(async(req,res)=>{
+      res.set("Cache-Control","private, no-store");
+      res.json(jobs ? await jobs.list(String(req.params.vaultId)) : []);
+    }));
+    router.get(walletPath,handleWallet);
+    router.post(walletPath,handleWallet);
   }
 
   router.get(
@@ -289,6 +414,16 @@ export function createPayFairRouter(
   router.post(
     "/vault/demo",
     asyncHandler(async (req, res) => {
+      if (auth) {
+        const token = extractBearerToken(req);
+        const user = await auth.getSessionUser(token);
+        if (!user) {
+          res.status(401).json({ error: "Sign in is required. Unauthenticated demo vault creation is disabled." });
+          return;
+        }
+        res.status(403).json({ error: "Demo vault creation is disabled when account authentication is enabled." });
+        return;
+      }
       const body = z
         .object({
           displayName: z.string().min(2).max(60).optional(),
@@ -523,6 +658,33 @@ export function createPayFairRouter(
   );
 
   // The vault middleware above checks the session, ownership and PIN.
+  const stellarLedger = new StellarTestnetProvider();
+  const walletBalanceProvider: WalletBalanceProvider | undefined =
+    typeof service.getTestnetWalletBalance === "function"
+      ? async (vaultId: string) => {
+          if (typeof service.getTestnetWalletSnapshot === "function") return service.getTestnetWalletSnapshot(vaultId);
+          const raw = await service.getTestnetWalletBalance(vaultId).catch(() => null);
+          if (raw === null) return null;
+          try {
+            return { totalStroops: parseNonNegativeXlmToStroops(raw) };
+          } catch {
+            return null;
+          }
+        }
+      : undefined;
+  const projectFinance =
+    typeof service.getDatabase === "function"
+      ? new ProjectFinanceService(service.getDatabase(), walletBalanceProvider)
+      : null;
+  const projectSettlement =
+    projectFinance && typeof service.getDatabase === "function"
+      ? new ProjectSettlementService(service.getDatabase(), projectFinance, stellarLedger)
+      : undefined;
+  if (auth) {
+    router.use("/vault/:vaultId/stellar-allowances", createStellarAllowanceRouter());
+    if (projectFinance) router.use("/vault/:vaultId", createProjectFinanceRouter(projectFinance, projectSettlement));
+  }
+
   router.get("/vault/:vaultId/threads", asyncHandler(async (req, res) => {
     if (!auth) return void res.sendStatus(401);
     res.set("Cache-Control", "no-store").json(await service.chatHistory(String(req.params.vaultId)));
@@ -534,6 +696,7 @@ export function createPayFairRouter(
       messages: z.array(z.object({
         id: z.string().max(100), role: z.enum(["user", "agent"]),
         agentId: z.enum(["cookie","bean","pebble","sun","wobble"]),
+        transferId: z.string().regex(/^draft_[a-f0-9]{12}$/).optional(),
         text: z.string().max(32000), timestamp: z.string().max(64)
       })).min(1).max(200)
     }).parse(req.body);
@@ -556,14 +719,47 @@ export function createPayFairRouter(
       res.status(403).json({ error: "Bob can only read your own vault." });
       return;
     }
-    const { message, timezone, selection, threadId } = z.object({
+    const { message, timezone, selection, threadId, temporaryChat } = z.object({
       threadId: z.string().uuid().optional(),
       message: z.string().trim().min(1).max(MAX_BOB_MESSAGE_LENGTH),
       timezone: z.string().trim().max(80).optional(),
       selection: z.string().max(4096).optional(),
+      temporaryChat: z.boolean().optional(),
     }).parse(req.body);
     const question = normalizeBobQuestion(message);
-    const tool = await service.bobMoneyTools(user.vaultId, question);
+    const isTempChat = Boolean(temporaryChat);
+    const effectiveThreadId = isTempChat ? undefined : threadId;
+    const balanceQuestion = question.toLowerCase().replace(/[.?!,]+$/g, "").trim();
+    if (projectSettlement && (/^(?:analyse|analyze|check|show|list|what is in|what's in|whats in|what does) (?:me )?(?:all (?:of )?)?(?:my |the )?(?:stellar |testnet |connected )*(?:wallets?|wallet assets|wallet balances|wallet holdings|assets|tokens)(?: contain)?$/.test(balanceQuestion) || /^(?:(?:what(?:'s|s| is| are)|show(?: me)?|check|tell me|give me|list) )?(?:my |our |the )?(?:(?:connected|current|stellar|testnet|wallet|crypto|xlm|usdc|token|available) )*(?:balances?|tokens?|holdings|assets)(?: in my wallet)?$|^how (?:much|many)(?: xlm| usdc| tokens| money)? (?:do i have|is in my wallet)(?: in my wallet)?$/.test(balanceQuestion))) {
+      const { vault } = await service.getDashboardSnapshot(user.vaultId);
+      const address = vault.stellarPublicKey;
+      if (!address) return void res.json({ text: "No Stellar Testnet wallet is connected. Open Wallet to connect Freighter.", actions: [] });
+      const balance = await projectSettlement.getAccountReserveSnapshot(user.vaultId, address).catch(() => null);
+      if (!balance) return void res.json({ text: "I couldn't verify your Stellar Testnet balance. Check the address and try again.", actions: [] });
+      const lines = [
+        "Stellar Testnet · " + address.slice(0, 5) + "…" + address.slice(-5),
+        balance.totalXlm + " XLM total · " + balance.spendableXlm + " XLM spendable",
+        ...(balance.assets ?? []).map(a => a.balance + " " + a.code + " (issuer " + a.issuer.slice(0, 5) + "…" + a.issuer.slice(-5) + ")"),
+      ];
+      return void res.json({ text: lines.join("\n"), actions: [] });
+    }
+    if (projectFinance) {
+      const projectReply = await handleBobProjectIntent({
+        projects: projectFinance,
+        readWallet: async () => {
+          const address = (await service.getDashboardSnapshot(user.vaultId)).vault.stellarPublicKey;
+          return projectSettlement && address ? projectSettlement.getAccountReserveSnapshot(user.vaultId, address) : null;
+        },
+        vaultId: user.vaultId,
+        threadId: effectiveThreadId,
+        temporaryChat: isTempChat,
+        message: question,
+      });
+      if (projectReply) return void res.json(projectReply);
+    }
+    const stellarReply = stellarAllowanceReply(question);
+    if (stellarReply) return void res.json(stellarReply);
+    const tool = isTempChat ? null : await service.bobMoneyTools(user.vaultId, question);
     if (tool) return void res.json(tool);
     const walletReply = await bobWalletReply(user.vaultId, message, selection);
     if (walletReply) {
@@ -576,8 +772,8 @@ export function createPayFairRouter(
       return;
     }
     const snapshot = await service.getDashboardSnapshot(user.vaultId);
-    if (threadId && isFollowup(question)) {
-      const previous = await service.recentBobPrompts(user.vaultId, threadId);
+    if (effectiveThreadId && isFollowup(question)) {
+      const previous = await service.recentBobPrompts(user.vaultId, effectiveThreadId);
       const answer = followup(question, previous, snapshot);
       if (answer) return void res.json(answer);
     }
@@ -870,16 +1066,220 @@ export function createPayFairRouter(
     })
   );
 
-  // --- Local Storage Receipt Serving (mirrors Cloudinary/R2 URLs) ---
-  router.get("/media/receipts/:filename", (req, res) => {
-    const safeName = path.basename(String(req.params.filename));
-    const filePath = path.join(receiptsDir, safeName);
-    if (!fs.existsSync(filePath)) {
+  // --- Financial Autopilot, Emergency Mode & Weekly Bob Report ---
+  if (automation) {
+    router.get("/vault/:vaultId/autopilot", asyncHandler(async (req, res) => {
+      res.set("Cache-Control", "private, no-store").json(
+        await automation.getAutopilotState(String(req.params.vaultId))
+      );
+    }));
+
+    router.post("/vault/:vaultId/autopilot/allocations", asyncHandler(async (req, res) => {
+      const body = z.object({
+        reserveNgn: z.number().min(0).max(500_000_000).optional(),
+        allocations: z.array(z.object({
+          taskId: z.string().min(1).max(80),
+          amountNgn: z.number().min(0).max(500_000_000),
+        })).max(50),
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const autopilot = await automation.persistAllocations(vaultId, body);
+      res.json({ autopilot, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.post("/vault/:vaultId/autopilot/apply-plan", asyncHandler(async (req, res) => {
+      const vaultId = String(req.params.vaultId);
+      const autopilot = await automation.applySavedAutopilotPlan(vaultId);
+      res.json({ autopilot, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.post("/vault/:vaultId/autopilot/authorisations/:taskId", asyncHandler(async (req, res) => {
+      const body = z.object({
+        maxAmountNgn: z.number().positive().max(500_000_000),
+        expiresAt: z.string().datetime(),
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const authorisation = await automation.authoriseTask(vaultId, String(req.params.taskId), body);
+      res.status(201).json({ authorisation, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.delete("/vault/:vaultId/autopilot/authorisations/:taskId", asyncHandler(async (req, res) => {
+      const vaultId = String(req.params.vaultId);
+      await automation.revokeAuthorisation(vaultId, String(req.params.taskId));
+      res.json({ snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.patch("/vault/:vaultId/tasks/:taskId", asyncHandler(async (req, res) => {
+      const body = CreateTaskSchema.partial().pick({
+        title: true,
+        schedule: true,
+        recipients: true,
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const result = await automation.updateTaskMaterially(vaultId, String(req.params.taskId), body);
+      res.json({ ...result, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.post("/vault/:vaultId/autopilot/run-due", asyncHandler(async (req, res) => {
+      const vaultId = String(req.params.vaultId);
+      const outcomes = await automation.runDueBills(vaultId);
+      res.json({ outcomes, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.get("/vault/:vaultId/emergency/preview", asyncHandler(async (req, res) => {
+      res.set("Cache-Control", "private, no-store").json(
+        await automation.previewEmergencyMode(String(req.params.vaultId))
+      );
+    }));
+
+    router.post("/vault/:vaultId/emergency/pause", asyncHandler(async (req, res) => {
+      const body = z.object({
+        taskIds: z.array(z.string().min(1).max(80)).min(1).max(50),
+        confirm: z.literal(true),
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const result = await automation.pauseEmergencyBills(vaultId, body);
+      res.json({ ...result, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+
+    router.post("/vault/:vaultId/emergency/resume", asyncHandler(async (req, res) => {
+      const body = z.object({
+        taskIds: z.array(z.string().min(1).max(80)).min(1).max(50),
+      }).parse(req.body);
+      const vaultId = String(req.params.vaultId);
+      const result = await automation.resumeEmergencyBills(vaultId, body);
+      res.json({ ...result, snapshot: await service.getDashboardSnapshot(vaultId) });
+    }));
+  }
+
+  if (weeklyReports) {
+    router.get("/vault/:vaultId/weekly-report/settings", asyncHandler(async (req, res) => {
+      res.set("Cache-Control", "private, no-store").json(
+        await weeklyReports.getSettings(String(req.params.vaultId))
+      );
+    }));
+
+    router.patch("/vault/:vaultId/weekly-report/settings", asyncHandler(async (req, res) => {
+      const user = await auth?.getSessionUser(extractBearerToken(req));
+      if (!user || user.vaultId !== req.params.vaultId) {
+        res.status(user ? 403 : 401).json({ error: "Sign in to update your weekly report preferences." });
+        return;
+      }
+      const body = z.object({
+        enabled: z.boolean(),
+        timezone: z.string().trim().min(1).max(80).optional(),
+        dayOfWeek: z.number().int().min(1).max(7).optional(),
+        hourLocal: z.number().int().min(0).max(23).optional(),
+      }).parse(req.body);
+      const settings = await weeklyReports.updateSettings(user.vaultId, user.id, body);
+      res.json({ settings, snapshot: await service.getDashboardSnapshot(user.vaultId) });
+    }));
+
+    router.get("/vault/:vaultId/weekly-report", asyncHandler(async (req, res) => {
+      const week = typeof req.query.week === "string" ? req.query.week.trim().slice(0, 16) : undefined;
+      res.set("Cache-Control", "private, no-store").json(
+        await weeklyReports.getPrivateReport(String(req.params.vaultId), week)
+      );
+    }));
+
+    router.get("/weekly-report/unsubscribe", asyncHandler(async (req, res) => {
+      const token = typeof req.query.token === "string" ? req.query.token : "";
+      const ok = await weeklyReports.unsubscribeByToken(token);
+      res
+        .status(ok ? 200 : 400)
+        .type("text/html")
+        .send(
+          ok
+            ? "<!doctype html><html lang='en'><body style='font-family:system-ui,sans-serif;padding:32px;max-width:480px;margin:auto'><h1>Unsubscribed</h1><p>Weekly Bob Report emails have been turned off for your PayEven account. You can turn them back on any time in Settings.</p></body></html>"
+            : "<!doctype html><html lang='en'><body style='font-family:system-ui,sans-serif;padding:32px;max-width:480px;margin:auto'><h1>Invalid unsubscribe link</h1><p>This unsubscribe link is invalid or expired. Sign in to PayEven Settings to manage weekly reports.</p></body></html>"
+        );
+    }));
+  }
+
+  // External cron / sleeping-API scheduler tick (requires AUTOMATION_CRON_SECRET)
+  router.post("/internal/automation/tick", asyncHandler(async (req, res) => {
+    const secret = process.env.AUTOMATION_CRON_SECRET?.trim();
+    if (!secret || secret.length < 16) {
+      res.status(503).json({ error: "Scheduler secret is not configured." });
+      return;
+    }
+    const provided = extractBearerToken(req);
+    const a = Buffer.from(provided, "utf8");
+    const b = Buffer.from(secret, "utf8");
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      res.status(401).json({ error: "Unauthorized scheduler call." });
+      return;
+    }
+    const autopilotOutcomes = automation ? await automation.runDueBills() : [];
+    const reportResults = weeklyReports ? await weeklyReports.runDueReports() : [];
+    res.json({ ok: true, autopilotOutcomes, reportResults });
+  }));
+
+  // --- Authenticated Receipt Serving (verifies session, PIN, and vault ownership) ---
+  router.get("/media/receipts/:filename", asyncHandler(async (req, res) => {
+    const rawName = String(req.params.filename || "");
+    const safeName = path.basename(rawName);
+    if (!/^[a-zA-Z0-9._-]+\.json$/.test(safeName) || safeName !== rawName) {
+      res.status(400).json({ error: "Invalid receipt filename." });
+      return;
+    }
+
+    let requesterVaultId: string | null = null;
+    if (auth) {
+      const token = extractBearerToken(req);
+      const user = await auth.getSessionUser(token);
+      if (!user) {
+        res.status(401).json({ error: "Sign in to view this receipt." });
+        return;
+      }
+      if (await auth.pinAccess(token, user, true) !== "ready") {
+        res.status(423).json({ error: "Unlock your vault with your app PIN." });
+        return;
+      }
+      requesterVaultId = user.vaultId;
+    }
+
+    let rawJson: string | null = null;
+    let storedVaultId: string | null = null;
+    if (storage?.getJsonReceipt) {
+      const record = await storage.getJsonReceipt(safeName);
+      if (record) {
+        rawJson = record.rawJson;
+        storedVaultId = record.vaultId;
+      }
+    }
+    if (rawJson === null) {
+      const filePath = path.join(receiptsDir, safeName);
+      if (fs.existsSync(filePath)) {
+        rawJson = fs.readFileSync(filePath, "utf8");
+      }
+    }
+    if (rawJson === null) {
       res.status(404).json({ error: "Receipt not found" });
       return;
     }
-    res.type("application/json").send(fs.readFileSync(filePath, "utf8"));
-  });
+
+    if (requesterVaultId) {
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        const obj = JSON.parse(rawJson);
+        if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+          parsed = obj as Record<string, unknown>;
+        }
+      } catch {
+        parsed = null;
+      }
+      const owned = storedVaultId
+        ? storedVaultId === requesterVaultId
+        : await service.verifyReceiptOwnership(requesterVaultId, safeName, parsed);
+      if (!owned) {
+        res.status(403).json({ error: "Access denied: you can only view receipts for your own vault." });
+        return;
+      }
+    }
+
+    res.set("Cache-Control", "private, no-store").type("application/json").send(rawJson);
+  }));
 
   return router;
 }

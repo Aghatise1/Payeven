@@ -10,7 +10,9 @@ import { getEmailProviderStatus, sendAccountCode, sendSecurityAlertEmail } from 
  */
 export interface AuthRepository {
   signUp(input: { name: string; username?: string; email: string; password: string; code?: string }): Promise<AuthSessionResponse>;
-  requestEmailCode(email: string, purpose: EmailCodePurpose): Promise<boolean>;
+  requestEmailCode(email: string, purpose: Exclude<EmailCodePurpose,"pin">): Promise<boolean>;
+  requestPinCode(user:AuthUser):Promise<boolean>;
+  resetPin(user:AuthUser,code:string,pin:string):Promise<boolean>;
   resetPassword(email: string, code: string, password: string): Promise<void>;
   sendAccountAlert(userId: string, title: string, text: string): Promise<void>;
   emailVerified(userId: string): Promise<boolean>;
@@ -30,6 +32,15 @@ export interface AuthRepository {
 // a generated password and an unprefixed salt until they set a local password.
 const LINKED_PASSWORD_SALT_PREFIX = "linked:";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
+const SESSION_HASH_PREFIX = "sha256:";
+
+export function hashSessionToken(rawToken: string): string {
+  return `${SESSION_HASH_PREFIX}${crypto.createHash("sha256").update(rawToken, "utf8").digest("hex")}`;
+}
+
+export function isHashedSessionToken(stored: string): boolean {
+  return stored.startsWith(SESSION_HASH_PREFIX) && stored.length === SESSION_HASH_PREFIX.length + 64;
+}
 
 function hashPassword(password: string, salt: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -60,7 +71,7 @@ export class LocalAuthService implements AuthRepository {
     this.codes = new AuthEmailCodes(db, emailCodeSecret);
   }
 
-  public async requestEmailCode(rawEmail: string, purpose: EmailCodePurpose): Promise<boolean> {
+  public async requestEmailCode(rawEmail: string, purpose: Exclude<EmailCodePurpose,"pin">): Promise<boolean> {
     if (!this.codes.enabled) return false;
     const email = rawEmail.trim().toLowerCase();
     const account = await this.db.db.prepare("SELECT email_verified_at, supabase_user_id, password_salt FROM users WHERE email = ?")
@@ -71,6 +82,30 @@ export class LocalAuthService implements AuthRepository {
       // Do not expose account existence or provider response details.
       void sendAccountCode(email, purpose, code).catch(() => {});
     }
+    return true;
+  }
+
+  public async requestPinCode(user:AuthUser) {
+    if (!this.codes.enabled || !await this.emailVerified(user.id)) return false;
+    const code = await this.codes.issue(user.email,"pin");
+    if (!code) return false;
+    return (await sendAccountCode(user.email,"pin",code)).sent;
+  }
+
+  public async resetPin(user:AuthUser,code:string,pin:string) {
+    if (!/^[0-9]{4}$/.test(pin) || !await this.emailVerified(user.id)) return false;
+    if (!await this.codes.consume(user.email,"pin",code)) return false;
+    const salt=crypto.randomBytes(16).toString("hex");
+    const hash=await hashPassword(pin,salt);
+    await this.db.db.transaction(async()=>{
+      await this.db.db.lockRow("users",user.id);
+      const updated=await this.db.db.prepare("UPDATE users SET pin_hash=?,pin_salt=?,pin_failures=0,pin_blocked_until=0 WHERE id=? AND email=? AND email_verified_at IS NOT NULL")
+        .run(hash,salt,user.id,user.email);
+      if(!updated.changes) throw new Error("Account changed.");
+      await this.db.db.prepare("UPDATE bob_test_wallets SET enabled_session=NULL,revision=? WHERE vault_id=?").run(crypto.randomUUID(),user.vaultId);
+      await this.db.db.prepare("DELETE FROM sessions WHERE user_id=?").run(user.id);
+    });
+    await this.sendAccountAlert(user.id,"App PIN changed","Your PIN changed. PayEven signed out all sessions and stopped XLM Turbo.");
     return true;
   }
 
@@ -207,14 +242,15 @@ export class LocalAuthService implements AuthRepository {
 
   public async getSessionUser(token: string): Promise<AuthUser | null> {
     if (!token) return null;
+    const hashed = hashSessionToken(token);
     const row = await this.db.db
       .prepare(
-        `SELECT u.id, u.name, u.email, u.vault_id, u.pin_hash, u.pin_timeout_minutes, u.created_at, s.expires_at
+        `SELECT u.id, u.name, u.email, u.vault_id, u.pin_hash, u.pin_timeout_minutes, u.created_at, s.expires_at, s.token AS stored_token
          FROM sessions s
          JOIN users u ON u.id = s.user_id
-         WHERE s.token = ?`
+         WHERE s.token = ? OR s.token = ?`
       )
-      .get(token) as
+      .get(hashed, token) as
       | {
           id: string;
           name: string;
@@ -224,6 +260,7 @@ export class LocalAuthService implements AuthRepository {
           pin_timeout_minutes: number | null;
           created_at: string;
           expires_at: string;
+          stored_token: string;
         }
       | undefined;
 
@@ -231,6 +268,14 @@ export class LocalAuthService implements AuthRepository {
     if (Date.parse(row.expires_at) < Date.now()) {
       await this.logout(token);
       return null;
+    }
+
+    // Lazily migrate legacy plaintext session tokens to SHA-256 hashes in place (CAS guard prevents double-hashing).
+    if (row.stored_token === token && !isHashedSessionToken(row.stored_token)) {
+      await this.db.db
+        .prepare("UPDATE sessions SET token = ? WHERE token = ? AND token NOT LIKE 'sha256:%'")
+        .run(hashed, token)
+        .catch(() => {});
     }
 
     return {
@@ -246,13 +291,21 @@ export class LocalAuthService implements AuthRepository {
 
   public async logout(token: string): Promise<void> {
     if (!token) return;
-    await this.db.db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
+    const hashed = hashSessionToken(token);
+    await this.db.db.prepare("DELETE FROM sessions WHERE token = ? OR token = ?").run(hashed, token);
   }
 
   public async pinAccess(token: string, user: AuthUser, touch = false): Promise<"setup" | "unlock" | "ready"> {
     if (!user.hasPin) return "setup";
-    const session = await this.db.db.prepare("SELECT pin_active_at FROM sessions WHERE token = ?")
-      .get(token) as { pin_active_at: number | null } | undefined;
+    const hashed = hashSessionToken(token);
+    const session = await this.db.db.prepare("SELECT token, pin_active_at FROM sessions WHERE token = ? OR token = ?")
+      .get(hashed, token) as { token: string; pin_active_at: number | null } | undefined;
+    if (session && session.token === token && !isHashedSessionToken(session.token)) {
+      await this.db.db
+        .prepare("UPDATE sessions SET token = ? WHERE token = ? AND token NOT LIKE 'sha256:%'")
+        .run(hashed, token)
+        .catch(() => {});
+    }
     const now = Date.now();
     if (!session?.pin_active_at ||
         (user.pinTimeoutMinutes && now - session.pin_active_at >= user.pinTimeoutMinutes * 60_000)) {
@@ -263,8 +316,37 @@ export class LocalAuthService implements AuthRepository {
   }
 
   public async unlockSession(token: string): Promise<void> {
-    await this.db.db.prepare("UPDATE sessions SET pin_active_at = ? WHERE token = ?")
-      .run(Date.now(), token);
+    const hashed = hashSessionToken(token);
+    await this.db.db.prepare("UPDATE sessions SET pin_active_at = ? WHERE token = ? OR token = ?")
+      .run(Date.now(), hashed, token);
+  }
+
+  /**
+   * Idempotently hashes any legacy plaintext session tokens remaining in the database.
+   * Uses a compare-and-swap guard so concurrent startups can never double-hash a token.
+   */
+  public async migrateLegacySessions(): Promise<number> {
+    const rows = (await this.db.db
+      .prepare("SELECT token FROM sessions WHERE token NOT LIKE 'sha256:%'")
+      .all()) as unknown as Array<{ token: string }>;
+    let migrated = 0;
+    for (const row of rows) {
+      if (!row.token || isHashedSessionToken(row.token)) continue;
+      const hashed = hashSessionToken(row.token);
+      try {
+        const res = await this.db.db
+          .prepare("UPDATE sessions SET token = ? WHERE token = ? AND token NOT LIKE 'sha256:%'")
+          .run(hashed, row.token);
+        if (res.changes > 0) migrated += 1;
+      } catch {
+        // Concurrent migration already inserted/updated the hashed row; remove duplicate legacy row if still present.
+        await this.db.db
+          .prepare("DELETE FROM sessions WHERE token = ? AND token NOT LIKE 'sha256:%'")
+          .run(row.token)
+          .catch(() => {});
+      }
+    }
+    return migrated;
   }
 
   public async setupPin(userId: string, pin: string, timeoutMinutes?: number): Promise<AuthUser> {
@@ -502,6 +584,7 @@ export class LocalAuthService implements AuthRepository {
 
   private async createSession(userId: string): Promise<string> {
     const token = crypto.randomBytes(32).toString("hex");
+    const storedToken = hashSessionToken(token);
     const now = new Date();
     const expires = new Date(now.getTime() + SESSION_TTL_MS);
     await this.db.db
@@ -509,7 +592,7 @@ export class LocalAuthService implements AuthRepository {
         `INSERT INTO sessions (token, user_id, created_at, expires_at)
          VALUES (?, ?, ?, ?)`
       )
-      .run(token, userId, now.toISOString(), expires.toISOString());
+      .run(storedToken, userId, now.toISOString(), expires.toISOString());
     return token;
   }
 }

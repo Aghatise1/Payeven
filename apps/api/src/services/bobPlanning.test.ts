@@ -378,3 +378,14 @@ it("keeps bills, balance and the Autopilot buffer in the same units over year en
   assert.match(await ask("Weekly report"),/₦4,000 for Food[\s\S]*₦41,000 left/);
   assert.match(await ask("Weekly report",Date.parse("2026-12-31")),/₦35,000 for Food, Music, Rent[\s\S]*₦10,000 left/);
 });
+
+it("handles short follow-up crypto price queries like 'what about sol'", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ solana: { usd: 142.5, usd_market_cap: 68_000_000_000 } }),
+  );
+  const { snapshot } = await setup();
+  for (const phrase of ["what about sol", "how about solana?", "and sol?"]) {
+    const reply = await buildBobReplyAsync(phrase, snapshot);
+    assert.match(reply.text, /Solana \(SOL\).*142\.5/);
+  }
+});

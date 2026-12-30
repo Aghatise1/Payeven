@@ -15,7 +15,7 @@ function explicitAmount(line: string, asset: "NGN" | "XLM" | "USDC"): string | n
   return value;
 }
 
-export function draftBobRequest(prompt: string): BobChatReply | null {
+export function draftBobRequest(prompt: string, availableNgn?: number): BobChatReply | null {
   const message = prompt.trim().replace(/’/g, "'");
   const introduction = /\b(?:what(?:'s| is) your name|who are you|introduce yourself|what can (?:you|u) (?:do|help me with))\b/i;
   if (introduction.test(message)) {
@@ -25,11 +25,52 @@ export function draftBobRequest(prompt: string): BobChatReply | null {
     };
   }
 
+  // Named or counted NGN multi-recipient draft (e.g. "Draft ₦10,000 each for three recipients without sending.")
+  const ngnMultiDraft = message.match(
+    /\b(?:draft|prepare|create)\s+(?:₦|ngn\s*)?([\d,]+(?:\.\d{1,2})?)\s*(?:naira|ngn)?\s+each\s+(?:for|to)\s+(.+)$/i
+  );
+  if (ngnMultiDraft && (/₦|\b(?:ngn|naira)\b/i.test(message))) {
+    const unitAmt = Number(ngnMultiDraft[1].replaceAll(",", ""));
+    const targetClause = ngnMultiDraft[2]
+      .replace(/\b(?:do not send|don'?t send|without sending)\b.*$/i, "")
+      .replace(/[.!?]+$/, "")
+      .trim();
+    const wordCounts: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+    const countMatch = targetClause.match(/^(\d+|two|three|four|five|six|seven|eight|nine|ten)\s+(?:recipients?|people|collaborators?|team members?)\b/i);
+    const names = countMatch
+      ? Array.from({ length: Number(countMatch[1]) || wordCounts[countMatch[1].toLowerCase()] || 0 }, (_, i) => `Recipient ${i + 1}`)
+      : targetClause.split(/\s*(?:,|\band\b|&)\s*/i).map((s) => s.trim()).filter(Boolean);
+    if (Number.isFinite(unitAmt) && unitAmt > 0 && names.length >= 2) {
+      const total = Math.round(unitAmt * names.length * 100) / 100;
+      const avail = availableNgn ?? 0;
+      const shortfall = total > avail ? Math.round((total - avail) * 100) / 100 : 0;
+      const balanceLine =
+        shortfall > 0
+          ? `Available: ${formatNgn(avail)} · Shortfall: ${formatNgn(shortfall)} before fees.`
+          : `Available: ${formatNgn(avail)} · Remaining: ${formatNgn(avail - total)} before fees.`;
+      return {
+        text: [
+          `Payout draft (${names.length} recipients · ${formatNgn(unitAmt)} each · total ${formatNgn(total)}). No payment was sent.`,
+          balanceLine,
+        ].join("\n"),
+        actions: [],
+        draft: {
+          kind: "payout",
+          rail: "ngn_bank",
+          asset: "NGN",
+          cadence: "once",
+          recipients: names.map((destination) => ({ destination, amount: String(unitAmt) })),
+        },
+      };
+    }
+  }
+
   const billRequest = /\b(?:schedule|add|set up|draft|create|save|remind)\b/i.test(message)
-    && /\b(?:bills?|monthly|recurring|weekly|every month|each month|every week)\b/i.test(message);
-  if (billRequest && /\b(?:spotify|netflix|apple music|subscriptions?|mobile data|bills?|wi[ -]?fi|rent|internet|electricity)\b/i.test(message)) {
-    const merchant = message.match(/\b(?:spotify|netflix|apple music|mobile data)\b/i)?.[0];
-    const name = merchant ?? message.match(/\b(?:for|named|called)\s+(.+)$/i)?.[1] ?? "";
+    && /\b(?:bills?|subscriptions?|plans?|monthly|recurring|weekly|every month|each month|every week)\b/i.test(message);
+  if (billRequest && /\b(?:spotify|netflix|apple music|airtel|mtn|dstv|gotv|subscriptions?|mobile data|bills?|wi[ -]?fi|rent|internet|electricity)\b/i.test(message)) {
+    const merchant = message.match(/\b(?:spotify|netflix|apple music|airtel\s+home\s+wi[ -]?fi|mobile data)\b/i)?.[0];
+    const inlineBeforeBill = message.match(/(?:monthly|weekly|recurring)\s+(?:₦[\d,.]+\s+)?([A-Za-z][A-Za-z0-9\s-]{1,40}?)\s+bill\b/i)?.[1];
+    const name = merchant ?? inlineBeforeBill ?? message.match(/\b(?:for|named|called)\s+(.+)$/i)?.[1] ?? "";
     const title = name.split(/\s+(?:on (?:the )?(?:1st|28th|first|twenty-eighth|\d)|every (?:month|week)|each (?:month|week)|with (?:an? |a )?(?:amount|budget)|(?:of |at )?₦)/i)[0]
       .replace(/^["“]|["”?.!]+$/g, "").trim().slice(0, 80);
     const amountNgn = explicitAmount(message, "NGN");
